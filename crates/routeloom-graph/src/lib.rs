@@ -1,0 +1,12 @@
+//! In-memory semantic product graph, cascade `rev_hash` staleness,
+//! diagnostics, *Blast Radius* simulation, and tiered Context Packs for RouteLoom.
+
+pub mod error;
+pub mod graph;
+pub mod packs;
+
+pub use error::GraphError;
+pub use graph::{missing_states_for, DiagnosticScope, GraphEdge, GraphNode, ProductGraph};
+pub use packs::{
+    estimate_tokens, EntityPack, DEFAULT_FOCUSED_PACK_BUDGET, MAX_FOCUSED_PACK_BUDGET,
+};
