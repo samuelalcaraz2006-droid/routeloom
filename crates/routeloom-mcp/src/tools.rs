@@ -1,0 +1,125 @@
+use routeloom_model::{ProposalKind, ProposalLens, ProposalPatch, ProposalTargetRef, SurfaceKind};
+use schemars::{schema_for, JsonSchema};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+/// Access mode governing whether `propose_change` is exposed and allowed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum McpMode {
+    #[default]
+    Propose,
+    ReadOnly,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadMacroIndexParams {}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadContextPackParams {
+    pub target_id: String,
+    #[serde(default)]
+    pub max_tokens: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadEntityParams {
+    pub id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadDiagnosticsParams {
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SimulateBlastRadiusParams {
+    pub decision_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProposeChangeParams {
+    pub lens: ProposalLens,
+    pub kind: ProposalKind,
+    #[serde(default)]
+    pub target_ref: ProposalTargetRef,
+    pub title: String,
+    pub rationale: String,
+    pub patch: ProposalPatch,
+    #[serde(default)]
+    pub author: Option<String>,
+}
+
+/// Validates domain invariants on a quarantined [`ProposalPatch`] before persisting.
+pub fn validate_proposal_patch(patch: &ProposalPatch) -> Result<(), String> {
+    match patch {
+        ProposalPatch::AddFinding { message } if message.trim().is_empty() => {
+            Err("finding message cannot be empty".to_owned())
+        }
+        ProposalPatch::CreateSurface { title, .. } if title.trim().is_empty() => {
+            Err("surface title cannot be empty".to_owned())
+        }
+        ProposalPatch::CreateSurface {
+            kind: SurfaceKind::OffApp,
+            channel: None,
+            ..
+        } => Err("off_app surface requires a channel".to_owned()),
+        ProposalPatch::CreateDecision {
+            code,
+            title,
+            statement,
+            ..
+        } if code.trim().is_empty() || title.trim().is_empty() || statement.trim().is_empty() => {
+            Err("decision code, title, and statement cannot be empty".to_owned())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Emits the MCP `tools/list` schema payload matching [`McpMode`].
+#[must_use]
+pub fn tool_definitions(mode: McpMode) -> Value {
+    let mut tools = vec![
+        json!({
+            "name": "read_macro_index",
+            "description": "Returns the Level-1 ultra-light macro index pack (<= 2 000 tokens target).",
+            "inputSchema": schema_for!(ReadMacroIndexParams),
+        }),
+        json!({
+            "name": "read_context_pack",
+            "description": "Returns a Level-2 focused context pack scoped around target_id (active decisions only, P1/P2/P3).",
+            "inputSchema": schema_for!(ReadContextPackParams),
+        }),
+        json!({
+            "name": "read_entity",
+            "description": "Returns the Level-3 complete unit fiche for a Decision, Surface, or Proposal.",
+            "inputSchema": schema_for!(ReadEntityParams),
+        }),
+        json!({
+            "name": "read_diagnostics",
+            "description": "Returns deterministic product diagnostics matching `routeloom check`.",
+            "inputSchema": schema_for!(ReadDiagnosticsParams),
+        }),
+        json!({
+            "name": "simulate_blast_radius",
+            "description": "Dry-run BFS impact analysis before modifying or superseding a Decision.",
+            "inputSchema": schema_for!(SimulateBlastRadiusParams),
+        }),
+    ];
+
+    if mode == McpMode::Propose {
+        tools.push(json!({
+            "name": "propose_change",
+            "description": "Writes a quarantined Proposal (state=pending) in .routeloom/local/proposals/ without modifying official files.",
+            "inputSchema": schema_for!(ProposeChangeParams),
+        }));
+    }
+
+    Value::Array(tools)
+}

@@ -1,0 +1,787 @@
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::sync::Arc;
+
+use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::Json;
+use chrono::Utc;
+use routeloom_graph::{DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET};
+use routeloom_model::{
+    CanvasLayout, DaemonEvent, Decision, DecisionId, DecisionStatus, EntityId, Fidelity, Proposal,
+    ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
+    RevHash, Surface, SurfaceId, SurfaceKind, SurfaceStatus, SCHEMA_VERSION,
+};
+use routeloom_ports::{compute_scan_diff, ScanOptions, ScannerPort};
+use routeloom_scanner_nextjs::NextjsScanner;
+use routeloom_store::ProposalOrigin;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::{self, StreamExt};
+
+use crate::error::ServerError;
+use crate::state::{event_name, event_seq, AppState};
+
+#[derive(Debug, Deserialize)]
+pub struct CheckQuery {
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FocusedPackQuery {
+    pub target: String,
+    #[serde(default)]
+    pub budget: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SupersedeRequest {
+    pub code: String,
+    pub title: String,
+    pub statement: String,
+    #[serde(default)]
+    pub rationale: String,
+    #[serde(default)]
+    pub alternatives_rejected: Vec<String>,
+    #[serde(default)]
+    pub depends_on: Vec<DecisionId>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateProposalRequest {
+    #[serde(default = "default_proposal_author")]
+    pub author: String,
+    pub lens: ProposalLens,
+    pub kind: ProposalKind,
+    #[serde(default)]
+    pub target_ref: ProposalTargetRef,
+    pub title: String,
+    pub rationale: String,
+    pub patch: ProposalPatch,
+}
+
+fn default_proposal_author() -> String {
+    "mcp:agent-client".to_owned()
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct RejectProposalRequest {
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProposalEntry {
+    #[serde(flatten)]
+    pub proposal: Proposal,
+    pub origin: &'static str,
+    pub relative_path: String,
+}
+
+pub async fn health(State(state): State<Arc<AppState>>) -> Json<Value> {
+    Json(json!({
+        "status": "ok",
+        "schema_version": SCHEMA_VERSION,
+        "offline": state.offline,
+        "no_ai": state.no_ai,
+    }))
+}
+
+pub async fn get_graph(State(state): State<Arc<AppState>>) -> Result<Json<Value>, ServerError> {
+    let guard = read_graph(&state)?;
+    let decisions: Vec<&Decision> = guard.decisions().values().collect();
+    let surfaces: Vec<&Surface> = guard.surfaces().values().collect();
+    let statuses = guard.entity_status_summaries();
+    let missing_refs: Vec<&EntityId> = guard.missing_refs().iter().collect();
+
+    Ok(Json(json!({
+        "decisions": decisions,
+        "surfaces": surfaces,
+        "statuses": statuses,
+        "missing_refs": missing_refs,
+        "layout": guard.layout(),
+        "parse_errors_count": guard.parse_errors().len(),
+    })))
+}
+
+pub async fn post_scan(State(state): State<Arc<AppState>>) -> Result<Json<Value>, ServerError> {
+    let (options, existing_surfaces) = {
+        let guard = read_graph(&state)?;
+        (
+            ScanOptions::from(&guard.snapshot().manifest.scanners.nextjs),
+            guard.surfaces().clone(),
+        )
+    };
+    let scan = NextjsScanner.scan(state.store.repo_root(), &options)?;
+    let diff = compute_scan_diff(&existing_surfaces, &scan);
+    let discovered_count = scan.surfaces.len();
+    state.emit_event(|seq| DaemonEvent::ScanCompleted {
+        seq,
+        discovered_count,
+    });
+
+    Ok(Json(json!({
+        "scan": scan,
+        "diff": diff,
+    })))
+}
+
+pub async fn get_check(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<CheckQuery>,
+) -> Result<Json<Value>, ServerError> {
+    let scope = match query.scope.as_deref() {
+        None | Some("all") => DiagnosticScope::All,
+        Some("stale") => DiagnosticScope::Stale,
+        Some("missing_refs" | "missing-refs") => DiagnosticScope::MissingRefs,
+        Some("ergonomics") => DiagnosticScope::Ergonomics,
+        Some(other) => {
+            return Err(ServerError::BadRequest(format!(
+                "invalid diagnostic scope `{other}`"
+            )));
+        }
+    };
+
+    let guard = read_graph(&state)?;
+    Ok(Json(serde_json::to_value(guard.run_diagnostics(scope))?))
+}
+
+pub async fn list_decisions(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<Decision>>, ServerError> {
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.decisions().values().cloned().collect()))
+}
+
+pub async fn create_decision(
+    State(state): State<Arc<AppState>>,
+    Json(mut decision): Json<Decision>,
+) -> Result<Json<Decision>, ServerError> {
+    ensure_no_decision_cycle(&state, &decision.id, &decision.depends_on)?;
+    state.store.save_decision(&mut decision)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(decision))
+}
+
+pub async fn update_decision(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+    Json(mut decision): Json<Decision>,
+) -> Result<Json<Decision>, ServerError> {
+    let id: DecisionId = id_raw.parse()?;
+    if decision.id != id {
+        return Err(ServerError::BadRequest(format!(
+            "body decision id `{}` does not match path id `{id}`",
+            decision.id
+        )));
+    }
+    ensure_no_decision_cycle(&state, &id, &decision.depends_on)?;
+    decision.updated_at = Utc::now();
+    state.store.save_decision(&mut decision)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(decision))
+}
+
+pub async fn post_blast_radius(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+) -> Result<Json<Value>, ServerError> {
+    let id: DecisionId = id_raw.parse()?;
+    let guard = read_graph(&state)?;
+    let report = guard.simulate_blast_radius(&id)?;
+    Ok(Json(serde_json::to_value(report)?))
+}
+
+pub async fn post_supersede_decision(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+    Json(req): Json<SupersedeRequest>,
+) -> Result<Json<Value>, ServerError> {
+    let old_id: DecisionId = id_raw.parse()?;
+    let mut old_decision = {
+        let guard = read_graph(&state)?;
+        guard
+            .decision(&old_id)
+            .cloned()
+            .ok_or_else(|| ServerError::NotFound(format!("decision `{old_id}` not found")))?
+    };
+
+    let now = Utc::now();
+    let new_id = DecisionId::generate();
+    ensure_no_decision_cycle(&state, &new_id, &req.depends_on)?;
+
+    let mut new_decision = Decision {
+        id: new_id.clone(),
+        code: req.code,
+        title: req.title,
+        status: DecisionStatus::Active,
+        statement: req.statement,
+        rationale: req.rationale,
+        alternatives_rejected: req.alternatives_rejected,
+        superseded_by: None,
+        depends_on: req.depends_on,
+        origin: "human".to_owned(),
+        reviewed_by: Some("human".to_owned()),
+        created_at: now,
+        updated_at: now,
+        rev_hash: "00000000".parse()?,
+        validated_refs: BTreeMap::new(),
+    };
+
+    old_decision.status = DecisionStatus::Superseded;
+    old_decision.superseded_by = Some(new_id);
+    old_decision.updated_at = now;
+
+    state.store.save_decision(&mut new_decision)?;
+    state.store.save_decision(&mut old_decision)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+
+    Ok(Json(json!({
+        "superseded": old_decision,
+        "replacement": new_decision,
+    })))
+}
+
+pub async fn list_surfaces(State(state): State<Arc<AppState>>) -> Result<Json<Value>, ServerError> {
+    let guard = read_graph(&state)?;
+    let items: Vec<Value> = guard
+        .surfaces()
+        .values()
+        .map(|s| {
+            let stale_status = guard.stale_status(&EntityId::from(s.id.clone()));
+            json!({
+                "surface": s,
+                "stale": stale_status,
+            })
+        })
+        .collect();
+    Ok(Json(Value::Array(items)))
+}
+
+pub async fn create_surface(
+    State(state): State<Arc<AppState>>,
+    Json(mut surface): Json<Surface>,
+) -> Result<Json<Surface>, ServerError> {
+    state.store.save_surface(&mut surface)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(surface))
+}
+
+pub async fn update_surface(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+    Json(mut surface): Json<Surface>,
+) -> Result<Json<Surface>, ServerError> {
+    let id: SurfaceId = id_raw.parse()?;
+    if surface.id != id {
+        return Err(ServerError::BadRequest(format!(
+            "body surface id `{}` does not match path id `{id}`",
+            surface.id
+        )));
+    }
+    surface.updated_at = Utc::now();
+    state.store.save_surface(&mut surface)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(surface))
+}
+
+pub async fn post_reconcile_surface(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+) -> Result<Json<Surface>, ServerError> {
+    let id: SurfaceId = id_raw.parse()?;
+    let mut surface = {
+        let guard = read_graph(&state)?;
+        let mut s = guard
+            .surface(&id)
+            .cloned()
+            .ok_or_else(|| ServerError::NotFound(format!("surface `{id}` not found")))?;
+        let mut refreshed = BTreeMap::new();
+        for (target_id, old_hash) in &s.validated_refs {
+            if let Ok(dec_id) = target_id.as_str().parse::<DecisionId>() {
+                if let Some(dec) = guard.decision(&dec_id) {
+                    if dec.status == DecisionStatus::Active {
+                        refreshed.insert(target_id.clone(), dec.rev_hash.clone());
+                    }
+                    continue;
+                }
+            }
+            if let Ok(surf_id) = target_id.as_str().parse::<SurfaceId>() {
+                if let Some(target_surf) = guard.surface(&surf_id) {
+                    if target_surf.status != SurfaceStatus::Deprecated {
+                        refreshed.insert(target_id.clone(), target_surf.rev_hash.clone());
+                    }
+                    continue;
+                }
+            }
+            refreshed.insert(target_id.clone(), old_hash.clone());
+        }
+        s.validated_refs = refreshed;
+        s.updated_at = Utc::now();
+        s
+    };
+
+    state.store.save_surface(&mut surface)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(surface))
+}
+
+pub async fn put_layout(
+    State(state): State<Arc<AppState>>,
+    Json(layout): Json<CanvasLayout>,
+) -> Result<Json<CanvasLayout>, ServerError> {
+    state.store.save_layout(&layout)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::LayoutUpdated { seq });
+    Ok(Json(layout))
+}
+
+pub async fn list_proposals(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<ProposalEntry>>, ServerError> {
+    let guard = read_graph(&state)?;
+    let list = guard
+        .proposals()
+        .values()
+        .map(|loaded| ProposalEntry {
+            proposal: loaded.proposal.clone(),
+            origin: match loaded.origin {
+                ProposalOrigin::Local => "local",
+                ProposalOrigin::Staged => "staged",
+            },
+            relative_path: loaded.relative_path.clone(),
+        })
+        .collect();
+    Ok(Json(list))
+}
+
+pub async fn create_proposal(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<CreateProposalRequest>,
+) -> Result<Json<Proposal>, ServerError> {
+    validate_patch_payload(&req.patch)?;
+    if req.title.trim().is_empty() {
+        return Err(ServerError::BadRequest(
+            "proposal title cannot be empty".to_owned(),
+        ));
+    }
+
+    let id = ProposalId::generate();
+    let proposal = Proposal {
+        id: id.clone(),
+        author: req.author,
+        lens: req.lens,
+        kind: req.kind,
+        title: req.title,
+        rationale: req.rationale,
+        state: ProposalState::Pending,
+        rejection_reason: None,
+        created_at: Utc::now(),
+        target_ref: req.target_ref,
+        patch: req.patch,
+    };
+
+    state.store.save_local_proposal(&proposal)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::ProposalAdded {
+        seq,
+        proposal_id: id,
+    });
+    Ok(Json(proposal))
+}
+
+pub async fn post_accept_proposal(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+) -> Result<Json<Proposal>, ServerError> {
+    let id: ProposalId = id_raw.parse()?;
+    let mut proposal = load_pending_proposal(&state, &id)?;
+    apply_proposal_patch(&state, &proposal.patch)?;
+
+    proposal.state = ProposalState::Accepted;
+    state.store.save_local_proposal(&proposal)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::ProposalUpdated {
+        seq,
+        proposal_id: id,
+    });
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(proposal))
+}
+
+pub async fn post_reject_proposal(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+    body: Option<Json<RejectProposalRequest>>,
+) -> Result<Json<Proposal>, ServerError> {
+    let id: ProposalId = id_raw.parse()?;
+    let mut proposal = load_pending_proposal(&state, &id)?;
+    proposal.state = ProposalState::Rejected;
+    proposal.rejection_reason = body.and_then(|Json(r)| r.reason);
+    state.store.save_local_proposal(&proposal)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::ProposalUpdated {
+        seq,
+        proposal_id: id,
+    });
+    Ok(Json(proposal))
+}
+
+pub async fn post_stage_proposal(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+) -> Result<Json<Value>, ServerError> {
+    let id: ProposalId = id_raw.parse()?;
+    let staged_path = state.store.stage_proposal(&id)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::ProposalUpdated {
+        seq,
+        proposal_id: id.clone(),
+    });
+    Ok(Json(json!({
+        "proposal_id": id,
+        "staged_path": staged_path.display().to_string(),
+    })))
+}
+
+pub async fn get_macro_pack(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Value>, ServerError> {
+    let guard = read_graph(&state)?;
+    Ok(Json(serde_json::to_value(guard.build_macro_index_pack())?))
+}
+
+pub async fn get_focused_pack(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<FocusedPackQuery>,
+) -> Result<Json<Value>, ServerError> {
+    let target: EntityId = query.target.parse()?;
+    let budget = query.budget.unwrap_or(DEFAULT_FOCUSED_PACK_BUDGET);
+    let guard = read_graph(&state)?;
+    let pack = guard.build_focused_context_pack(&target, budget)?;
+    Ok(Json(serde_json::to_value(pack)?))
+}
+
+pub async fn get_entity_pack(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+) -> Result<Json<Value>, ServerError> {
+    let id: EntityId = id_raw.parse()?;
+    let guard = read_graph(&state)?;
+    let pack = guard.build_entity_pack(&id)?;
+    Ok(Json(serde_json::to_value(pack)?))
+}
+
+pub async fn get_events(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
+    let last_event_id = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok());
+
+    let rx = state.events_tx.subscribe();
+    let replay = last_event_id.map_or_default(|last| state.events_since(last));
+
+    let replay_stream = tokio_stream::iter(replay.into_iter().map(|ev| Ok(to_sse_event(&ev))));
+    let live_stream = BroadcastStream::new(rx).filter_map(move |item| {
+        let ev = item.ok()?;
+        if last_event_id.is_some_and(|last| event_seq(&ev) <= last) {
+            return None;
+        }
+        Some(Ok(to_sse_event(&ev)))
+    });
+
+    Sse::new(replay_stream.chain(live_stream)).keep_alive(KeepAlive::default())
+}
+
+fn to_sse_event(ev: &DaemonEvent) -> Event {
+    let data = serde_json::to_string(ev).unwrap_or_else(|_| "{}".to_owned());
+    Event::default()
+        .id(event_seq(ev).to_string())
+        .event(event_name(ev))
+        .data(data)
+}
+
+fn read_graph(
+    state: &AppState,
+) -> Result<std::sync::RwLockReadGuard<'_, ProductGraph>, ServerError> {
+    state
+        .graph
+        .read()
+        .map_err(|_| ServerError::Conflict("graph lock poisoned".to_owned()))
+}
+
+fn ensure_no_decision_cycle(
+    state: &AppState,
+    from: &DecisionId,
+    deps: &[DecisionId],
+) -> Result<(), ServerError> {
+    let guard = read_graph(state)?;
+    for dep in deps {
+        if guard.would_create_decision_cycle(from, dep) {
+            return Err(ServerError::Conflict(format!(
+                "dependency `{from}` -> `{dep}` would introduce a normative decision cycle"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn load_pending_proposal(state: &AppState, id: &ProposalId) -> Result<Proposal, ServerError> {
+    let guard = read_graph(state)?;
+    let loaded = guard
+        .proposals()
+        .get(id)
+        .ok_or_else(|| ServerError::NotFound(format!("proposal `{id}` not found")))?;
+    if loaded.proposal.state != ProposalState::Pending {
+        return Err(ServerError::Conflict(format!(
+            "proposal `{id}` is not pending"
+        )));
+    }
+    Ok(loaded.proposal.clone())
+}
+
+fn validate_patch_payload(patch: &ProposalPatch) -> Result<(), ServerError> {
+    match patch {
+        ProposalPatch::AddFinding { message } if message.trim().is_empty() => Err(
+            ServerError::BadRequest("finding message cannot be empty".to_owned()),
+        ),
+        ProposalPatch::CreateSurface {
+            title,
+            kind: SurfaceKind::OffApp,
+            channel: None,
+            ..
+        } if !title.is_empty() => Err(ServerError::BadRequest(
+            "off_app surface requires a channel".to_owned(),
+        )),
+        ProposalPatch::CreateSurface { title, .. } if title.trim().is_empty() => Err(
+            ServerError::BadRequest("surface title cannot be empty".to_owned()),
+        ),
+        ProposalPatch::CreateDecision {
+            code,
+            title,
+            statement,
+            ..
+        } if code.trim().is_empty() || title.trim().is_empty() || statement.trim().is_empty() => {
+            Err(ServerError::BadRequest(
+                "decision code, title, and statement cannot be empty".to_owned(),
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn apply_proposal_patch(state: &AppState, patch: &ProposalPatch) -> Result<(), ServerError> {
+    let now = Utc::now();
+    let placeholder: RevHash = "00000000".parse()?;
+
+    match patch {
+        ProposalPatch::AddFinding { .. } => Ok(()),
+        ProposalPatch::CreateSurface { .. } => {
+            apply_create_surface_patch(state, patch, now, placeholder)
+        }
+        ProposalPatch::UpdateSurface { .. } => apply_update_surface_patch(state, patch, now),
+        ProposalPatch::CreateDecision { .. } => {
+            apply_create_decision_patch(state, patch, now, placeholder)
+        }
+        ProposalPatch::AddEdge {
+            source_surface_id,
+            edge,
+        } => {
+            let mut surface = {
+                let guard = read_graph(state)?;
+                guard.surface(source_surface_id).cloned().ok_or_else(|| {
+                    ServerError::NotFound(format!("surface `{source_surface_id}` not found"))
+                })?
+            };
+            surface.edges.push(edge.clone());
+            surface.updated_at = now;
+            state.store.save_surface(&mut surface)?;
+            Ok(())
+        }
+        ProposalPatch::ReconcileSurface { surface_id, .. } => {
+            reconcile_surface_refs(state, surface_id, now).map(|_| ())
+        }
+    }
+}
+
+fn apply_create_surface_patch(
+    state: &AppState,
+    patch: &ProposalPatch,
+    now: chrono::DateTime<Utc>,
+    placeholder: RevHash,
+) -> Result<(), ServerError> {
+    let ProposalPatch::CreateSurface {
+        title,
+        summary,
+        kind,
+        channel,
+        fidelity,
+        status,
+        archetype,
+    } = patch
+    else {
+        return Ok(());
+    };
+    let mut surface = Surface {
+        id: SurfaceId::generate(),
+        title: title.clone(),
+        summary: summary.clone(),
+        kind: *kind,
+        channel: *channel,
+        fidelity: if *fidelity == Fidelity::default() {
+            Fidelity::Intention
+        } else {
+            *fidelity
+        },
+        status: if *status == SurfaceStatus::default() {
+            SurfaceStatus::Ghost
+        } else {
+            *status
+        },
+        archetype: *archetype,
+        code_binding: None,
+        states: routeloom_model::SurfaceStates::default(),
+        edges: Vec::new(),
+        wireframe: None,
+        validated_refs: BTreeMap::new(),
+        created_at: now,
+        updated_at: now,
+        rev_hash: placeholder,
+    };
+    state.store.save_surface(&mut surface)?;
+    Ok(())
+}
+
+fn apply_update_surface_patch(
+    state: &AppState,
+    patch: &ProposalPatch,
+    now: chrono::DateTime<Utc>,
+) -> Result<(), ServerError> {
+    let ProposalPatch::UpdateSurface {
+        surface_id,
+        title,
+        summary,
+        fidelity,
+        archetype,
+        states,
+    } = patch
+    else {
+        return Ok(());
+    };
+    let mut surface = {
+        let guard = read_graph(state)?;
+        guard
+            .surface(surface_id)
+            .cloned()
+            .ok_or_else(|| ServerError::NotFound(format!("surface `{surface_id}` not found")))?
+    };
+    if let Some(t) = title {
+        surface.title.clone_from(t);
+    }
+    if let Some(s) = summary {
+        surface.summary.clone_from(s);
+    }
+    if let Some(f) = fidelity {
+        surface.fidelity = *f;
+    }
+    if let Some(a) = archetype {
+        surface.archetype = Some(*a);
+    }
+    if let Some(st) = states {
+        surface.states = st.clone();
+    }
+    surface.updated_at = now;
+    state.store.save_surface(&mut surface)?;
+    Ok(())
+}
+
+fn apply_create_decision_patch(
+    state: &AppState,
+    patch: &ProposalPatch,
+    now: chrono::DateTime<Utc>,
+    placeholder: RevHash,
+) -> Result<(), ServerError> {
+    let ProposalPatch::CreateDecision {
+        code,
+        title,
+        statement,
+        rationale,
+        alternatives_rejected,
+        depends_on,
+    } = patch
+    else {
+        return Ok(());
+    };
+    let new_id = DecisionId::generate();
+    ensure_no_decision_cycle(state, &new_id, depends_on)?;
+    let mut dec = Decision {
+        id: new_id,
+        code: code.clone(),
+        title: title.clone(),
+        status: DecisionStatus::Active,
+        statement: statement.clone(),
+        rationale: rationale.clone(),
+        alternatives_rejected: alternatives_rejected.clone(),
+        superseded_by: None,
+        depends_on: depends_on.clone(),
+        origin: "ai-proposal".to_owned(),
+        reviewed_by: Some("human".to_owned()),
+        created_at: now,
+        updated_at: now,
+        rev_hash: placeholder,
+        validated_refs: BTreeMap::new(),
+    };
+    state.store.save_decision(&mut dec)?;
+    Ok(())
+}
+
+fn reconcile_surface_refs(
+    state: &AppState,
+    surface_id: &SurfaceId,
+    now: chrono::DateTime<Utc>,
+) -> Result<Surface, ServerError> {
+    let mut surface = {
+        let guard = read_graph(state)?;
+        let mut s = guard
+            .surface(surface_id)
+            .cloned()
+            .ok_or_else(|| ServerError::NotFound(format!("surface `{surface_id}` not found")))?;
+        let mut refreshed = BTreeMap::new();
+        for (target_id, old_hash) in &s.validated_refs {
+            if let Ok(dec_id) = target_id.as_str().parse::<DecisionId>() {
+                if let Some(dec) = guard.decision(&dec_id) {
+                    if dec.status == DecisionStatus::Active {
+                        refreshed.insert(target_id.clone(), dec.rev_hash.clone());
+                    }
+                    continue;
+                }
+            }
+            if let Ok(surf_id) = target_id.as_str().parse::<SurfaceId>() {
+                if let Some(target_surf) = guard.surface(&surf_id) {
+                    if target_surf.status != SurfaceStatus::Deprecated {
+                        refreshed.insert(target_id.clone(), target_surf.rev_hash.clone());
+                    }
+                    continue;
+                }
+            }
+            refreshed.insert(target_id.clone(), old_hash.clone());
+        }
+        s.validated_refs = refreshed;
+        s.updated_at = now;
+        s
+    };
+    state.store.save_surface(&mut surface)?;
+    Ok(surface)
+}

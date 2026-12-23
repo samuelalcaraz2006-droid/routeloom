@@ -139,3 +139,79 @@ fn vertical_slice_init_scan_apply_idempotent_check_and_packs() {
     assert_eq!(entity["id"], quotes_id);
     assert_eq!(entity["untrusted"], false);
 }
+
+#[test]
+fn cli_mcp_stdio_and_proposal_stage_work_end_to_end() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let temp = TempDir::new().expect("tempdir");
+    let _ = run_json(temp.path(), &["init", "--name", "demo-saas", "--json"]);
+
+    // Pipe `initialize` and `tools/list` into `routeloom mcp --mcp-mode read-only`.
+    let mut child = Command::new(bin())
+        .arg("--root")
+        .arg(temp.path())
+        .args(["mcp", "--mcp-mode", "read-only"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn mcp");
+
+    {
+        let mut stdin = child.stdin.take().expect("stdin");
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{}}}}"#
+        )
+        .expect("write init");
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{{}}}}"#
+        )
+        .expect("write tools/list");
+    }
+
+    let output = child.wait_with_output().expect("mcp output");
+    assert!(
+        output.status.success(),
+        "mcp failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
+    let lines: Vec<Value> = stdout
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("pure JSON-RPC line on stdout"))
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["result"]["serverInfo"]["name"], "routeloom-mcp");
+    assert_eq!(
+        lines[1]["result"]["tools"].as_array().expect("tools").len(),
+        5
+    );
+
+    // Emit a proposal in Propose mode, then stage it via `routeloom proposal stage --all`.
+    let mut rw_child = Command::new(bin())
+        .arg("--root")
+        .arg(temp.path())
+        .args(["mcp", "--mcp-mode", "propose"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn mcp rw");
+    {
+        let mut stdin = rw_child.stdin.take().expect("stdin");
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"propose_change","arguments":{{"lens":"ergonomics","kind":"finding","title":"CLI prop","rationale":"Stage test","patch":{{"op":"add_finding","message":"ok"}}}}}}}}"#
+        )
+        .expect("write propose");
+    }
+    let rw_out = rw_child.wait_with_output().expect("rw out");
+    assert!(rw_out.status.success());
+
+    let staged = run_json(temp.path(), &["proposal", "stage", "--all", "--json"]);
+    assert_eq!(staged["staged"].as_array().expect("staged").len(), 1);
+}

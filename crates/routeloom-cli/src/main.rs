@@ -7,7 +7,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 use routeloom_graph::{DiagnosticScope, DEFAULT_FOCUSED_PACK_BUDGET};
 
 use crate::commands::{
-    run_check, run_init, run_pack_entity, run_pack_focused, run_pack_macro, run_scan, CliError,
+    run_check, run_dev, run_init, run_mcp, run_pack_entity, run_pack_focused, run_pack_macro,
+    run_proposal_stage, run_scan, CliError,
 };
 
 #[derive(Debug, Parser)]
@@ -58,6 +59,52 @@ enum Commands {
     Pack {
         #[command(subcommand)]
         command: PackCommand,
+    },
+    /// Start the local loopback HTTP/SSE daemon (`127.0.0.1`).
+    Dev {
+        #[arg(long, default_value_t = routeloom_server::DEFAULT_PORT)]
+        port: u16,
+        #[arg(long)]
+        offline: bool,
+        #[arg(long)]
+        no_ai: bool,
+    },
+    /// Run the JSON-RPC 2.0 MCP server over stdio (live daemon bridge or standalone).
+    Mcp {
+        #[arg(long, value_enum)]
+        mcp_mode: Option<McpModeArg>,
+    },
+    /// Manage quarantined AI proposals.
+    Proposal {
+        #[command(subcommand)]
+        command: ProposalCommand,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum McpModeArg {
+    Propose,
+    ReadOnly,
+}
+
+impl From<McpModeArg> for routeloom_mcp::McpMode {
+    fn from(value: McpModeArg) -> Self {
+        match value {
+            McpModeArg::Propose => Self::Propose,
+            McpModeArg::ReadOnly => Self::ReadOnly,
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+enum ProposalCommand {
+    /// Promote pending local proposal(s) to `.routeloom/staged-proposals/` for PR review.
+    Stage {
+        proposal_id: Option<String>,
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -114,6 +161,60 @@ fn main() -> ExitCode {
     }
 }
 
+fn dispatch_pack(root: &std::path::Path, command: PackCommand) -> Result<ExitCode, CliError> {
+    match command {
+        PackCommand::Macro { json: _ } => {
+            let pack = run_pack_macro(root)?;
+            println!("{}", serde_json::to_string_pretty(&pack)?);
+        }
+        PackCommand::Focused {
+            entity_id,
+            max_tokens,
+            json: _,
+        } => {
+            let pack = run_pack_focused(root, &entity_id, max_tokens)?;
+            println!("{}", serde_json::to_string_pretty(&pack)?);
+        }
+        PackCommand::Entity { entity_id, json: _ } => {
+            let pack = run_pack_entity(root, &entity_id)?;
+            println!("{}", serde_json::to_string_pretty(&pack)?);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn dispatch_check(
+    root: &std::path::Path,
+    scope: ScopeArg,
+    json: bool,
+) -> Result<ExitCode, CliError> {
+    let out = run_check(root, scope.into())?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    } else {
+        println!(
+            "Diagnostics: {} error(s), {} warning(s), {} corrupt file(s)",
+            out.report.error_count,
+            out.report.warning_count,
+            out.parse_errors.len()
+        );
+        for err in &out.parse_errors {
+            println!(
+                "  [corrupt] {} ({:?}:{:?}): {}",
+                err.relative_path, err.line, err.column, err.message
+            );
+        }
+        for item in &out.report.items {
+            println!("  [{:?}] {:?}: {}", item.severity, item.code, item.message);
+        }
+    }
+    if out.report.error_count > 0 || !out.parse_errors.is_empty() {
+        Ok(ExitCode::FAILURE)
+    } else {
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
 fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
     match cli.command {
         Commands::Init {
@@ -161,51 +262,35 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        Commands::Check { scope, ci: _, json } => {
-            let out = run_check(&cli.root, scope.into())?;
-            if json {
-                println!("{}", serde_json::to_string_pretty(&out)?);
-            } else {
-                println!(
-                    "Diagnostics: {} error(s), {} warning(s), {} corrupt file(s)",
-                    out.report.error_count,
-                    out.report.warning_count,
-                    out.parse_errors.len()
-                );
-                for err in &out.parse_errors {
-                    println!(
-                        "  [corrupt] {} ({:?}:{:?}): {}",
-                        err.relative_path, err.line, err.column, err.message
-                    );
-                }
-                for item in &out.report.items {
-                    println!("  [{:?}] {:?}: {}", item.severity, item.code, item.message);
-                }
-            }
-            if out.report.error_count > 0 || !out.parse_errors.is_empty() {
-                Ok(ExitCode::FAILURE)
-            } else {
-                Ok(ExitCode::SUCCESS)
-            }
+        Commands::Check { scope, ci: _, json } => dispatch_check(&cli.root, scope, json),
+        Commands::Pack { command } => dispatch_pack(&cli.root, command),
+        Commands::Dev {
+            port,
+            offline,
+            no_ai,
+        } => {
+            run_dev(&cli.root, port, offline, no_ai)?;
+            Ok(ExitCode::SUCCESS)
         }
-        Commands::Pack { command } => match command {
-            PackCommand::Macro { json: _ } => {
-                let pack = run_pack_macro(&cli.root)?;
-                println!("{}", serde_json::to_string_pretty(&pack)?);
-                Ok(ExitCode::SUCCESS)
-            }
-            PackCommand::Focused {
-                entity_id,
-                max_tokens,
-                json: _,
+        Commands::Mcp { mcp_mode } => {
+            run_mcp(&cli.root, mcp_mode.map(Into::into))?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Commands::Proposal { command } => match command {
+            ProposalCommand::Stage {
+                proposal_id,
+                all,
+                json,
             } => {
-                let pack = run_pack_focused(&cli.root, &entity_id, max_tokens)?;
-                println!("{}", serde_json::to_string_pretty(&pack)?);
-                Ok(ExitCode::SUCCESS)
-            }
-            PackCommand::Entity { entity_id, json: _ } => {
-                let pack = run_pack_entity(&cli.root, &entity_id)?;
-                println!("{}", serde_json::to_string_pretty(&pack)?);
+                let out = run_proposal_stage(&cli.root, proposal_id.as_deref(), all)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                } else {
+                    println!("Staged {} proposal(s).", out.staged.len());
+                    for path in out.staged {
+                        println!("  {path}");
+                    }
+                }
                 Ok(ExitCode::SUCCESS)
             }
         },

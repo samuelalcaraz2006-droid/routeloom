@@ -1,0 +1,209 @@
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::extract::DefaultBodyLimit;
+use axum::middleware;
+use axum::routing::{get, post, put};
+use axum::Router;
+use chrono::Utc;
+use routeloom_model::{DaemonEvent, SCHEMA_VERSION};
+use routeloom_store::{RepoStore, RepoWatcher, WatchKind, DEFAULT_DEBOUNCE_MS};
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+
+use crate::daemon_info::{generate_session_token, write_daemon_info, DaemonInfo, DaemonInfoGuard};
+use crate::error::ServerError;
+use crate::routes;
+use crate::security::security_middleware;
+use crate::state::AppState;
+
+/// Default loopback daemon port (`MCP_AND_DAEMON_V01.md`).
+pub const DEFAULT_PORT: u16 = 4747;
+
+/// Hard maximum JSON body size for V0.1 API routes (`1 MiB`).
+pub const MAX_BODY_BYTES: usize = 1024 * 1024;
+
+/// Configuration for launching the local loopback daemon.
+#[derive(Debug, Clone)]
+pub struct ServerConfig {
+    pub repo_root: PathBuf,
+    pub port: u16,
+    pub fallback_random_port: bool,
+    pub offline: bool,
+    pub no_ai: bool,
+}
+
+impl ServerConfig {
+    #[must_use]
+    pub fn new(repo_root: impl Into<PathBuf>) -> Self {
+        Self {
+            repo_root: repo_root.into(),
+            port: DEFAULT_PORT,
+            fallback_random_port: true,
+            offline: false,
+            no_ai: false,
+        }
+    }
+}
+
+/// Handle to a running background daemon started via [`spawn_server`].
+pub struct RunningServer {
+    pub addr: SocketAddr,
+    pub token: String,
+    pub state: Arc<AppState>,
+    shutdown_tx: Option<oneshot::Sender<()>>,
+    join_handle: JoinHandle<Result<(), ServerError>>,
+}
+
+impl RunningServer {
+    /// Gracefully stops the daemon and awaits cleanup of `.routeloom/local/daemon.json`.
+    pub async fn shutdown(mut self) -> Result<(), ServerError> {
+        if let Some(tx) = self.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+        self.join_handle
+            .await
+            .map_err(|err| ServerError::Conflict(format!("daemon task panicked: {err}")))?
+    }
+}
+
+/// Builds the hardened `/api/*` router with security middleware and a `1 MiB` body limit.
+pub fn build_router(state: Arc<AppState>) -> Router {
+    let api = Router::new()
+        .route("/health", get(routes::health))
+        .route("/graph", get(routes::get_graph))
+        .route("/scan", post(routes::post_scan))
+        .route("/check", get(routes::get_check))
+        .route(
+            "/decisions",
+            get(routes::list_decisions).post(routes::create_decision),
+        )
+        .route("/decisions/{id}", put(routes::update_decision))
+        .route(
+            "/decisions/{id}/blast-radius",
+            post(routes::post_blast_radius),
+        )
+        .route(
+            "/decisions/{id}/supersede",
+            post(routes::post_supersede_decision),
+        )
+        .route(
+            "/surfaces",
+            get(routes::list_surfaces).post(routes::create_surface),
+        )
+        .route("/surfaces/{id}", put(routes::update_surface))
+        .route(
+            "/surfaces/{id}/reconcile",
+            post(routes::post_reconcile_surface),
+        )
+        .route("/layout", put(routes::put_layout))
+        .route(
+            "/proposals",
+            get(routes::list_proposals).post(routes::create_proposal),
+        )
+        .route("/proposals/{id}/accept", post(routes::post_accept_proposal))
+        .route("/proposals/{id}/reject", post(routes::post_reject_proposal))
+        .route("/proposals/{id}/stage", post(routes::post_stage_proposal))
+        .route("/packs/macro", get(routes::get_macro_pack))
+        .route("/packs/focused", get(routes::get_focused_pack))
+        .route("/packs/entity/{id}", get(routes::get_entity_pack))
+        .route("/events", get(routes::get_events))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            security_middleware,
+        ));
+
+    Router::new().nest("/api", api).with_state(state)
+}
+
+/// Binds strictly on `127.0.0.1`, writes `daemon.json` (`0600`), starts the debounced watcher,
+/// and spawns the `axum` server in the background.
+pub async fn spawn_server(config: ServerConfig) -> Result<RunningServer, ServerError> {
+    let store = RepoStore::new(&config.repo_root);
+    let listener = bind_loopback(config.port, config.fallback_random_port).await?;
+    let addr = listener.local_addr()?;
+    let token = generate_session_token();
+
+    let state = Arc::new(AppState::new(
+        store.clone(),
+        addr.port(),
+        token.clone(),
+        config.offline,
+        config.no_ai,
+    )?);
+
+    let daemon_info = DaemonInfo {
+        pid: std::process::id(),
+        port: addr.port(),
+        token: token.clone(),
+        started_at: Utc::now(),
+        schema_version: SCHEMA_VERSION,
+    };
+    let daemon_info_path = write_daemon_info(&store, &daemon_info)?;
+    let info_guard = DaemonInfoGuard::new(daemon_info_path, token.clone());
+
+    let watcher = RepoWatcher::start(&config.repo_root, DEFAULT_DEBOUNCE_MS).ok();
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let router = build_router(Arc::clone(&state));
+    let watch_state = Arc::clone(&state);
+
+    let join_handle = tokio::spawn(async move {
+        let _guard = info_guard;
+        let _watcher_keepalive = watcher.map(|(w, rx)| {
+            std::thread::spawn(move || {
+                while let Ok(kind) = rx.recv() {
+                    if watch_state.reload_graph().is_ok() {
+                        match kind {
+                            WatchKind::GraphChanged => {
+                                watch_state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+                            }
+                            WatchKind::LayoutChanged => {
+                                watch_state.emit_event(|seq| DaemonEvent::LayoutUpdated { seq });
+                            }
+                            WatchKind::ProposalChanged => {}
+                        }
+                    }
+                }
+            });
+            w
+        });
+
+        axum::serve(listener, router)
+            .with_graceful_shutdown(async move {
+                let _ = shutdown_rx.await;
+            })
+            .await?;
+        Ok(())
+    });
+
+    Ok(RunningServer {
+        addr,
+        token,
+        state,
+        shutdown_tx: Some(shutdown_tx),
+        join_handle,
+    })
+}
+
+/// Runs the local loopback daemon until `Ctrl-C` is received.
+pub async fn serve_until_ctrl_c(config: ServerConfig) -> Result<(), ServerError> {
+    let running = spawn_server(config).await?;
+    eprintln!("RouteLoom daemon listening on http://{}", running.addr);
+    let _ = tokio::signal::ctrl_c().await;
+    running.shutdown().await
+}
+
+async fn bind_loopback(port: u16, fallback_random_port: bool) -> Result<TcpListener, ServerError> {
+    let primary = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    match TcpListener::bind(primary).await {
+        Ok(listener) => Ok(listener),
+        Err(_) if fallback_random_port && port != 0 => {
+            let fallback = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+            Ok(TcpListener::bind(fallback).await?)
+        }
+        Err(err) => Err(ServerError::Io(err)),
+    }
+}
