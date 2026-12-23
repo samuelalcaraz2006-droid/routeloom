@@ -105,6 +105,7 @@ export function SpecsExportView() {
   const [linkStatus, setLinkStatus] = useState<TrackerTicketStatus>("todo");
   const [linkUrl, setLinkUrl] = useState("");
   const [creatingLink, setCreatingLink] = useState(false);
+  const [showAllTickets, setShowAllTickets] = useState(false);
 
   const effectiveEntityId = entityOptions.some((o) => o.id === linkEntityId)
     ? linkEntityId
@@ -481,40 +482,62 @@ export function SpecsExportView() {
             </div>
 
             {compiledBundle && compiledBundle.tickets.length > 0 ? (
-              <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                {compiledBundle.tickets.map((ticket) => (
-                  <li key={ticket.code} className="at-card flex flex-col gap-2 p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <Chip tone="brand" mono className="px-1.5 py-0 text-[10px]">
-                          {ticket.code}
-                        </Chip>
-                        <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
-                          {ticket.layer}
-                        </Chip>
-                      </div>
-                      <Chip tone="info" mono className="px-1.5 py-0 text-[10px]">
-                        {ticket.priority}
-                      </Chip>
-                    </div>
-                    <h2 className="text-sm font-semibold" style={{ color: "var(--text-high)" }}>
-                      {ticket.title}
-                    </h2>
-                    <p className="text-xs leading-relaxed" style={{ color: "var(--text-med)" }}>
-                      {ticket.description}
-                    </p>
-                    {ticket.labels.length > 0 && (
-                      <div className="flex flex-wrap gap-1 pt-1">
-                        {ticket.labels.map((label) => (
-                          <Chip key={label} tone="neutral" className="px-1.5 py-0 text-[10px]">
-                            {label}
+              <>
+                <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {(showAllTickets
+                    ? compiledBundle.tickets
+                    : compiledBundle.tickets.slice(0, 30)
+                  ).map((ticket) => (
+                    <li key={ticket.code} className="at-card flex flex-col gap-2 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <Chip tone="brand" mono className="px-1.5 py-0 text-[10px]">
+                            {ticket.code}
                           </Chip>
-                        ))}
+                          <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+                            {ticket.layer}
+                          </Chip>
+                        </div>
+                        <Chip tone="info" mono className="px-1.5 py-0 text-[10px]">
+                          {ticket.priority}
+                        </Chip>
                       </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
+                      <h2 className="text-sm font-semibold" style={{ color: "var(--text-high)" }}>
+                        {ticket.title}
+                      </h2>
+                      <p className="text-xs leading-relaxed" style={{ color: "var(--text-med)" }}>
+                        {ticket.description}
+                      </p>
+                      {ticket.labels.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-1">
+                          {ticket.labels.map((label) => (
+                            <Chip key={label} tone="neutral" className="px-1.5 py-0 text-[10px]">
+                              {label}
+                            </Chip>
+                          ))}
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                {compiledBundle.tickets.length > 30 && (
+                  <div className="flex items-center justify-between pt-2">
+                    <span className="tabular-nums text-xs" style={{ color: "var(--text-low)" }}>
+                      Affichage de {showAllTickets ? compiledBundle.tickets.length : 30} sur{" "}
+                      {compiledBundle.tickets.length}
+                    </span>
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => setShowAllTickets((prev) => !prev)}
+                    >
+                      {showAllTickets
+                        ? "Réduire (30)"
+                        : `Afficher tout (${compiledBundle.tickets.length})`}
+                    </Button>
+                  </div>
+                )}
+              </>
             ) : (
               <InfoNote tone="info" title="Aucun ticket généré">
                 <p className="text-xs" style={{ color: "var(--text-med)" }}>

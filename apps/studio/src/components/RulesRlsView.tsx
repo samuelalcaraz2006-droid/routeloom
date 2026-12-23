@@ -718,6 +718,8 @@ export function RulesRlsView() {
 }
 
 function SecurityBanner({ items }: { items: DiagnosticItem[] }) {
+  const [expanded, setExpanded] = useState(false);
+
   if (items.length === 0) {
     return (
       <InfoNote
@@ -732,6 +734,9 @@ function SecurityBanner({ items }: { items: DiagnosticItem[] }) {
     );
   }
 
+  const limit = 10;
+  const visible = expanded ? items : items.slice(0, limit);
+
   return (
     <InfoNote
       tone="warning"
@@ -742,9 +747,16 @@ function SecurityBanner({ items }: { items: DiagnosticItem[] }) {
           Passe Sécurité Fonctionnelle ({items.length} alerte{items.length > 1 ? "s" : ""})
         </span>
       }
+      action={
+        items.length > limit ? (
+          <Button variant="secondary" size="xs" onClick={() => setExpanded((prev) => !prev)}>
+            {expanded ? `Réduire (${limit})` : `Afficher tout (${items.length})`}
+          </Button>
+        ) : undefined
+      }
     >
       <ul className="space-y-1.5">
-        {items.map((item, idx) => (
+        {visible.map((item, idx) => (
           <li key={`${item.code}-${item.entity_id ?? idx}`} className="flex flex-wrap items-center gap-2 text-xs">
             <Chip tone="warning" mono className="px-1.5 py-0 text-[10px]">
               {item.code}
@@ -753,6 +765,11 @@ function SecurityBanner({ items }: { items: DiagnosticItem[] }) {
           </li>
         ))}
       </ul>
+      {!expanded && items.length > limit && (
+        <p className="mt-2 tabular-nums text-[11px]" style={{ color: "var(--text-med)" }}>
+          Affichage de {limit} sur {items.length} alertes.
+        </p>
+      )}
     </InfoNote>
   );
 }

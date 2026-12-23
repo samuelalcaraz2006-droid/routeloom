@@ -254,6 +254,11 @@ export function SpecReadableView({
   const [surfaceOnlyGaps, setSurfaceOnlyGaps] = useState(false);
   const [showAllSurfaces, setShowAllSurfaces] = useState(false);
 
+  const [showAllDiagnostics, setShowAllDiagnostics] = useState(false);
+  const visibleDiagnostics = showAllDiagnostics
+    ? bundle.diagnostic_summary.items
+    : bundle.diagnostic_summary.items.slice(0, INITIAL_ROW_LIMIT);
+
   const rlsDisabledCount = useMemo(
     () => objects.filter((o) => o.rls_enabled === false).length,
     [objects],
@@ -862,16 +867,37 @@ export function SpecReadableView({
             />
           </div>
         ) : (
-          <ul className="divide-y" style={{ borderColor: "var(--outline-low)" }}>
-            {bundle.diagnostic_summary.items.map((item, idx) => (
-              <li key={`${item.code}-${item.entity_id ?? idx}`} className="flex flex-wrap items-center gap-2 px-5 py-2.5 text-xs">
-                <Chip tone={severityTone(item.severity)} mono className="px-1.5 py-0 text-[10px]">
-                  {item.code}
-                </Chip>
-                <span style={{ color: "var(--text-high)" }}>{item.message}</span>
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul className="divide-y" style={{ borderColor: "var(--outline-low)" }}>
+              {visibleDiagnostics.map((item, idx) => (
+                <li key={`${item.code}-${item.entity_id ?? idx}`} className="flex flex-wrap items-center gap-2 px-5 py-2.5 text-xs">
+                  <Chip tone={severityTone(item.severity)} mono className="px-1.5 py-0 text-[10px]">
+                    {item.code}
+                  </Chip>
+                  <span style={{ color: "var(--text-high)" }}>{item.message}</span>
+                </li>
+              ))}
+            </ul>
+            {bundle.diagnostic_summary.items.length > INITIAL_ROW_LIMIT && (
+              <div
+                className="flex items-center justify-between border-t px-5 py-2.5"
+                style={{ borderColor: "var(--outline-low)" }}
+              >
+                <span className="tabular-nums text-[11px]" style={{ color: "var(--text-low)" }}>
+                  Affichage de {visibleDiagnostics.length} sur {bundle.diagnostic_summary.items.length}
+                </span>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  onClick={() => setShowAllDiagnostics((prev) => !prev)}
+                >
+                  {showAllDiagnostics
+                    ? "Réduire (25)"
+                    : `Afficher tout (${bundle.diagnostic_summary.items.length})`}
+                </Button>
+              </div>
+            )}
+          </>
         )}
       </section>
     </div>
