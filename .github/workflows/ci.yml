@@ -23,13 +23,13 @@ jobs:
 
       - name: Verify required governance files
         run: |
-          for f in LICENSE README.md SECURITY.md CONTRIBUTING.md OPEN_CORE_PLEDGE.md CHANGELOG.md GLOSSARY.md; do
+          for f in LICENSE README.md SECURITY.md CONTRIBUTING.md OPEN_CORE_PLEDGE.md CHANGELOG.md GLOSSARY.md AGENTS.md CODE_OF_CONDUCT.md; do
             test -f "$f" || { echo "Missing required file: $f"; exit 1; }
           done
 
       - name: Check for leaked local machine paths
         run: |
-          if grep -rnE --exclude-dir=.git --exclude='ci.yml' --exclude='CONTRIBUTING.md' --exclude='pull_request_template.md' '/(home|Users)/[A-Za-z0-9._-]+' .; then
+          if grep -rnE --exclude-dir=.git --exclude-dir=target --exclude-dir=node_modules --exclude='ci.yml' --exclude='CONTRIBUTING.md' --exclude='pull_request_template.md' --exclude='Makefile' '/(home|Users)/[A-Za-z0-9._-]+' .; then
             echo "Detected hardcoded local machine path(s)!"
             exit 1
           fi
@@ -48,6 +48,49 @@ jobs:
             fi
           done
 
+  rust:
+    name: Rust format, lint, tests & contract drift
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Build Studio bundle for rust-embed
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @routeloom/studio build
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run tests
+        run: cargo test --workspace
+
+      - name: Verify exported JSON Schemas and TypeScript types are up to date
+        run: |
+          cargo run -p routeloom-model --bin export-contracts
+          git diff --exit-code docs/schemas/v1 apps/studio/src/generated
+
   secrets:
     name: Secret scanning (gitleaks)
     runs-on: ubuntu-latest
@@ -62,6 +105,48 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Future jobs to enable in feat/v0.1-* once Cargo.toml and apps/studio exist:
-  # - rust: cargo fmt --check, cargo clippy --all-targets -- -D warnings, cargo test, cargo audit, cargo deny
-  # - studio: pnpm install --frozen-lockfile, pnpm typecheck, pnpm test, pnpm audit --frozen-lockfile
+  supply-chain:
+    name: Rust license & advisory checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run cargo-deny
+        uses: EmbarkStudios/cargo-deny-action@v2
+
+      - name: Run cargo-audit
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  studio:
+    name: Studio TypeScript contract check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck generated contracts and Studio
+        run: pnpm --filter @routeloom/studio typecheck
+
+      - name: Run Studio component tests
+        run: pnpm --filter @routeloom/studio test
+
+      - name: Build Studio production bundle
+        run: pnpm --filter @routeloom/studio build
+
+      - name: Audit JS dependencies
+        run: pnpm audit --frozen-lockfile --audit-level=high

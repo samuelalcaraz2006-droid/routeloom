@@ -1,0 +1,134 @@
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+const DENIED_DIRS: &[&str] = &[".git", "node_modules", ".next"];
+const DENIED_FILENAMES: &[&str] = &[".npmrc", ".netrc", "id_rsa", "id_ed25519"];
+const DENIED_EXTENSIONS: &[&str] = &["pem", "key", "p12", "pfx", "crt", "der", "jks"];
+
+/// Immutable hardcoded denylist matching `SECURITY.md`.
+///
+/// Rejects `.git/`, `node_modules/`, `.next/`, `.routeloom/local/`, `.env*`,
+/// credential files, and private key/certificate extensions.
+#[must_use]
+pub fn is_denied_path(rel: &Path) -> bool {
+    let mut parts = Vec::new();
+    for component in rel.components() {
+        if let Component::Normal(os_str) = component {
+            let s = os_str.to_string_lossy();
+            if DENIED_DIRS.iter().any(|d| s.eq_ignore_ascii_case(d)) {
+                return true;
+            }
+            parts.push(s.to_ascii_lowercase());
+        }
+    }
+
+    if parts.len() >= 2 && parts[0] == ".routeloom" && parts[1] == "local" {
+        return true;
+    }
+
+    if let Some(file_name) = rel.file_name().and_then(|n| n.to_str()) {
+        let lower = file_name.to_ascii_lowercase();
+        if lower.starts_with(".env") || DENIED_FILENAMES.contains(&lower.as_str()) {
+            return true;
+        }
+    }
+
+    if let Some(ext) = rel.extension().and_then(|e| e.to_str()) {
+        let lower = ext.to_ascii_lowercase();
+        if DENIED_EXTENSIONS.contains(&lower.as_str()) {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Validates and confines a configured relative `app_root` inside `canonical_repo_root`.
+pub fn confine_relative_root(
+    canonical_repo_root: &Path,
+    root_rel: &str,
+) -> Result<PathBuf, String> {
+    let rel_path = Path::new(root_rel);
+    if root_rel.is_empty() || rel_path.is_absolute() || root_rel.starts_with('\\') {
+        return Err(format!("app_root `{root_rel}` must be a relative path"));
+    }
+    let bytes = root_rel.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Err(format!(
+            "app_root `{root_rel}` cannot contain a Windows drive prefix"
+        ));
+    }
+    if rel_path.components().any(|c| {
+        matches!(
+            c,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    }) {
+        return Err(format!(
+            "app_root `{root_rel}` cannot traverse parent directories (`..`)"
+        ));
+    }
+    if is_denied_path(rel_path) {
+        return Err(format!(
+            "app_root `{root_rel}` is denied by security policy"
+        ));
+    }
+
+    let joined = canonical_repo_root.join(rel_path);
+    if !joined.exists() && fs::symlink_metadata(&joined).is_err() {
+        return Err(format!("app_root `{root_rel}` does not exist"));
+    }
+
+    confine_existing_path(canonical_repo_root, &joined)
+}
+
+/// Canonicalizes an existing path and enforces strict containment inside `canonical_repo_root`.
+pub fn confine_existing_path(canonical_repo_root: &Path, path: &Path) -> Result<PathBuf, String> {
+    let _meta = fs::symlink_metadata(path)
+        .map_err(|err| format!("cannot stat `{}`: {err}", path.display()))?;
+    let canonical = fs::canonicalize(path)
+        .map_err(|err| format!("cannot canonicalize `{}`: {err}", path.display()))?;
+    if !canonical.starts_with(canonical_repo_root) {
+        return Err(format!(
+            "resolved path `{}` escapes repository root",
+            path.display()
+        ));
+    }
+    Ok(canonical)
+}
+
+/// Reads a UTF-8 source file strictly enforcing confinement, denylist, and byte limit.
+pub fn read_confined_file(
+    canonical_repo_root: &Path,
+    path: &Path,
+    max_bytes: u64,
+) -> Result<(PathBuf, String), String> {
+    let canonical = confine_existing_path(canonical_repo_root, path)?;
+    let rel = canonical
+        .strip_prefix(canonical_repo_root)
+        .map_err(|_| "resolved path escapes repository root".to_owned())?;
+    if is_denied_path(rel) {
+        return Err(format!(
+            "path `{}` is denied by security policy",
+            rel.display()
+        ));
+    }
+
+    let meta = fs::metadata(&canonical)
+        .map_err(|err| format!("cannot read metadata for `{}`: {err}", rel.display()))?;
+    if !meta.is_file() {
+        return Err(format!("path `{}` is not a regular file", rel.display()));
+    }
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "file `{}` exceeds max size ({} > {} bytes)",
+            rel.display(),
+            meta.len(),
+            max_bytes
+        ));
+    }
+
+    let content = fs::read_to_string(&canonical)
+        .map_err(|err| format!("failed to read `{}` as UTF-8: {err}", rel.display()))?;
+    Ok((canonical, content))
+}

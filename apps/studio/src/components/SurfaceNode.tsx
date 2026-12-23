@@ -1,0 +1,249 @@
+import { Handle, Position, useStore, type NodeProps } from "@xyflow/react";
+import { ChevronDown, ChevronUp } from "lucide-react";
+import type { StateCoverage, Surface, SurfaceStateKey } from "../generated";
+import { Chip, type Tone } from "./ui";
+
+export const SURFACE_STATES: SurfaceStateKey[] = [
+  "normal",
+  "empty",
+  "loading",
+  "error",
+  "unauthorized",
+];
+
+const STATE_LABELS: Record<SurfaceStateKey, string> = {
+  normal: "Normal",
+  empty: "Vide",
+  loading: "Chargement",
+  error: "Erreur",
+  unauthorized: "Non autorisé",
+};
+
+export interface SurfaceNodeData extends Record<string, unknown> {
+  surface: Surface;
+  isStale: boolean;
+  isImpacted: boolean;
+  isExpanded: boolean;
+  onToggleExpand: (id: string) => void;
+  onSelect: (id: string) => void;
+}
+
+function stateDotColor(coverage: StateCoverage): string {
+  switch (coverage) {
+    case "covered":
+      return "var(--p-success-500)";
+    case "draft":
+      return "var(--p-brand-500)";
+    case "na":
+      return "var(--text-low)";
+    case "missing":
+      return "var(--warning-dot)";
+  }
+}
+
+function stateChipTone(coverage: StateCoverage): Tone {
+  switch (coverage) {
+    case "covered":
+      return "success";
+    case "draft":
+      return "brand";
+    case "na":
+      return "neutral";
+    case "missing":
+      return "warning";
+  }
+}
+
+function fidelityTone(surface: Surface): Tone {
+  if (surface.status === "ghost") {
+    return "neutral";
+  }
+  switch (surface.fidelity) {
+    case "live_mockup":
+      return "success";
+    case "wireframe":
+      return "info";
+    case "intention":
+      return "brand";
+    default:
+      return "neutral";
+  }
+}
+
+export function SurfaceNode({ data, selected }: NodeProps) {
+  const nodeData = data as SurfaceNodeData;
+  const zoom = useStore((s) => s.transform[2]);
+  const { surface, isStale, isImpacted, isExpanded, onToggleExpand, onSelect } = nodeData;
+
+  const mode: "macro" | "atelier" | "focus" =
+    isExpanded || zoom > 1.1 ? "focus" : zoom <= 0.5 ? "macro" : "atelier";
+
+  const highlighted = isStale || isImpacted;
+  const borderColor = highlighted
+    ? "var(--p-warning-600)"
+    : selected
+      ? "var(--p-brand-500)"
+      : "var(--outline-med)";
+
+  const shadow = highlighted
+    ? "var(--ring-warning), var(--shadow-e2)"
+    : selected
+      ? "var(--ring-primary), var(--shadow-e3)"
+      : "var(--shadow-e2)";
+
+  return (
+    <div
+      data-surface-id={surface.id}
+      data-zoom-mode={mode}
+      onClick={() => onSelect(surface.id)}
+      className="relative min-w-56 max-w-68 rounded-[14px] border px-3.5 py-3 text-left"
+      style={{
+        backgroundColor: surface.status === "ghost" ? "var(--surface-s1)" : "var(--surface-s0)",
+        borderColor,
+        borderStyle: surface.status === "ghost" ? "dashed" : "solid",
+        boxShadow: shadow,
+      }}
+    >
+      {/* Target handle */}
+      <Handle
+        type="target"
+        position={Position.Left}
+        style={{
+          background: "var(--surface-s0)",
+          border: "2px solid var(--outline-high)",
+          width: 9,
+          height: 9,
+        }}
+      />
+
+      {mode === "macro" ? (
+        <div className="flex items-center justify-between gap-2">
+          <span className="truncate text-sm font-semibold" style={{ color: "var(--text-high)" }}>
+            {surface.title}
+          </span>
+          {highlighted && (
+            <span
+              className="h-2.5 w-2.5 shrink-0 rounded-full"
+              style={{ backgroundColor: "var(--warning-dot)" }}
+              aria-label="À réconcilier"
+            />
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <span
+              className="text-[13px] font-semibold leading-snug"
+              style={{ color: "var(--text-high)" }}
+            >
+              {surface.title}
+            </span>
+            <Chip tone={fidelityTone(surface)} className="px-1.5 py-0 text-[10px]">
+              {surface.status === "ghost" ? "Fantôme" : surface.fidelity}
+            </Chip>
+          </div>
+
+          {surface.code_binding?.route_pattern && (
+            <code
+              className="font-mono-code block truncate rounded-[6px] border px-2 py-0.5 text-[11px]"
+              style={{
+                backgroundColor: "var(--surface-s2)",
+                borderColor: "var(--outline-low)",
+                color: "var(--text-med)",
+              }}
+            >
+              {surface.code_binding.route_pattern}
+            </code>
+          )}
+
+          {mode === "atelier" ? (
+            <div className="flex items-center justify-between pt-0.5">
+              <div className="flex items-center gap-1.5" aria-label="Couverture des 5 états">
+                {SURFACE_STATES.map((key) => (
+                  <span
+                    key={key}
+                    title={`${STATE_LABELS[key]}: ${surface.states[key]}`}
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{
+                      backgroundColor: stateDotColor(surface.states[key]),
+                      boxShadow: "inset 0 0 0 1px rgba(0, 0, 0, 0.12)",
+                    }}
+                  />
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleExpand(surface.id);
+                }}
+                className="inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium transition-colors"
+                style={{ color: "var(--text-med)" }}
+              >
+                <span>Déplier</span>
+                <ChevronDown className="h-3 w-3" aria-hidden="true" />
+              </button>
+            </div>
+          ) : (
+            <div
+              className="flex flex-col gap-1.5 border-t pt-2.5"
+              style={{ borderColor: "var(--outline-low)" }}
+            >
+              {SURFACE_STATES.map((key) => (
+                <div
+                  key={key}
+                  className="flex items-center justify-between gap-2 text-[11px]"
+                >
+                  <span style={{ color: "var(--text-high)" }}>{STATE_LABELS[key]}</span>
+                  <Chip
+                    tone={stateChipTone(surface.states[key])}
+                    dot
+                    className="px-1.5 py-0 text-[10px]"
+                  >
+                    {surface.states[key]}
+                  </Chip>
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleExpand(surface.id);
+                }}
+                className="mt-1 inline-flex items-center gap-1 self-end rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium transition-colors"
+                style={{ color: "var(--text-med)" }}
+              >
+                <span>Replier</span>
+                <ChevronUp className="h-3 w-3" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {highlighted && (
+            <Chip tone="warning" dot className="self-start px-2 py-0.5 text-[10px]">
+              {isImpacted ? "Impact Blast Radius" : "À réconcilier"}
+            </Chip>
+          )}
+        </div>
+      )}
+
+      {/* Permanent 5 state handles so edges never detach when collapsed */}
+      {SURFACE_STATES.map((key, index) => (
+        <Handle
+          key={key}
+          id={`state:${key}`}
+          type="source"
+          position={Position.Right}
+          style={{
+            top: `${20 + index * 15}%`,
+            width: 8,
+            height: 8,
+            opacity: mode === "focus" ? 1 : 0.45,
+            background: stateDotColor(surface.states[key]),
+            border: "2px solid var(--surface-s0)",
+          }}
+        />
+      ))}
+    </div>
+  );
+}

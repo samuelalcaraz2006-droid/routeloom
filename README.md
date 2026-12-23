@@ -4,7 +4,7 @@
 
 RouteLoom relie vos **Décisions**, vos **Règles métier**, votre **Contrat Design System**, votre **Passe Sécurité Fonctionnelle** et vos **Surfaces vivantes** (React / Next.js) dans un canvas 2D calme et versionnable dans Git — tout en alimentant vos agents IA via des **Packs de contexte** ciblés et des **Propositions** maintenues en quarantaine humaine.
 
-> **Statut du projet** : phase de cadrage & fondations architecturales (**pre-alpha**, aucun code applicatif publié).  
+> **Statut du projet** : **`v0.1.0`** (stable sur `main` ; développement V0.2 sur `staging`).  
 > **Licence** : [Apache-2.0](./LICENSE) · **Zéro télémétrie** · **Engagement anti-rug-pull** : [OPEN_CORE_PLEDGE.md](./OPEN_CORE_PLEDGE.md)
 
 ---
@@ -44,13 +44,33 @@ Voir la [Feuille de route détaillée](./docs/ROADMAP.md) :
 
 ---
 
+## Démarrage rapide (V0.1)
+
+```bash
+# Construire le Studio et vérifier tout le workspace
+make check
+
+# Initialiser et cartographier un dépôt Next.js App Router (ex. fixture demo-saas)
+cargo run -p routeloom-cli -- --root examples/demo-saas init --name demo-saas
+cargo run -p routeloom-cli -- --root examples/demo-saas scan --apply
+cargo run -p routeloom-cli -- --root examples/demo-saas check
+
+# Lancer le Studio 2D + API loopback (127.0.0.1:4747)
+cargo run -p routeloom-cli -- --root examples/demo-saas dev
+
+# Brancher un agent IA en MCP (stdio JSON-RPC 2.0, pont live vers le daemon si actif)
+cargo run -p routeloom-cli -- --root examples/demo-saas mcp
+```
+
+---
+
 ## Documentation fondatrice
 
 - [GLOSSARY.md](./GLOSSARY.md) — Langage métier canonique du domaine RouteLoom
 - [docs/adr/](./docs/adr/) — Décisions d'architecture (`ADR-0001` à `ADR-0014`)
 - [docs/ROADMAP.md](./docs/ROADMAP.md) — Paliers de livraison et canaux de release
-- [docs/BRAINSTORM.md](./docs/BRAINSTORM.md) — Carnet de cadrage
-- [docs/SWARM_BRAINSTORM.md](./docs/SWARM_BRAINSTORM.md) — Synthèse critique multi-spécialistes
+- [docs/discovery/BRAINSTORM.md](./docs/discovery/BRAINSTORM.md) — Carnet de cadrage (archive)
+- [docs/discovery/SWARM_BRAINSTORM.md](./docs/discovery/SWARM_BRAINSTORM.md) — Synthèse critique multi-spécialistes (archive)
 - [SECURITY.md](./SECURITY.md) — Modèle de menaces et divulgation coordonnée
 - [CONTRIBUTING.md](./CONTRIBUTING.md) — Workflow collaboratif (`feat/* → staging → main`), DCO et SemVer
 - [OPEN_CORE_PLEDGE.md](./OPEN_CORE_PLEDGE.md) — Garantie Apache-2.0 du cœur

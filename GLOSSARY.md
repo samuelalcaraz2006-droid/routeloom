@@ -44,6 +44,10 @@ _Éviter_ : Maquettage direct, refonte totale
 Esquisse basse fidélité d'une surface composée de blocs structurels nommés (en-tête, filtres, tableau, tiroir, action principale) permettant de valider le contenu et l'ergonomie avant de coder l'interface, complétable par des croquis externes en tant qu'Assets.
 _Éviter_ : Dessin libre, maquette haute fidélité
 
+**Persona** :
+Profil d'utilisateur réel caractérisé par son rôle, son plan et son contexte d'usage concret (fréquence, niveau d'interruption, aisance numérique, coût d'une erreur) servant à évaluer les parcours et l'ergonomie.
+_Éviter_ : Utilisateur générique, simple rôle technique
+
 **Scénario d'usage** :
 Enchaînement ordonné d'étapes vécues par un persona à travers une ou plusieurs surfaces (y compris hors-app), rejouable dès le stade d'intention pour détecter les frictions et optimiser le parcours avant réalisation.
 _Éviter_ : Simple user story isolée, flux technique

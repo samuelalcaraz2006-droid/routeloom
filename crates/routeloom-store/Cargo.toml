@@ -1,0 +1,25 @@
+[package]
+name = "routeloom-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Canonical TOML repository store, atomic writes, fs2 locking, and debounced watcher for RouteLoom."
+
+[lints]
+workspace = true
+
+[dependencies]
+fs2.workspace = true
+notify.workspace = true
+notify-debouncer-mini.workspace = true
+routeloom-model.workspace = true
+serde.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+walkdir.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true

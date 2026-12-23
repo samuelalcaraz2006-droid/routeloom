@@ -1,0 +1,23 @@
+[package]
+name = "routeloom-graph"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "In-memory semantic product graph, rev_hash cascade detection, diagnostics, blast radius, and tiered context packs for RouteLoom."
+
+[lints]
+workspace = true
+
+[dependencies]
+petgraph.workspace = true
+routeloom-model.workspace = true
+routeloom-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true
+tempfile.workspace = true

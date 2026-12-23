@@ -1,0 +1,34 @@
+[package]
+name = "routeloom-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Hardened loopback HTTP/SSE daemon for RouteLoom (axum 0.8)."
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+chrono.workspace = true
+http.workspace = true
+mime_guess.workspace = true
+rand.workspace = true
+rust-embed.workspace = true
+routeloom-graph.workspace = true
+routeloom-model.workspace = true
+routeloom-ports.workspace = true
+routeloom-scanner-nextjs.workspace = true
+routeloom-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+tower.workspace = true

@@ -6,9 +6,39 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce pr
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-23
+
+Première version **stable** (`main`, canal `stable`) de RouteLoom — *Compilateur de Vérité Produit* Git-natif, local-first et open source (Apache-2.0).
+
+### Summary
+
+- **Cœur Rust & vérité unique** : `routeloom-model`, `routeloom-store` (TOML canonique LF, écritures atomiques, verrou `fs2`, confinement des chemins/symlinks) et `routeloom-graph` (`petgraph`, cascade *À réconcilier* en RAM via `rev_hash` `blake3`, *Blast Radius* BFS, Packs de contexte **N1 / N2 / N3**).
+- **Scanner Next.js App Router & monorepo** : analyse statique AST en lecture seule (`oxc_parser`/`oxc_resolver`), auto-détection `apps/*/src/app` & `packages/*/src/app` avec remontée au `tsconfig.json` local, denylist immuable.
+- **Studio 2D Atomize 3.4 embarqué** : React 19 + `@xyflow/react` + Tailwind v4, thème Clair/Sombre/Système, polices SIL OFL-1.1 auto-hébergées hors-ligne (`font-src 'self'`, `assetsInlineLimit: 0`), double accueil Grill 5 cartes / scan, liaison Décision ↔ Surface dans l'Inspecteur, file calme Propositions (`A`/`E`/`R`) et palette `⌘K`.
+- **Daemon local & pont MCP `stdio`** : serveur `axum` loopback `127.0.0.1` (`Host`/`Origin`/`Sec-Fetch-Site`, jeton CSPRNG 256-bit, `daemon.json` `0600`), 6 outils MCP typés (`--mcp-mode read-only`), quarantaine locale stricte et migration `superseded_by` lors de la réconciliation.
+- **Qualité & supply chain** : E2E V0.1 vérifié, dogfooding lecture seule validé sur un vrai monorepo Next.js (77 surfaces, 305 arêtes, 0 warning en 1,74 s), CI `cargo-deny` / `cargo-audit`, `pnpm audit` à 0 vulnérabilité.
+
+## [0.1.0-rc.2] - 2026-12-23
+
 ### Added
 
-- Glossaire métier canonique (`GLOSSARY.md`).
-- Décisions d'architecture fondatrices (`ADR-0001` à `ADR-0014`), incluant le stockage TOML canonique granulaire, les identifiants ULID immuables avec invalidation en mémoire (`rev_hash` `blake3`), l'isolation des profils de preview hors dépôt (`$XDG_DATA_HOME`), l'architecture par ports/adaptateurs, la licence Apache-2.0 et le workflow collaboratif `feat/* → staging → main` + canaux `canary`/`stable`.
-- Feuille de route détaillée V0.1 → V1.0 (`docs/ROADMAP.md`) et synthèse multi-spécialistes (`docs/SWARM_BRAINSTORM.md`).
-- Socle open source entreprise : `README.md`, `LICENSE` (Apache-2.0), `SECURITY.md` (Threat Model), `CONTRIBUTING.md` (DCO + Conventional Commits), `OPEN_CORE_PLEDGE.md`, `.github/CODEOWNERS`, template de PR et CI d'hygiène & secret scanning.
+- **Refonte Studio « Atomize 3.4 » (`apps/studio`)** : architecture CSS 3 couches ([`tokens.css`](./apps/studio/src/tokens.css), [`styles.css`](./apps/studio/src/styles.css)) avec modes Clair/Sombre/Système (`ThemeToggle`), primitives UI réutilisables (`Button`, `Chip`, `InfoNote`, `FeatureIcon`, `Kbd`), polices SIL OFL-1.1 auto-hébergées hors-ligne (`Open Sauce Two`, `Radio Canada Big Variable`, `JetBrains Mono Variable`), directive CSP `font-src 'self'` et `assetsInlineLimit: 0`.
+- **Auto-détection monorepo Next.js (`routeloom-scanner-nextjs`)** : découverte sécurisée des sous-apps `apps/*/src/app`, `apps/*/app`, `packages/*/src/app` et `packages/*/app` lorsque la racine ne contient pas d'App Router direct, avec `ConfinedResolver::for_app_root` remontant au `tsconfig.json` local pour résoudre les alias `@/*`.
+- **Rattachement Décision ↔ Surface dans l'Inspecteur (`apps/studio`)** : section *Décisions rattachées* permettant de lier/délier des Décisions actives à une Surface depuis `InspectorDrawer`, plus rendu propre des extraits `` `code` `` inline dans l'intention d'une Surface.
+
+### Fixed
+
+- **Migration `superseded_by` lors de la réconciliation (`routeloom-server`)** : `POST /api/surfaces/{id}/reconcile` suit désormais la chaîne `superseded_by` (protégée contre les boucles) pour migrer `validated_refs` vers la Décision active de remplacement au lieu de perdre le lien normatif.
+- **Lisibilité du Canvas (`apps/studio`)** : grille par défaut élargie à `360×220` et `fitViewOptions={{ padding: 0.22 }}` pour aérer les libellés d'arêtes et préserver la marge au-dessus de la barre flottante.
+
+## [0.1.0-rc.1] - 2026-12-23
+
+### Added
+
+- **Modèle & contrats (`routeloom-model`, Lot 1 & 1.1)** : identifiants ULID Crockford Base32 immuables, `rev_hash` `blake3` (8 hex), export déterministe de 10 JSON Schemas (`docs/schemas/v1/`) et bindings TypeScript vérifiés (`apps/studio/src/generated/` + `index.ts`), `rust-toolchain.toml`, `deny.toml` et `Makefile` (`make check`).
+- **Stockage & graphe produit (`routeloom-store`, `routeloom-graph`, Lot 2)** : TOML canonique LF trié, écritures atomiques, verrou `fs2`, confinement des chemins/symlinks, parsing résilient avec ligne/colonne exacte, watcher debouncé 120 ms, `StableDiGraph` séparant arêtes normatives et topologiques, calcul en RAM de `StaleStatus` (*À réconcilier*), `MissingRef`, cycles normatifs (`tarjan_scc`), `simulate_blast_radius` (BFS), `run_diagnostics` et Packs de contexte **N1 / N2 / N3**.
+- **Ports, scanner Next.js & CLI (`routeloom-ports`, `routeloom-scanner-nextjs`, `routeloom-cli`, Lot 3)** : trait agnostique `ScannerPort`, scanner lecture seule `ignore` + `oxc_parser 0.164` + `oxc_resolver 11` (confinement `canonicalize`, denylist `.env*`/`.pem`/`.key`/`.git/`/`.routeloom/local/`, héritage `loading`/`error`/`not-found`/`unauthorized`, résolution 1-hop `@/`), fixture `examples/demo-saas` (13 pages) et CLI `init` / `scan [--apply]` / `check` / `pack`.
+- **Daemon local & serveur MCP (`routeloom-server`, `routeloom-mcp`, Lot 4)** : API REST complète + SSE (`Last-Event-ID`) sur `127.0.0.1` avec garde-fous `Host`/`Origin`/`Sec-Fetch-Site`, jeton CSPRNG 256-bit, `daemon.json` `0600`, limite `1 MiB` ; pont MCP `stdio` JSON-RPC 2.0 (6 outils typés, `--mcp-mode read-only`, rate limiter `60 req/min`, limite `64 KiB`, quarantaine locale stricte) ; commandes CLI `dev`, `mcp`, `proposal stage`.
+- **Studio 2D calme (`apps/studio`, Lot 5)** : React 19 + Vite + `@xyflow/react` + Tailwind v4 + Zustand (palette clair/sombre WCAG AA, double accueil Grill 5 cartes / scan Next.js, zoom sémantique 3 paliers + 5 `<Handle id="state:*">` permanents, Arbre de Décisions + *Blast Radius* ambre, file calme Propositions `A`/`E`/`R`, palette `⌘K` sur `<dialog>` natif), tests Vitest et embarquement dans le binaire via `rust-embed`.
+- **Assurance qualité & supply chain (Lot 6)** : suite E2E couvrant les 3 critères de sortie V0.1 (`< 5 s`, diff Git 1-fichier, Pack `< 3 000` tokens sans Décision remplacée et zéro pollution `git status`), job CI `supply-chain` (`cargo-deny` + `cargo-audit`) et `pnpm audit` propre.
+- **Gouvernance & documentation** : `GLOSSARY.md`, `ADR-0001` à `ADR-0014`, `SECURITY.md` (Threat Model), `CONTRIBUTING.md`, `OPEN_CORE_PLEDGE.md`, `docs/ROADMAP.md`, `docs/specs/` et archives `docs/discovery/`.

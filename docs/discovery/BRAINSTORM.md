@@ -1,31 +1,32 @@
-# RouteLoom — Carnet de Brainstorming (Vivant)
+# RouteLoom — Carnet de Brainstorming (Archive de cadrage)
 
-> **Rôle de ce document** : Zone libre de réflexion et de tri. **Rien ici n'est figé** : une idée ne devient officielle que lorsqu'elle est tranchée ensemble et déplacée dans [`GLOSSARY.md`](../GLOSSARY.md) ou [`docs/adr/`](./adr/).  
+> **Archive** : Document de découverte initial conservé à titre historique. Les décisions normatives, schémas et spécifications vivent désormais dans [`docs/adr/`](../adr/) et [`docs/specs/`](../specs/).  
+> **Rôle d'origine** : Zone libre de réflexion et de tri. Une idée ne devient officielle que lorsqu'elle est tranchée ensemble et déplacée dans [`GLOSSARY.md`](../../GLOSSARY.md) ou [`docs/adr/`](../adr/).  
 > **Légende** : `[ ]` À explorer · `[~]` Esquissé à l'oral, à formaliser · `[x]` Tranché & consigné
 
 ---
 
 ## 0. Déjà tranché (références officielles — ne pas dupliquer ici)
 
-- Vocabulaire acté : [`GLOSSARY.md`](../GLOSSARY.md)
+- Vocabulaire acté : [`GLOSSARY.md`](../../GLOSSARY.md)
 - Décisions fondatrices actées :
-  - [`ADR-0001`](./adr/0001-local-first-in-target-repo.md) — Stockage local-first dans le dépôt Git du projet cible
-  - [`ADR-0002`](./adr/0002-single-source-decisions-with-cascade-invalidation.md) — Décisions à source unique et invalidation en cascade (« À réconcilier »)
-  - [`ADR-0003`](./adr/0003-human-gated-proposals-and-dual-ai-mode.md) — Propositions IA en quarantaine et trois modes IA officiels (MCP, CLI locaux, BYOK)
-  - [`ADR-0004`](./adr/0004-reference-design-system-not-visual-ui-editor.md) — Greffe sur maquettes codées et Contrat Design System (pas d'éditeur UI)
-  - [`ADR-0005`](./adr/0005-universal-mcp-cli-asset-hub.md) — Hub ouvert MCP/CLI d'ingestion d'Assets
-  - [`ADR-0006`](./adr/0006-routeloom-product-master-linear-delivery-mirror.md) — Primauté produit de RouteLoom et traçabilité multi-couches Linear
-  - [`ADR-0007`](./adr/0007-preview-auth-profiles-and-optional-state-mocks.md) — Previews authentifiées par comptes de test locaux et mocks d'états optionnels
-  - [`ADR-0008`](./adr/0008-granular-files-and-local-first-heavy-assets.md) — Stockage granulaire anti-conflits Git et assets lourds local-first
-  - [`ADR-0009`](./adr/0009-conceptual-backend-rls-model-first.md) — Modélisation conceptuelle Backend et RLS en V1
-  - [`ADR-0010`](./adr/0010-rust-core-react-studio-precompiled-distribution.md) — Cœur Rust, Studio 2D React/TypeScript et distribution par binaire précompilé
-  - [`ADR-0011`](./adr/0011-tiered-context-packs-for-agents.md) — Chargement progressif par Packs de contexte ciblés pour les agents
-  - [`ADR-0012`](./adr/0012-agnostic-ports-and-adapters-core.md) — Cœur agnostique par ports et adaptateurs (scanners, trackers, assets, IA)
-  - [`ADR-0013`](./adr/0013-apache-2-0-license.md) — Licence open source Apache-2.0
-  - [`ADR-0014`](./adr/0014-git-staging-semver-release-workflow.md) — Workflow collaboratif `feat → staging → main`, SemVer et canaux de diffusion
+  - [`ADR-0001`](../adr/0001-local-first-in-target-repo.md) — Stockage local-first dans le dépôt Git du projet cible
+  - [`ADR-0002`](../adr/0002-single-source-decisions-with-cascade-invalidation.md) — Décisions à source unique et invalidation en cascade (« À réconcilier »)
+  - [`ADR-0003`](../adr/0003-human-gated-proposals-and-dual-ai-mode.md) — Propositions IA en quarantaine et trois modes IA officiels (MCP, CLI locaux, BYOK)
+  - [`ADR-0004`](../adr/0004-reference-design-system-not-visual-ui-editor.md) — Greffe sur maquettes codées et Contrat Design System (pas d'éditeur UI)
+  - [`ADR-0005`](../adr/0005-universal-mcp-cli-asset-hub.md) — Hub ouvert MCP/CLI d'ingestion d'Assets
+  - [`ADR-0006`](../adr/0006-routeloom-product-master-linear-delivery-mirror.md) — Primauté produit de RouteLoom et traçabilité multi-couches Linear
+  - [`ADR-0007`](../adr/0007-preview-auth-profiles-and-optional-state-mocks.md) — Previews authentifiées par comptes de test locaux et mocks d'états optionnels
+  - [`ADR-0008`](../adr/0008-granular-files-and-local-first-heavy-assets.md) — Stockage granulaire anti-conflits Git et assets lourds local-first
+  - [`ADR-0009`](../adr/0009-conceptual-backend-rls-model-first.md) — Modélisation conceptuelle Backend et RLS en V1
+  - [`ADR-0010`](../adr/0010-rust-core-react-studio-precompiled-distribution.md) — Cœur Rust, Studio 2D React/TypeScript et distribution par binaire précompilé
+  - [`ADR-0011`](../adr/0011-tiered-context-packs-for-agents.md) — Chargement progressif par Packs de contexte ciblés pour les agents
+  - [`ADR-0012`](../adr/0012-agnostic-ports-and-adapters-core.md) — Cœur agnostique par ports et adaptateurs (scanners, trackers, assets, IA)
+  - [`ADR-0013`](../adr/0013-apache-2-0-license.md) — Licence open source Apache-2.0
+  - [`ADR-0014`](../adr/0014-git-staging-semver-release-workflow.md) — Workflow collaboratif `feat → staging → main`, SemVer et canaux de diffusion
 - Documents de pilotage :
   - [`SWARM_BRAINSTORM.md`](./SWARM_BRAINSTORM.md) — Synthèse critique multi-spécialistes
-  - [`ROADMAP.md`](./ROADMAP.md) — Feuille de route officielle V0.1 → V1.0 et politique de diffusion
+  - [`ROADMAP.md`](../ROADMAP.md) — Feuille de route officielle V0.1 → V1.0 et politique de diffusion
 
 ---
 
@@ -72,7 +73,7 @@
 
 ## Thème 5 — Compilation Specs, Roadmap, Templates & Linear
 
-- `[x]` **Specs et Roadmap compilées** : Vues générées automatiquement depuis la source unique (Graphe + Décisions actives + Règles métier + Contrat Design System) pour éliminer les contradictions. *(Paliers officiels dans [`ROADMAP.md`](./ROADMAP.md).)*
+- `[x]` **Specs et Roadmap compilées** : Vues générées automatiquement depuis la source unique (Graphe + Décisions actives + Règles métier + Contrat Design System) pour éliminer les contradictions. *(Paliers officiels dans [`ROADMAP.md`](../ROADMAP.md).)*
 - `[x]` **Traçabilité multi-couches avec Linear (voir ADR-0006)** : Rattacher Surfaces, Règles métier, Scénarios ou Specs à un ou plusieurs tickets Linear (`Élément ↔ 1..N tickets`) avec mapping de couches **configurable** par labels ou sous-tickets (**Front / Back / Tests** ou personnalisées) ; RouteLoom reste maître du produit, Linear remonte uniquement l'avancement.
 - `[x]` **Changement de décision en cours de dev (voir ADR-0006)** : Marquage « À réconcilier » + proposition d'un nouveau ticket d'évolution/correction lié sans jamais casser l'historique Linear.
 - `[~]` **Bibliothèque de Templates SaaS** : Parcours types réutilisables et partageables en open source (Auth + Invitations, Billing + Paywall, CRUD + Filtres + Corbeille…).
