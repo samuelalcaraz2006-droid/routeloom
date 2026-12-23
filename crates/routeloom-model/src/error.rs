@@ -21,6 +21,12 @@ pub enum ModelError {
     #[error("invalid scenario: {0}")]
     InvalidScenario(String),
 
+    #[error("invalid business rule: {0}")]
+    InvalidRule(String),
+
+    #[error("invalid domain object: {0}")]
+    InvalidObject(String),
+
     #[error("non-finite coordinate for canvas node `{0}`")]
     NonFiniteCoordinate(String),
 

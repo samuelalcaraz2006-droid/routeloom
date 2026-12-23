@@ -1,24 +1,51 @@
 import { create } from "zustand";
 import type {
   BlastRadiusReport,
+  BusinessRule,
   CanvasLayout,
+  CompiledBundle,
   DaemonEvent,
   Decision,
   DiagnosticReport,
+  DomainObject,
   Persona,
   Scenario,
   StaleStatus,
   Surface,
+  TrackerLink,
 } from "../generated";
-import { api, type ProposalListItem, type ScanResponse, type SupersedePayload } from "../api/client";
+import {
+  api,
+  type LinearExportResponse,
+  type PreviewProfile,
+  type PreviewProfileInput,
+  type PreviewSimulationMode,
+  type ProposalListItem,
+  type ScanResponse,
+  type SupersedePayload,
+} from "../api/client";
 
-export type ActiveTab = "canvas" | "decisions" | "matrix" | "wireframe" | "scenarios";
+export type ActiveTab =
+  | "canvas"
+  | "decisions"
+  | "matrix"
+  | "wireframe"
+  | "scenarios"
+  | "rules"
+  | "specs";
 
 export interface StudioState {
   decisions: Decision[];
   surfaces: Surface[];
   personas: Persona[];
   scenarios: Scenario[];
+  rules: BusinessRule[];
+  objects: DomainObject[];
+  trackerLinks: TrackerLink[];
+  previewProfiles: PreviewProfile[];
+  compiledBundle: CompiledBundle | null;
+  activePreviewProfileId: string | null;
+  focusedRuleId: string | null;
   statuses: Record<string, StaleStatus>;
   missingRefs: string[];
   layout: CanvasLayout;
@@ -42,9 +69,13 @@ export interface StudioState {
   loadAll: () => Promise<void>;
   refreshGraph: () => Promise<void>;
   refreshProposals: () => Promise<void>;
+  refreshPreviewProfiles: () => Promise<void>;
   handleSseEvent: (event: DaemonEvent) => void;
   setActiveTab: (tab: ActiveTab) => void;
   openWireframeForSurface: (surfaceId: string) => void;
+  openRule: (ruleId: string) => void;
+  clearFocusedRule: () => void;
+  setActivePreviewProfileId: (profileId: string | null) => void;
   selectEntity: (id: string | null, openInspector?: boolean) => void;
   setInspectorOpen: (open: boolean) => void;
   setProposalsOpen: (open: boolean) => void;
@@ -68,6 +99,22 @@ export interface StudioState {
   createScenario: (scenario: Scenario) => Promise<Scenario>;
   updateScenario: (scenario: Scenario) => Promise<Scenario>;
   deleteScenario: (id: string) => Promise<void>;
+  createRule: (rule: BusinessRule) => Promise<BusinessRule>;
+  updateRule: (rule: BusinessRule) => Promise<BusinessRule>;
+  deleteRule: (id: string) => Promise<void>;
+  createObject: (object: DomainObject) => Promise<DomainObject>;
+  updateObject: (object: DomainObject) => Promise<DomainObject>;
+  deleteObject: (id: string) => Promise<void>;
+  createTrackerLink: (link: TrackerLink) => Promise<TrackerLink>;
+  updateTrackerLink: (link: TrackerLink) => Promise<TrackerLink>;
+  deleteTrackerLink: (id: string) => Promise<void>;
+  compileSpec: () => Promise<CompiledBundle | null>;
+  exportLinearDryRun: () => Promise<LinearExportResponse | null>;
+  createPreviewProfile: (profile: PreviewProfileInput) => Promise<PreviewProfile>;
+  updatePreviewProfile: (profile: PreviewProfileInput) => Promise<PreviewProfile>;
+  deletePreviewProfile: (id: string) => Promise<void>;
+  simulatePreviewProfile: (id: string, mode: PreviewSimulationMode) => Promise<PreviewProfile>;
+  clearPreviewCookies: (id: string) => Promise<PreviewProfile>;
   createDecision: (decision: Decision) => Promise<Decision>;
   updateDecision: (decision: Decision) => Promise<Decision>;
   simulateBlastRadius: (decisionId: string) => Promise<void>;
@@ -81,7 +128,9 @@ export interface StudioState {
 
 const CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz";
 
-export function generateUlidId(prefix: "dec" | "surf" | "prop" | "pers" | "scen"): string {
+export function generateUlidId(
+  prefix: "dec" | "surf" | "prop" | "pers" | "scen" | "rm" | "obj" | "trk",
+): string {
   // First char 0..7 keeps the 128-bit ULID valid.
   let out = "01j9";
   const bytes = new Uint8Array(22);
@@ -103,6 +152,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   surfaces: [],
   personas: [],
   scenarios: [],
+  rules: [],
+  objects: [],
+  trackerLinks: [],
+  previewProfiles: [],
+  compiledBundle: null,
+  activePreviewProfileId: null,
+  focusedRuleId: null,
   statuses: {},
   missingRefs: [],
   layout: { nodes: {} },
@@ -126,10 +182,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   loadAll: async () => {
     set({ loading: true, error: null });
     try {
-      const [graph, proposals, diagnostics] = await Promise.all([
+      const [graph, proposals, diagnostics, previewProfiles] = await Promise.all([
         api.fetchGraph(),
         api.fetchProposals(),
         api.fetchCheck("all"),
+        Promise.resolve()
+          .then(() => api.fetchPreviewProfiles())
+          .catch(() => [] as PreviewProfile[]),
       ]);
       const statuses: Record<string, StaleStatus> = {};
       for (const s of graph.statuses) {
@@ -140,6 +199,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         surfaces: graph.surfaces,
         personas: graph.personas ?? [],
         scenarios: graph.scenarios ?? [],
+        rules: graph.rules ?? [],
+        objects: graph.objects ?? [],
+        trackerLinks: graph.tracker_links ?? [],
+        previewProfiles: Array.isArray(previewProfiles) ? previewProfiles : [],
         statuses,
         missingRefs: graph.missing_refs,
         layout: graph.layout,
@@ -170,6 +233,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         surfaces: graph.surfaces,
         personas: graph.personas ?? [],
         scenarios: graph.scenarios ?? [],
+        rules: graph.rules ?? [],
+        objects: graph.objects ?? [],
+        trackerLinks: graph.tracker_links ?? [],
         statuses,
         missingRefs: graph.missing_refs,
         layout: graph.layout,
@@ -190,6 +256,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
   },
 
+  refreshPreviewProfiles: async () => {
+    try {
+      const previewProfiles = await api.fetchPreviewProfiles();
+      set({ previewProfiles: Array.isArray(previewProfiles) ? previewProfiles : [] });
+    } catch {
+      // Preview proxy profiles may be unavailable in older/mocked environments.
+    }
+  },
+
   handleSseEvent: (event) => {
     if (event.type === "graph_updated" || event.type === "layout_updated") {
       void get().refreshGraph();
@@ -204,6 +279,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setActiveTab: (activeTab) => set({ activeTab }),
   openWireframeForSurface: (surfaceId) =>
     set({ selectedId: surfaceId, activeTab: "wireframe", inspectorOpen: false }),
+  openRule: (ruleId) =>
+    set({ focusedRuleId: ruleId, activeTab: "rules", inspectorOpen: false }),
+  clearFocusedRule: () => set({ focusedRuleId: null }),
+  setActivePreviewProfileId: (activePreviewProfileId) => set({ activePreviewProfileId }),
   selectEntity: (selectedId, openInspector = true) =>
     set({ selectedId, inspectorOpen: Boolean(selectedId && openInspector) }),
   setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),
@@ -366,6 +445,141 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
     await get().refreshGraph();
     set({ toast: "Scénario supprimé." });
+  },
+
+  createRule: async (rule) => {
+    const saved = await api.createRule(rule);
+    await get().refreshGraph();
+    set({ toast: `Règle ${saved.code} créée.` });
+    return saved;
+  },
+
+  updateRule: async (rule) => {
+    const saved = await api.updateRule(rule);
+    await get().refreshGraph();
+    set({ toast: `Règle ${saved.code} enregistrée.` });
+    return saved;
+  },
+
+  deleteRule: async (id) => {
+    await api.deleteRule(id);
+    if (get().focusedRuleId === id) {
+      set({ focusedRuleId: null });
+    }
+    await get().refreshGraph();
+    set({ toast: "Règle métier supprimée." });
+  },
+
+  createObject: async (object) => {
+    const saved = await api.createObject(object);
+    await get().refreshGraph();
+    set({ toast: `Objet « ${saved.name} » créé.` });
+    return saved;
+  },
+
+  updateObject: async (object) => {
+    const saved = await api.updateObject(object);
+    await get().refreshGraph();
+    set({ toast: `Objet « ${saved.name} » enregistré.` });
+    return saved;
+  },
+
+  deleteObject: async (id) => {
+    await api.deleteObject(id);
+    await get().refreshGraph();
+    set({ toast: "Objet métier supprimé." });
+  },
+
+  createTrackerLink: async (link) => {
+    const saved = await api.createTrackerLink(link);
+    await get().refreshGraph();
+    set({ toast: `Ticket ${saved.ticket_key} lié.` });
+    return saved;
+  },
+
+  updateTrackerLink: async (link) => {
+    const saved = await api.updateTrackerLink(link);
+    await get().refreshGraph();
+    set({ toast: `Ticket ${saved.ticket_key} mis à jour.` });
+    return saved;
+  },
+
+  deleteTrackerLink: async (id) => {
+    await api.deleteTrackerLink(id);
+    await get().refreshGraph();
+    set({ toast: "Lien de traçabilité supprimé." });
+  },
+
+  compileSpec: async () => {
+    try {
+      const bundle = await api.compileSpec();
+      set({ compiledBundle: bundle, error: null });
+      return bundle;
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : "Échec de la compilation" });
+      return null;
+    }
+  },
+
+  exportLinearDryRun: async () => {
+    try {
+      const res = await api.exportLinearDryRun();
+      set({
+        toast: `Export Linear prêt (${res.ticket_count} ticket${res.ticket_count > 1 ? "s" : ""}).`,
+        error: null,
+      });
+      return res;
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : "Échec de l'export Linear" });
+      return null;
+    }
+  },
+
+  createPreviewProfile: async (profile) => {
+    const saved = await api.createPreviewProfile(profile);
+    set((state) => ({
+      previewProfiles: [...state.previewProfiles.filter((p) => p.id !== saved.id), saved],
+      activePreviewProfileId: saved.id,
+      toast: `Profil de preview « ${saved.name} » créé.`,
+    }));
+    return saved;
+  },
+
+  updatePreviewProfile: async (profile) => {
+    const saved = await api.updatePreviewProfile(profile);
+    set((state) => ({
+      previewProfiles: state.previewProfiles.map((p) => (p.id === saved.id ? saved : p)),
+      toast: `Profil « ${saved.name} » mis à jour.`,
+    }));
+    return saved;
+  },
+
+  deletePreviewProfile: async (id) => {
+    await api.deletePreviewProfile(id);
+    set((state) => ({
+      previewProfiles: state.previewProfiles.filter((p) => p.id !== id),
+      activePreviewProfileId:
+        state.activePreviewProfileId === id ? null : state.activePreviewProfileId,
+      toast: "Profil de preview supprimé.",
+    }));
+  },
+
+  simulatePreviewProfile: async (id, mode) => {
+    const saved = await api.simulatePreviewProfile(id, mode);
+    set((state) => ({
+      previewProfiles: state.previewProfiles.map((p) => (p.id === saved.id ? saved : p)),
+      toast: `Simulation : ${mode}`,
+    }));
+    return saved;
+  },
+
+  clearPreviewCookies: async (id) => {
+    const saved = await api.clearPreviewCookies(id);
+    set((state) => ({
+      previewProfiles: state.previewProfiles.map((p) => (p.id === saved.id ? saved : p)),
+      toast: "Session du profil effacée.",
+    }));
+    return saved;
   },
 
   createDecision: async (decision) => {

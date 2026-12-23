@@ -1,10 +1,14 @@
+use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::decision::DecisionStatus;
 use crate::hash::StaleStatus;
-use crate::ids::{DecisionId, EntityId, PersonaId, ProposalId, ScenarioId, SurfaceId};
+use crate::ids::{
+    DecisionId, EntityId, ObjectId, PersonaId, ProposalId, RuleId, ScenarioId, SurfaceId,
+};
+use crate::rule::RuleSeverity;
 use crate::surface::{Fidelity, SurfaceStateKey, SurfaceStatus};
 
 /// Entry for a Surface in the N1 macro context pack.
@@ -53,6 +57,25 @@ pub struct MacroScenarioEntry {
     pub stale: bool,
 }
 
+/// Entry for a `BusinessRule` (`RM-XXX`) in the N1 macro context pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct MacroRuleEntry {
+    pub id: RuleId,
+    pub code: String,
+    pub title: String,
+    pub severity: RuleSeverity,
+    pub stale: bool,
+}
+
+/// Entry for a `DomainObject` in the N1 macro context pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct MacroObjectEntry {
+    pub id: ObjectId,
+    pub name: String,
+    pub rls_persona_count: usize,
+    pub stale: bool,
+}
+
 /// Level-1 ultra-light macro index pack (`<= 2 000` tokens target).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct MacroIndexPack {
@@ -62,6 +85,10 @@ pub struct MacroIndexPack {
     pub personas: Vec<MacroPersonaEntry>,
     #[serde(default)]
     pub scenarios: Vec<MacroScenarioEntry>,
+    #[serde(default)]
+    pub rules: Vec<MacroRuleEntry>,
+    #[serde(default)]
+    pub objects: Vec<MacroObjectEntry>,
     pub stale_count: usize,
     pub missing_ref_count: usize,
     pub estimated_tokens: usize,
@@ -136,6 +163,10 @@ pub enum DiagnosticCode {
     ScenarioBlockedStep,
     ScenarioMissingStepState,
     ScenarioBrokenTransition,
+    RlsUiAsymmetry,
+    RuleUnbound,
+    ObjectMissingRls,
+    StaleTrackerTicket,
 }
 
 /// Single diagnostic entry emitted by `routeloom check` or MCP `read_diagnostics`.
@@ -171,4 +202,27 @@ pub enum DaemonEvent {
     ProposalAdded { seq: u64, proposal_id: ProposalId },
     ProposalUpdated { seq: u64, proposal_id: ProposalId },
     ScanCompleted { seq: u64, discovered_count: usize },
+}
+
+/// Layered engineering or product ticket synthesized by the deterministic compiler.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct GeneratedTicket {
+    pub code: String,
+    pub title: String,
+    pub description: String,
+    pub layer: String,
+    pub priority: String,
+    pub entity_ids: Vec<EntityId>,
+    pub labels: Vec<String>,
+}
+
+/// Deterministic offline bundle compiled from the semantic product graph.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct CompiledBundle {
+    pub project_name: String,
+    pub generated_at: DateTime<Utc>,
+    pub spec_markdown: String,
+    pub roadmap_markdown: String,
+    pub tickets: Vec<GeneratedTicket>,
+    pub diagnostic_summary: DiagnosticReport,
 }

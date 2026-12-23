@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 
 use routeloom_model::{
-    ContextItem, ContextPriority, DecisionStatus, EntityId, FocusedContextPack, MacroDecisionEntry,
-    MacroIndexPack, MacroPersonaEntry, MacroScenarioEntry, MacroSurfaceEntry, Persona, ProposalId,
-    ProposalState, Scenario, StaleStatus, SurfaceStatus,
+    BusinessRule, ContextItem, ContextPriority, DecisionStatus, DomainObject, EntityId,
+    FocusedContextPack, MacroDecisionEntry, MacroIndexPack, MacroObjectEntry, MacroPersonaEntry,
+    MacroRuleEntry, MacroScenarioEntry, MacroSurfaceEntry, Persona, ProposalId, ProposalState,
+    Scenario, StaleStatus, SurfaceStatus,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -46,63 +47,89 @@ impl ProductGraph {
     /// Strictly excludes `superseded` and `deprecated` Decisions as well as `deprecated` Surfaces.
     #[must_use]
     pub fn build_macro_index_pack(&self) -> MacroIndexPack {
-        let mut surfaces = Vec::new();
-        for surface in self.surfaces().values() {
-            if surface.status == SurfaceStatus::Deprecated {
-                continue;
-            }
-            let entity_id = EntityId::from(surface.id.clone());
-            surfaces.push(MacroSurfaceEntry {
-                id: surface.id.clone(),
-                title: surface.title.clone(),
-                route_pattern: surface
-                    .code_binding
-                    .as_ref()
-                    .map(|b| b.route_pattern.clone()),
-                fidelity: surface.fidelity,
-                status: surface.status,
-                missing_states: missing_states_for(surface),
-                stale: self.is_stale(&entity_id),
-            });
-        }
+        let surfaces: Vec<MacroSurfaceEntry> = self
+            .surfaces()
+            .values()
+            .filter(|s| s.status != SurfaceStatus::Deprecated)
+            .map(|surface| {
+                let entity_id = EntityId::from(surface.id.clone());
+                MacroSurfaceEntry {
+                    id: surface.id.clone(),
+                    title: surface.title.clone(),
+                    route_pattern: surface
+                        .code_binding
+                        .as_ref()
+                        .map(|b| b.route_pattern.clone()),
+                    fidelity: surface.fidelity,
+                    status: surface.status,
+                    missing_states: missing_states_for(surface),
+                    stale: self.is_stale(&entity_id),
+                }
+            })
+            .collect();
 
-        let mut active_decisions = Vec::new();
-        for decision in self.decisions().values() {
-            if decision.status != DecisionStatus::Active {
-                continue;
-            }
-            let entity_id = EntityId::from(decision.id.clone());
-            active_decisions.push(MacroDecisionEntry {
-                id: decision.id.clone(),
-                code: decision.code.clone(),
-                title: decision.title.clone(),
-                status: decision.status,
-                stale: self.is_stale(&entity_id),
-            });
-        }
+        let active_decisions: Vec<MacroDecisionEntry> = self
+            .decisions()
+            .values()
+            .filter(|d| d.status == DecisionStatus::Active)
+            .map(|decision| {
+                let entity_id = EntityId::from(decision.id.clone());
+                MacroDecisionEntry {
+                    id: decision.id.clone(),
+                    code: decision.code.clone(),
+                    title: decision.title.clone(),
+                    status: decision.status,
+                    stale: self.is_stale(&entity_id),
+                }
+            })
+            .collect();
 
-        let mut personas = Vec::new();
-        for persona in self.personas().values() {
-            personas.push(MacroPersonaEntry {
-                id: persona.id.clone(),
-                name: persona.name.clone(),
-                role: persona.role.clone(),
-                plan: persona.plan.clone(),
-            });
-        }
+        let personas: Vec<MacroPersonaEntry> = self
+            .personas()
+            .values()
+            .map(|p| MacroPersonaEntry {
+                id: p.id.clone(),
+                name: p.name.clone(),
+                role: p.role.clone(),
+                plan: p.plan.clone(),
+            })
+            .collect();
 
-        let mut scenarios = Vec::new();
-        for scenario in self.scenarios().values() {
-            let entity_id = EntityId::from(scenario.id.clone());
-            scenarios.push(MacroScenarioEntry {
-                id: scenario.id.clone(),
-                code: scenario.code.clone(),
-                title: scenario.title.clone(),
-                persona_id: scenario.persona_id.clone(),
-                step_count: scenario.steps.len(),
-                stale: self.is_stale(&entity_id),
-            });
-        }
+        let scenarios: Vec<MacroScenarioEntry> = self
+            .scenarios()
+            .values()
+            .map(|s| MacroScenarioEntry {
+                id: s.id.clone(),
+                code: s.code.clone(),
+                title: s.title.clone(),
+                persona_id: s.persona_id.clone(),
+                step_count: s.steps.len(),
+                stale: self.is_stale(&EntityId::from(s.id.clone())),
+            })
+            .collect();
+
+        let rules: Vec<MacroRuleEntry> = self
+            .rules()
+            .values()
+            .map(|r| MacroRuleEntry {
+                id: r.id.clone(),
+                code: r.code.clone(),
+                title: r.title.clone(),
+                severity: r.severity,
+                stale: self.is_stale(&EntityId::from(r.id.clone())),
+            })
+            .collect();
+
+        let objects: Vec<MacroObjectEntry> = self
+            .objects()
+            .values()
+            .map(|o| MacroObjectEntry {
+                id: o.id.clone(),
+                name: o.name.clone(),
+                rls_persona_count: o.rls_matrix.len(),
+                stale: self.is_stale(&EntityId::from(o.id.clone())),
+            })
+            .collect();
 
         let stale_count = surfaces.iter().filter(|s| s.stale).count()
             + active_decisions.iter().filter(|d| d.stale).count()
@@ -110,16 +137,19 @@ impl ProductGraph {
                 .iter()
                 .filter(|p| self.is_stale(&EntityId::from(p.id.clone())))
                 .count()
-            + scenarios.iter().filter(|s| s.stale).count();
-        let missing_ref_count = self.missing_refs().len();
+            + scenarios.iter().filter(|s| s.stale).count()
+            + rules.iter().filter(|r| r.stale).count()
+            + objects.iter().filter(|o| o.stale).count();
 
         let mut pack = MacroIndexPack {
             surfaces,
             active_decisions,
             personas,
             scenarios,
+            rules,
+            objects,
             stale_count,
-            missing_ref_count,
+            missing_ref_count: self.missing_refs().len(),
             estimated_tokens: 0,
         };
         pack.estimated_tokens = serde_json::to_string(&pack).map_or(0, |s| estimate_tokens(&s));
@@ -153,6 +183,10 @@ impl ProductGraph {
             self.collect_scenario_context(scenario, target_id, &mut seen_ids, &mut candidates);
         } else if let Some(persona) = self.find_persona_by_entity(target_id) {
             self.collect_persona_context(persona, target_id, &mut seen_ids, &mut candidates);
+        } else if let Some(rule) = self.find_rule_by_entity(target_id) {
+            self.collect_rule_context(rule, target_id, &mut seen_ids, &mut candidates);
+        } else if let Some(object) = self.find_object_by_entity(target_id) {
+            self.collect_object_context(object, target_id, &mut seen_ids, &mut candidates);
         } else {
             return Err(GraphError::EntityNotFound(target_id.clone()));
         }
@@ -231,17 +265,15 @@ impl ProductGraph {
         }
 
         if let Some(scenario) = self.find_scenario_by_entity(id) {
-            let payload = serde_json::to_value(scenario)
-                .map_err(|err| GraphError::Serialization(err.to_string()))?;
-            let estimated_tokens = estimate_json_tokens(&payload)?;
-            return Ok(EntityPack {
-                id: id.clone(),
-                kind: "scenario",
-                stale: self.stale_status(id),
-                untrusted: false,
-                payload,
-                estimated_tokens,
-            });
+            return self.make_entity_pack(id, "scenario", false, scenario);
+        }
+
+        if let Some(rule) = self.find_rule_by_entity(id) {
+            return self.make_entity_pack(id, "rule", false, rule);
+        }
+
+        if let Some(object) = self.find_object_by_entity(id) {
+            return self.make_entity_pack(id, "object", false, object);
         }
 
         if let Ok(prop_id) = id.as_str().parse::<ProposalId>() {
@@ -261,6 +293,26 @@ impl ProductGraph {
         }
 
         Err(GraphError::EntityNotFound(id.clone()))
+    }
+
+    fn make_entity_pack<T: Serialize>(
+        &self,
+        id: &EntityId,
+        kind: &'static str,
+        untrusted: bool,
+        entity: &T,
+    ) -> Result<EntityPack, GraphError> {
+        let payload = serde_json::to_value(entity)
+            .map_err(|err| GraphError::Serialization(err.to_string()))?;
+        let estimated_tokens = estimate_json_tokens(&payload)?;
+        Ok(EntityPack {
+            id: id.clone(),
+            kind,
+            stale: self.stale_status(id),
+            untrusted,
+            payload,
+            estimated_tokens,
+        })
     }
 
     fn collect_surface_context(
@@ -323,8 +375,17 @@ impl ProductGraph {
             );
         }
 
+        self.push_surface_linked_scenarios_and_rules(&surface.id, seen_ids, candidates);
+    }
+
+    fn push_surface_linked_scenarios_and_rules(
+        &self,
+        surface_id: &routeloom_model::SurfaceId,
+        seen_ids: &mut BTreeSet<EntityId>,
+        candidates: &mut Vec<ContextItem>,
+    ) {
         for scenario in self.scenarios().values() {
-            if !scenario.steps.iter().any(|s| s.surface_id == surface.id) {
+            if !scenario.steps.iter().any(|s| s.surface_id == *surface_id) {
                 continue;
             }
             let scen_entity = EntityId::from(scenario.id.clone());
@@ -340,6 +401,167 @@ impl ProductGraph {
                         "title": scenario.title,
                         "persona_id": scenario.persona_id,
                         "step_count": scenario.steps.len(),
+                    }),
+                });
+            }
+        }
+
+        for rule in self.rules().values() {
+            if !rule.surface_ids.contains(surface_id) {
+                continue;
+            }
+            let rule_entity = EntityId::from(rule.id.clone());
+            if seen_ids.insert(rule_entity.clone()) {
+                candidates.push(ContextItem {
+                    id: rule_entity.clone(),
+                    priority: ContextPriority::P2,
+                    provenance: "store:rule".to_owned(),
+                    untrusted: false,
+                    payload: json!({
+                        "id": rule.id,
+                        "code": rule.code,
+                        "title": rule.title,
+                        "statement": rule.statement,
+                        "severity": rule.severity,
+                        "object_id": rule.object_id,
+                        "stale": self.is_stale(&rule_entity),
+                    }),
+                });
+            }
+        }
+    }
+
+    fn collect_rule_context(
+        &self,
+        rule: &BusinessRule,
+        target_id: &EntityId,
+        seen_ids: &mut BTreeSet<EntityId>,
+        candidates: &mut Vec<ContextItem>,
+    ) {
+        candidates.push(ContextItem {
+            id: target_id.clone(),
+            priority: ContextPriority::P1,
+            provenance: "store:rule".to_owned(),
+            untrusted: false,
+            payload: json!({
+                "rule": rule,
+                "stale": self.stale_status(target_id),
+            }),
+        });
+        seen_ids.insert(target_id.clone());
+
+        self.push_active_linked_decisions(
+            rule.validated_refs.keys(),
+            ContextPriority::P1,
+            seen_ids,
+            candidates,
+        );
+
+        if let Some(obj_id) = &rule.object_id {
+            if let Some(object) = self.object(obj_id) {
+                let obj_entity = EntityId::from(object.id.clone());
+                if seen_ids.insert(obj_entity.clone()) {
+                    candidates.push(ContextItem {
+                        id: obj_entity.clone(),
+                        priority: ContextPriority::P1,
+                        provenance: "store:object".to_owned(),
+                        untrusted: false,
+                        payload: json!({
+                            "object": object,
+                            "stale": self.stale_status(&obj_entity),
+                        }),
+                    });
+                }
+            }
+        }
+
+        for surf_id in &rule.surface_ids {
+            let Some(surf) = self.surface(surf_id) else {
+                continue;
+            };
+            let surf_entity = EntityId::from(surf.id.clone());
+            if seen_ids.insert(surf_entity.clone()) {
+                candidates.push(ContextItem {
+                    id: surf_entity.clone(),
+                    priority: ContextPriority::P2,
+                    provenance: "store:surface".to_owned(),
+                    untrusted: false,
+                    payload: json!({
+                        "id": surf.id,
+                        "title": surf.title,
+                        "kind": surf.kind,
+                        "status": surf.status,
+                        "stale": self.is_stale(&surf_entity),
+                    }),
+                });
+            }
+        }
+    }
+
+    fn collect_object_context(
+        &self,
+        object: &DomainObject,
+        target_id: &EntityId,
+        seen_ids: &mut BTreeSet<EntityId>,
+        candidates: &mut Vec<ContextItem>,
+    ) {
+        candidates.push(ContextItem {
+            id: target_id.clone(),
+            priority: ContextPriority::P1,
+            provenance: "store:object".to_owned(),
+            untrusted: false,
+            payload: json!({
+                "object": object,
+                "stale": self.stale_status(target_id),
+            }),
+        });
+        seen_ids.insert(target_id.clone());
+
+        self.push_active_linked_decisions(
+            object.validated_refs.keys(),
+            ContextPriority::P1,
+            seen_ids,
+            candidates,
+        );
+
+        for rule in self.rules().values() {
+            if rule.object_id.as_ref() != Some(&object.id) {
+                continue;
+            }
+            let rule_entity = EntityId::from(rule.id.clone());
+            if seen_ids.insert(rule_entity.clone()) {
+                candidates.push(ContextItem {
+                    id: rule_entity.clone(),
+                    priority: ContextPriority::P2,
+                    provenance: "store:rule".to_owned(),
+                    untrusted: false,
+                    payload: json!({
+                        "id": rule.id,
+                        "code": rule.code,
+                        "title": rule.title,
+                        "severity": rule.severity,
+                        "stale": self.is_stale(&rule_entity),
+                    }),
+                });
+            }
+        }
+
+        for (pers_id, perms) in &object.rls_matrix {
+            let Some(persona) = self.persona(pers_id) else {
+                continue;
+            };
+            let pers_entity = EntityId::from(persona.id.clone());
+            if seen_ids.insert(pers_entity.clone()) {
+                candidates.push(ContextItem {
+                    id: pers_entity,
+                    priority: ContextPriority::P2,
+                    provenance: "store:persona".to_owned(),
+                    untrusted: false,
+                    payload: json!({
+                        "id": persona.id,
+                        "name": persona.name,
+                        "role": persona.role,
+                        "rls": perms,
                     }),
                 });
             }

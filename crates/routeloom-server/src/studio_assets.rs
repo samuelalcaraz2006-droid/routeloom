@@ -78,7 +78,7 @@ fn build_asset_response(
     headers.insert(
         CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; frame-src 'self' http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'",
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; frame-src 'self' http://127.0.0.1:* http://localhost:* http://*.localhost:*; frame-ancestors 'none'",
         ),
     );
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));

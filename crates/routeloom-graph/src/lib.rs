@@ -1,6 +1,7 @@
 //! In-memory semantic product graph, cascade `rev_hash` staleness,
 //! diagnostics, *Blast Radius* simulation, and tiered Context Packs for RouteLoom.
 
+pub mod compiler;
 pub mod error;
 pub mod graph;
 pub mod packs;

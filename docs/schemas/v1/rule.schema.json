@@ -1,0 +1,99 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BusinessRule",
+  "description": "Authoritative business rule (`RM-XXX`) optionally bound to a `DomainObject` and Surfaces.\n\nScalar fields precede array/map tables so TOML serialization never triggers `ValueAfterTable`.",
+  "type": "object",
+  "required": [
+    "code",
+    "created_at",
+    "id",
+    "rev_hash",
+    "statement",
+    "title",
+    "updated_at"
+  ],
+  "properties": {
+    "code": {
+      "type": "string"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "id": {
+      "$ref": "#/definitions/RuleId"
+    },
+    "object_id": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/ObjectId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "rev_hash": {
+      "$ref": "#/definitions/RevHash"
+    },
+    "severity": {
+      "default": "must",
+      "allOf": [
+        {
+          "$ref": "#/definitions/RuleSeverity"
+        }
+      ]
+    },
+    "statement": {
+      "type": "string"
+    },
+    "surface_ids": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/SurfaceId"
+      }
+    },
+    "title": {
+      "type": "string"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "validated_refs": {
+      "default": {},
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/RevHash"
+      }
+    }
+  },
+  "definitions": {
+    "ObjectId": {
+      "description": "Immutable identifier for a `DomainObject` (`obj_<ulid>`).",
+      "type": "string"
+    },
+    "RevHash": {
+      "description": "Short semantic revision hash: first 8 lowercase hex characters of `blake3`.",
+      "type": "string"
+    },
+    "RuleId": {
+      "description": "Immutable identifier for a `BusinessRule` (`rm_<ulid>`).",
+      "type": "string"
+    },
+    "RuleSeverity": {
+      "description": "Normative enforcement strength of a `BusinessRule` (`RM-XXX`).",
+      "type": "string",
+      "enum": [
+        "must",
+        "should",
+        "info"
+      ]
+    },
+    "SurfaceId": {
+      "description": "Immutable identifier for a Surface (`surf_<ulid>`).",
+      "type": "string"
+    }
+  }
+}

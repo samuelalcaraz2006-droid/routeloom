@@ -1,0 +1,95 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "TrackerLinksFile",
+  "description": "Canonical container persisted in `.routeloom/tracker/links.toml`.",
+  "type": "object",
+  "properties": {
+    "links": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/TrackerLink"
+      }
+    }
+  },
+  "definitions": {
+    "EntityId": {
+      "description": "Generic immutable identifier accepting any RouteLoom entity prefix.",
+      "type": "string"
+    },
+    "TrackerLink": {
+      "description": "Traceability link connecting a RouteLoom entity to an external backlog ticket.",
+      "type": "object",
+      "required": [
+        "created_at",
+        "entity_id",
+        "id",
+        "provider",
+        "ticket_key",
+        "title",
+        "updated_at"
+      ],
+      "properties": {
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "entity_id": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "id": {
+          "type": "string"
+        },
+        "layer": {
+          "default": "",
+          "type": "string"
+        },
+        "provider": {
+          "$ref": "#/definitions/TrackerProvider"
+        },
+        "status": {
+          "default": "todo",
+          "allOf": [
+            {
+              "$ref": "#/definitions/TrackerTicketStatus"
+            }
+          ]
+        },
+        "ticket_key": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "TrackerProvider": {
+      "description": "External issue tracker or export provider supported by RouteLoom.",
+      "type": "string",
+      "enum": [
+        "linear",
+        "markdown"
+      ]
+    },
+    "TrackerTicketStatus": {
+      "description": "Synchronization status of a tracked ticket linked to a RouteLoom entity.",
+      "type": "string",
+      "enum": [
+        "todo",
+        "in_progress",
+        "done",
+        "canceled"
+      ]
+    }
+  }
+}

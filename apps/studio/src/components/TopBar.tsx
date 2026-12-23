@@ -8,6 +8,8 @@ export function TopBar() {
   const surfaces = useStudioStore((s) => s.surfaces);
   const decisions = useStudioStore((s) => s.decisions);
   const scenarios = useStudioStore((s) => s.scenarios);
+  const rules = useStudioStore((s) => s.rules);
+  const objects = useStudioStore((s) => s.objects);
   const diagnostics = useStudioStore((s) => s.diagnostics);
   const proposals = useStudioStore((s) => s.proposals);
   const proposalsOpen = useStudioStore((s) => s.proposalsOpen);
@@ -20,6 +22,15 @@ export function TopBar() {
   const scenarioWarningCount =
     diagnostics?.items.filter((i) => i.code.startsWith("scenario_") && i.severity === "warning")
       .length ?? 0;
+  const securityWarningCount =
+    diagnostics?.items.filter(
+      (i) =>
+        i.code === "rls_ui_asymmetry" ||
+        i.code === "object_missing_rls" ||
+        i.code === "rule_unbound",
+    ).length ?? 0;
+  const staleTicketCount =
+    diagnostics?.items.filter((i) => i.code === "stale_tracker_ticket").length ?? 0;
   const missingCount = surfaces.reduce((acc, s) => {
     const states = s.states;
     return (
@@ -34,14 +45,14 @@ export function TopBar() {
 
   return (
     <header
-      className="flex h-13 shrink-0 items-center justify-between gap-4 border-b px-4"
+      className="flex h-13 shrink-0 items-center justify-between gap-2.5 border-b px-3"
       style={{
         backgroundColor: "var(--surface-s0)",
         borderColor: "var(--outline-med)",
       }}
     >
-      <div className="flex items-center gap-4">
-        <div className="flex items-center gap-2.5">
+      <div className="flex min-w-0 items-center gap-3">
+        <div className="flex shrink-0 items-center gap-2">
           <span className="at-brand-mark" aria-hidden="true">
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
               <path
@@ -63,7 +74,7 @@ export function TopBar() {
           </span>
         </div>
 
-        <nav aria-label="Vues principales" className="at-switcher">
+        <nav aria-label="Vues principales" className="at-switcher min-w-0 shrink overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <button
             type="button"
             onClick={() => setActiveTab("decisions")}
@@ -149,6 +160,49 @@ export function TopBar() {
               {scenarios.length}
             </span>
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("rules")}
+            aria-pressed={activeTab === "rules"}
+            className="at-switcher-item whitespace-nowrap"
+            title="Règles métier & RLS"
+          >
+            <span>Règles</span>
+            <span
+              className="tabular-nums font-mono-code rounded-[5px] px-1.5 py-0.5 text-[10px] leading-none"
+              style={{
+                backgroundColor:
+                  securityWarningCount > 0
+                    ? "var(--warning-tint)"
+                    : activeTab === "rules"
+                      ? "var(--surface-s2)"
+                      : "transparent",
+                color: securityWarningCount > 0 ? "var(--warning-text)" : "var(--text-med)",
+              }}
+            >
+              {rules.length + objects.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("specs")}
+            aria-pressed={activeTab === "specs"}
+            className="at-switcher-item whitespace-nowrap"
+            title="Specs, Roadmap & Linear"
+          >
+            <span>Specs</span>
+            {staleTicketCount > 0 && (
+              <span
+                className="tabular-nums font-mono-code rounded-[5px] px-1.5 py-0.5 text-[10px] leading-none"
+                style={{
+                  backgroundColor: "var(--warning-tint)",
+                  color: "var(--warning-text)",
+                }}
+              >
+                {staleTicketCount}
+              </span>
+            )}
+          </button>
         </nav>
       </div>
 
@@ -172,7 +226,7 @@ export function TopBar() {
             style={{ color: pendingCount > 0 ? "var(--brand-text)" : "var(--text-med)" }}
             aria-hidden="true"
           />
-          <span>Propositions</span>
+          <span className="hidden xl:inline">Propositions</span>
           <Chip
             tone={pendingCount > 0 ? "brand" : "neutral"}
             mono
@@ -186,9 +240,11 @@ export function TopBar() {
           variant="secondary"
           size="xs"
           onClick={() => void copyContextPack(selectedId)}
+          aria-label="Copier Pack"
+          title="Copier le Pack de contexte"
         >
           <ClipboardCopy className="h-3.5 w-3.5" style={{ color: "var(--text-med)" }} aria-hidden="true" />
-          <span>Copier Pack</span>
+          <span className="hidden xl:inline">Copier Pack</span>
         </Button>
 
         <Button

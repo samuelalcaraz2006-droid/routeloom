@@ -1,16 +1,20 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
   ExternalLink,
   Info,
+  LogIn,
   Plus,
   RefreshCw,
   Save,
+  ShieldCheck,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
+import type { PreviewSimulationMode } from "../api/client";
 import {
   ARCHETYPE_OPTIONS,
   ARCHETYPE_WIREFRAME_PRESETS,
@@ -33,6 +37,15 @@ import { Button, Chip, InfoNote } from "./ui";
 type ViewMode = "wireframe" | "split" | "preview";
 
 const PREVIEW_ORIGIN_KEY = "routeloom-preview-origin";
+
+const SIMULATION_OPTIONS: readonly { mode: PreviewSimulationMode; label: string }[] = [
+  { mode: "normal", label: "Normal" },
+  { mode: "loading", label: "Chargement" },
+  { mode: "error_500", label: "Erreur 500" },
+  { mode: "unauthorized_403", label: "403" },
+];
+
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
 
 function readStoredPreviewOrigin(): string {
   try {
@@ -138,6 +151,13 @@ function BlockSilhouette({ blockType }: { blockType: string }) {
 
 export function WireframeStudioView() {
   const surfaces = useStudioStore((s) => s.surfaces);
+  const personas = useStudioStore((s) => s.personas);
+  const previewProfiles = useStudioStore((s) => s.previewProfiles);
+  const activePreviewProfileId = useStudioStore((s) => s.activePreviewProfileId);
+  const setActivePreviewProfileId = useStudioStore((s) => s.setActivePreviewProfileId);
+  const createPreviewProfile = useStudioStore((s) => s.createPreviewProfile);
+  const simulatePreviewProfile = useStudioStore((s) => s.simulatePreviewProfile);
+  const clearPreviewCookies = useStudioStore((s) => s.clearPreviewCookies);
   const selectedId = useStudioStore((s) => s.selectedId);
   const selectEntity = useStudioStore((s) => s.selectEntity);
   const updateSurface = useStudioStore((s) => s.updateSurface);
@@ -145,6 +165,11 @@ export function WireframeStudioView() {
   const surface = useMemo(
     () => surfaces.find((s) => s.id === selectedId) ?? surfaces[0] ?? null,
     [surfaces, selectedId],
+  );
+
+  const activeProfile = useMemo(
+    () => previewProfiles.find((p) => p.id === activePreviewProfileId) ?? null,
+    [previewProfiles, activePreviewProfileId],
   );
 
   const [viewMode, setViewMode] = useState<ViewMode>("split");
@@ -162,6 +187,14 @@ export function WireframeStudioView() {
   const [originError, setOriginError] = useState<string | null>(null);
   const [paramValue, setParamValue] = useState("demo-1");
   const [iframeKey, setIframeKey] = useState(0);
+
+  const profileDialogRef = useRef<HTMLDialogElement>(null);
+  const [newProfileId, setNewProfileId] = useState("");
+  const [newProfileName, setNewProfileName] = useState("");
+  const [newProfilePersonaId, setNewProfilePersonaId] = useState("");
+  const [newProfileOrigin, setNewProfileOrigin] = useState("http://127.0.0.1:3000");
+  const [newProfileError, setNewProfileError] = useState<string | null>(null);
+  const [simulating, setSimulating] = useState(false);
 
   useEffect(() => {
     setDraftBlocks(surface?.wireframe?.blocks ?? []);
@@ -184,8 +217,17 @@ export function WireframeStudioView() {
   const routePattern = activeSurface.code_binding?.route_pattern ?? "";
   const hasDynamicParam = /\[[^\]]+\]/.test(routePattern);
   const resolvedRoute = routePattern ? resolvePreviewRoute(routePattern, paramValue) : "";
-  const previewUrl =
-    appliedOrigin && resolvedRoute ? `${appliedOrigin}${resolvedRoute}` : "";
+  const studioPort =
+    (typeof window !== "undefined" && window.location.port) || "4747";
+  const profileBaseOrigin = activeProfile
+    ? `http://${activeProfile.id}.localhost:${studioPort}`
+    : "";
+  const previewUrl = activeProfile
+    ? `${profileBaseOrigin}${resolvedRoute || "/"}`
+    : appliedOrigin && resolvedRoute
+      ? `${appliedOrigin}${resolvedRoute}`
+      : "";
+  const assistedLoginUrl = activeProfile ? `${profileBaseOrigin}/login` : "";
 
   function mutateBlocks(updater: (prev: WireframeBlock[]) => WireframeBlock[]) {
     setDraftBlocks((prev) => updater(prev));
@@ -266,6 +308,68 @@ export function WireframeStudioView() {
     setOriginError(null);
     setAppliedOrigin(res.origin);
     storePreviewOrigin(res.origin);
+    setIframeKey((k) => k + 1);
+  }
+
+  async function handleCreateProfile(e: React.FormEvent) {
+    e.preventDefault();
+    const slug = newProfileId.trim().toLowerCase();
+    if (!SLUG_RE.test(slug)) {
+      setNewProfileError(
+        "Slug invalide : utilisez uniquement lettres minuscules, chiffres et tirets (ex. admin-pro).",
+      );
+      return;
+    }
+    const originCheck = validateLoopbackPreviewOrigin(newProfileOrigin);
+    if (!originCheck.ok || !originCheck.origin) {
+      setNewProfileError(
+        originCheck.ok
+          ? "Indiquez une URL loopback locale (ex. http://127.0.0.1:3000)."
+          : originCheck.error,
+      );
+      return;
+    }
+    setNewProfileError(null);
+    try {
+      await createPreviewProfile({
+        id: slug,
+        name: newProfileName.trim() || slug,
+        persona_id: newProfilePersonaId || null,
+        upstream_origin: originCheck.origin,
+        simulation_mode: "normal",
+      });
+      setOriginError(null);
+      setNewProfileId("");
+      setNewProfileName("");
+      setNewProfilePersonaId("");
+      setNewProfileOrigin("http://127.0.0.1:3000");
+      setIframeKey((k) => k + 1);
+      profileDialogRef.current?.close();
+    } catch (err) {
+      setNewProfileError(
+        err instanceof Error ? err.message : "Impossible de créer le profil de preview.",
+      );
+    }
+  }
+
+  async function handleSimulate(mode: PreviewSimulationMode) {
+    if (!activeProfile) {
+      return;
+    }
+    setSimulating(true);
+    try {
+      await simulatePreviewProfile(activeProfile.id, mode);
+      setIframeKey((k) => k + 1);
+    } finally {
+      setSimulating(false);
+    }
+  }
+
+  async function handleClearCookies() {
+    if (!activeProfile) {
+      return;
+    }
+    await clearPreviewCookies(activeProfile.id);
     setIframeKey((k) => k + 1);
   }
 
@@ -561,24 +665,162 @@ export function WireframeStudioView() {
             aria-label="Aperçu maquette vivante locale"
             className="flex min-h-0 flex-col gap-3 p-5"
           >
-            <form
-              onSubmit={handleApplyOrigin}
-              className="at-card flex flex-wrap items-center gap-2 rounded-[12px] p-2.5"
-            >
-              <label htmlFor="preview-origin-input" className="visually-hidden">
-                URL du serveur local
-              </label>
-              <input
-                id="preview-origin-input"
-                type="text"
-                value={originInput}
-                onChange={(e) => setOriginInput(e.target.value)}
-                placeholder="http://127.0.0.1:3000"
-                className="at-input font-mono-code min-w-44 flex-1 px-2.5 py-1.5 text-xs"
-              />
-              {hasDynamicParam && (
-                <>
-                  <label htmlFor="preview-param-input" className="visually-hidden">
+            {/* Auth Preview Profiles (*.localhost) & Zero-code Simulator */}
+            <div className="at-card space-y-2.5 rounded-[12px] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <ShieldCheck
+                    className="h-3.5 w-3.5"
+                    style={{ color: activeProfile ? "var(--brand-text)" : "var(--text-med)" }}
+                    aria-hidden="true"
+                  />
+                  <label htmlFor="preview-profile-select" className="text-xs font-medium">
+                    Profil de preview
+                  </label>
+                  <select
+                    id="preview-profile-select"
+                    value={activeProfile?.id ?? ""}
+                    onChange={(e) => {
+                      setActivePreviewProfileId(e.target.value || null);
+                      setOriginError(null);
+                      setIframeKey((k) => k + 1);
+                    }}
+                    className="at-input px-2.5 py-1 text-xs"
+                  >
+                    <option value="">Direct loopback</option>
+                    {previewProfiles.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.id}.localhost)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  onClick={() => {
+                    setNewProfileError(null);
+                    profileDialogRef.current?.showModal();
+                  }}
+                >
+                  <Plus className="h-3 w-3" aria-hidden="true" />
+                  <span>Profil</span>
+                </Button>
+              </div>
+
+              {activeProfile && (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5"
+                  style={{ borderColor: "var(--outline-low)" }}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={assistedLoginUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="at-btn at-btn-xs at-btn-secondary"
+                    >
+                      <LogIn className="h-3 w-3" aria-hidden="true" />
+                      <span>Connexion assistée</span>
+                    </a>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => void handleClearCookies()}
+                    >
+                      <span className="tabular-nums">
+                        Effacer session ({activeProfile.cookie_count} cookie
+                        {activeProfile.cookie_count > 1 ? "s" : ""})
+                      </span>
+                    </Button>
+                  </div>
+
+                  <div
+                    className="at-switcher"
+                    role="group"
+                    aria-label="Simulateur zéro-code"
+                  >
+                    {SIMULATION_OPTIONS.map((opt) => {
+                      const active = activeProfile.simulation_mode === opt.mode;
+                      return (
+                        <button
+                          key={opt.mode}
+                          type="button"
+                          disabled={simulating}
+                          aria-pressed={active}
+                          onClick={() => void handleSimulate(opt.mode)}
+                          className="at-switcher-item px-2 text-[11px]"
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {!activeProfile ? (
+              <form
+                onSubmit={handleApplyOrigin}
+                className="at-card flex flex-wrap items-center gap-2 rounded-[12px] p-2.5"
+              >
+                <label htmlFor="preview-origin-input" className="visually-hidden">
+                  URL du serveur local
+                </label>
+                <input
+                  id="preview-origin-input"
+                  type="text"
+                  value={originInput}
+                  onChange={(e) => setOriginInput(e.target.value)}
+                  placeholder="http://127.0.0.1:3000"
+                  className="at-input font-mono-code min-w-44 flex-1 px-2.5 py-1.5 text-xs"
+                />
+                {hasDynamicParam && (
+                  <>
+                    <label htmlFor="preview-param-input" className="visually-hidden">
+                      Paramètre dynamique
+                    </label>
+                    <input
+                      id="preview-param-input"
+                      type="text"
+                      value={paramValue}
+                      onChange={(e) => setParamValue(e.target.value)}
+                      placeholder="demo-1"
+                      className="at-input font-mono-code w-24 px-2 py-1.5 text-xs"
+                    />
+                  </>
+                )}
+                <Button type="submit" variant="secondary" size="xs">
+                  Appliquer
+                </Button>
+                {previewUrl && (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      aria-label="Recharger l'aperçu"
+                      onClick={() => setIframeKey((k) => k + 1)}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Button>
+                    <a
+                      href={previewUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="at-btn at-btn-xs at-btn-ghost"
+                      aria-label="Ouvrir dans un nouvel onglet"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </a>
+                  </>
+                )}
+              </form>
+            ) : (
+              hasDynamicParam && (
+                <div className="at-card flex items-center gap-2 rounded-[12px] p-2.5">
+                  <label htmlFor="preview-param-input" className="text-xs font-medium">
                     Paramètre dynamique
                   </label>
                   <input
@@ -587,15 +829,8 @@ export function WireframeStudioView() {
                     value={paramValue}
                     onChange={(e) => setParamValue(e.target.value)}
                     placeholder="demo-1"
-                    className="at-input font-mono-code w-24 px-2 py-1.5 text-xs"
+                    className="at-input font-mono-code w-32 px-2 py-1 text-xs"
                   />
-                </>
-              )}
-              <Button type="submit" variant="secondary" size="xs">
-                Appliquer
-              </Button>
-              {previewUrl && (
-                <>
                   <Button
                     variant="ghost"
                     size="xs"
@@ -613,9 +848,9 @@ export function WireframeStudioView() {
                   >
                     <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                   </a>
-                </>
-              )}
-            </form>
+                </div>
+              )
+            )}
 
             {originError && (
               <InfoNote
@@ -631,7 +866,7 @@ export function WireframeStudioView() {
             {!originError && previewUrl ? (
               <div className="at-card flex min-h-80 flex-1 flex-col overflow-hidden rounded-[14px]">
                 <div
-                  className="flex items-center justify-between border-b px-3 py-2 text-[11px]"
+                  className="flex items-center justify-between gap-2 border-b px-3 py-2 text-[11px]"
                   style={{
                     backgroundColor: "var(--surface-s2)",
                     borderColor: "var(--outline-low)",
@@ -639,9 +874,42 @@ export function WireframeStudioView() {
                   }}
                 >
                   <code className="font-mono-code truncate">{previewUrl}</code>
-                  <Chip tone="info" className="px-1.5 py-0 text-[10px]">
-                    Loopback uniquement
-                  </Chip>
+                  <div className="flex items-center gap-1.5">
+                    {activeProfile && (
+                      <Chip
+                        tone={activeProfile.simulation_mode === "normal" ? "brand" : "warning"}
+                        mono
+                        className="px-1.5 py-0 text-[10px]"
+                      >
+                        {activeProfile.id} · {activeProfile.simulation_mode}
+                      </Chip>
+                    )}
+                    <Chip tone="info" className="px-1.5 py-0 text-[10px]">
+                      {activeProfile ? "Proxy auth *.localhost" : "Loopback uniquement"}
+                    </Chip>
+                    {activeProfile && !hasDynamicParam && (
+                      <>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          aria-label="Recharger l'aperçu"
+                          onClick={() => setIframeKey((k) => k + 1)}
+                          className="h-6 w-6 p-0"
+                        >
+                          <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                        </Button>
+                        <a
+                          href={previewUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="at-btn at-btn-xs at-btn-ghost h-6 w-6 p-0"
+                          aria-label="Ouvrir dans un nouvel onglet"
+                        >
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        </a>
+                      </>
+                    )}
+                  </div>
                 </div>
                 <iframe
                   key={`${previewUrl}-${iframeKey}`}
@@ -667,6 +935,7 @@ export function WireframeStudioView() {
                     <>
                       Démarrez votre application en local puis saisissez son origine (par
                       exemple <code className="font-mono-code">http://127.0.0.1:3000</code>)
+                      ou créez un profil auth <code className="font-mono-code">*.localhost</code>{" "}
                       pour comparer le Wireframe et la maquette vivante côte à côte. Seul le
                       loopback local est autorisé par la CSP.
                     </>
@@ -682,6 +951,115 @@ export function WireframeStudioView() {
           </section>
         )}
       </div>
+
+      <dialog ref={profileDialogRef} aria-labelledby="new-preview-profile-title">
+        <form onSubmit={(e) => void handleCreateProfile(e)} className="flex flex-col gap-5 p-6">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h1 id="new-preview-profile-title" className="font-display text-lg font-semibold">
+                Nouveau profil de preview auth
+              </h1>
+              <p className="mt-1 text-xs" style={{ color: "var(--text-med)" }}>
+                Isole les cookies de session sous un sous-domaine loopback{" "}
+                <code className="font-mono-code">*.localhost</code>.
+              </p>
+            </div>
+            <Button
+              variant="ghost"
+              size="xs"
+              aria-label="Fermer"
+              onClick={() => profileDialogRef.current?.close()}
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          </div>
+
+          {newProfileError && (
+            <InfoNote tone="danger" role="alert" title={newProfileError} />
+          )}
+
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="profile-id-input" className="block text-xs font-medium">
+                  Slug (sous-domaine)
+                </label>
+                <input
+                  id="profile-id-input"
+                  autoFocus
+                  required
+                  value={newProfileId}
+                  onChange={(e) => setNewProfileId(e.target.value)}
+                  placeholder="ex. admin-pro"
+                  className="at-input font-mono-code mt-1.5 w-full px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="profile-name-input" className="block text-xs font-medium">
+                  Nom affiché
+                </label>
+                <input
+                  id="profile-name-input"
+                  required
+                  value={newProfileName}
+                  onChange={(e) => setNewProfileName(e.target.value)}
+                  placeholder="ex. Admin Pro"
+                  className="at-input mt-1.5 w-full px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="profile-origin-input" className="block text-xs font-medium">
+                Origine locale (upstream)
+              </label>
+              <input
+                id="profile-origin-input"
+                required
+                value={newProfileOrigin}
+                onChange={(e) => setNewProfileOrigin(e.target.value)}
+                placeholder="ex. http://127.0.0.1:3000"
+                className="at-input font-mono-code mt-1.5 w-full px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="profile-persona-select" className="block text-xs font-medium">
+                Persona associé (optionnel)
+              </label>
+              <select
+                id="profile-persona-select"
+                value={newProfilePersonaId}
+                onChange={(e) => setNewProfilePersonaId(e.target.value)}
+                className="at-input mt-1.5 w-full px-3 py-2 text-sm"
+              >
+                <option value="">Aucun persona spécifique</option>
+                {personas.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.role})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div
+            className="flex justify-end gap-2 border-t pt-4"
+            style={{ borderColor: "var(--outline-low)" }}
+          >
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => profileDialogRef.current?.close()}
+            >
+              Annuler
+            </Button>
+            <Button type="submit" variant="primary" size="sm">
+              Créer le profil
+            </Button>
+          </div>
+        </form>
+      </dialog>
     </div>
   );
 }

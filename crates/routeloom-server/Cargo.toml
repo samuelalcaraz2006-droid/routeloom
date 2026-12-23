@@ -13,8 +13,12 @@ workspace = true
 
 [dependencies]
 axum.workspace = true
+chacha20poly1305.workspace = true
 chrono.workspace = true
 http.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util = { workspace = true, features = ["client-legacy", "http1"] }
 mime_guess.workspace = true
 rand.workspace = true
 rust-embed.workspace = true
@@ -31,5 +35,4 @@ tokio.workspace = true
 tokio-stream.workspace = true
 
 [dev-dependencies]
-http-body-util.workspace = true
 tower.workspace = true

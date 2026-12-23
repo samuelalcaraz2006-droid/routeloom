@@ -52,11 +52,14 @@ export function InspectorDrawer() {
   const selectedId = useStudioStore((s) => s.selectedId);
   const surfaces = useStudioStore((s) => s.surfaces);
   const decisions = useStudioStore((s) => s.decisions);
+  const rules = useStudioStore((s) => s.rules);
+  const trackerLinks = useStudioStore((s) => s.trackerLinks);
   const statuses = useStudioStore((s) => s.statuses);
   const setInspectorOpen = useStudioStore((s) => s.setInspectorOpen);
   const updateSurface = useStudioStore((s) => s.updateSurface);
   const reconcileSurface = useStudioStore((s) => s.reconcileSurface);
   const openWireframeForSurface = useStudioStore((s) => s.openWireframeForSurface);
+  const openRule = useStudioStore((s) => s.openRule);
   const copyContextPack = useStudioStore((s) => s.copyContextPack);
 
   const [selectedDecisionId, setSelectedDecisionId] = useState("");
@@ -83,6 +86,14 @@ export function InspectorDrawer() {
       states: { ...surface.states, [key]: value },
     });
   }
+
+  const linkedRules = surface
+    ? rules.filter((r) => r.surface_ids.includes(surface.id))
+    : [];
+
+  const linkedTickets = surface
+    ? trackerLinks.filter((t) => t.entity_id === surface.id)
+    : [];
 
   const linkedDecisions = surface
     ? Object.entries(surface.validated_refs)
@@ -456,6 +467,59 @@ export function InspectorDrawer() {
                 </div>
               )}
             </div>
+
+            {linkedRules.length > 0 && (
+              <div>
+                <p
+                  className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--text-low)" }}
+                >
+                  Règles métier ({linkedRules.length})
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {linkedRules.map((rule) => (
+                    <button
+                      key={rule.id}
+                      type="button"
+                      onClick={() => openRule(rule.id)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-[7px] border px-2 py-0.5 text-[11px] font-medium font-mono-code transition-colors hover:bg-[var(--brand-tint)]"
+                      style={{
+                        backgroundColor: "var(--surface-s1)",
+                        borderColor: "var(--outline-med)",
+                        color: "var(--brand-text)",
+                      }}
+                      title={rule.title}
+                    >
+                      {rule.code}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {linkedTickets.length > 0 && (
+              <div>
+                <p
+                  className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--text-low)" }}
+                >
+                  Tickets Linear ({linkedTickets.length})
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {linkedTickets.map((link) => (
+                    <Chip
+                      key={link.id}
+                      tone={isStale ? "warning" : "neutral"}
+                      mono
+                      dot={isStale}
+                      className="px-1.5 py-0.5 text-[10px]"
+                    >
+                      {link.ticket_key} · {link.status}
+                    </Chip>
+                  ))}
+                </div>
+              </div>
+            )}
           </>
         )}
 

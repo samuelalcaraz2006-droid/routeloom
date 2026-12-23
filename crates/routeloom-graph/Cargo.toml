@@ -12,6 +12,7 @@ description = "In-memory semantic product graph, rev_hash cascade detection, dia
 workspace = true
 
 [dependencies]
+chrono.workspace = true
 petgraph.workspace = true
 routeloom-model.workspace = true
 routeloom-store.workspace = true
@@ -20,5 +21,4 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-chrono.workspace = true
 tempfile.workspace = true

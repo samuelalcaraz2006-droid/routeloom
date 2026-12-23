@@ -41,7 +41,11 @@
         "scenario_empty",
         "scenario_blocked_step",
         "scenario_missing_step_state",
-        "scenario_broken_transition"
+        "scenario_broken_transition",
+        "rls_ui_asymmetry",
+        "rule_unbound",
+        "object_missing_rls",
+        "stale_tracker_ticket"
       ]
     },
     "DiagnosticItem": {

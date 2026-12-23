@@ -17,9 +17,12 @@ export function CommandPalette() {
   const decisions = useStudioStore((s) => s.decisions);
   const personas = useStudioStore((s) => s.personas);
   const scenarios = useStudioStore((s) => s.scenarios);
+  const rules = useStudioStore((s) => s.rules);
+  const objects = useStudioStore((s) => s.objects);
   const setActiveTab = useStudioStore((s) => s.setActiveTab);
   const setActivePersonaId = useStudioStore((s) => s.setActivePersonaId);
   const startWalkthrough = useStudioStore((s) => s.startWalkthrough);
+  const openRule = useStudioStore((s) => s.openRule);
   const selectEntity = useStudioStore((s) => s.selectEntity);
   const copyContextPack = useStudioStore((s) => s.copyContextPack);
   const runScan = useStudioStore((s) => s.runScan);
@@ -110,7 +113,33 @@ export function CommandPalette() {
         meta: "Vue",
         action: () => setActiveTab("scenarios"),
       },
+      {
+        id: "action:tab-rules",
+        label: "Aller aux Règles & RLS",
+        meta: "Vue",
+        action: () => setActiveTab("rules"),
+      },
+      {
+        id: "action:tab-specs",
+        label: "Aller aux Specs & Export",
+        meta: "Vue",
+        action: () => setActiveTab("specs"),
+      },
     ];
+
+    const ruleItems: PaletteItem[] = rules.map((r) => ({
+      id: `rm:${r.id}`,
+      label: `${r.code} — ${r.title}`,
+      meta: `Règle · ${r.severity.toUpperCase()}`,
+      action: () => openRule(r.id),
+    }));
+
+    const objectItems: PaletteItem[] = objects.map((o) => ({
+      id: `obj:${o.id}`,
+      label: o.name,
+      meta: `Objet · ${o.fields.length} champ(s)`,
+      action: () => openRule(o.id),
+    }));
 
     const personaItems: PaletteItem[] = personas.map((p) => ({
       id: `pers:${p.id}`,
@@ -150,7 +179,15 @@ export function CommandPalette() {
     }));
 
     const q = query.trim().toLowerCase();
-    const all = [...actions, ...scenarioItems, ...personaItems, ...surfaceItems, ...decisionItems];
+    const all = [
+      ...actions,
+      ...scenarioItems,
+      ...personaItems,
+      ...ruleItems,
+      ...objectItems,
+      ...surfaceItems,
+      ...decisionItems,
+    ];
     if (!q) {
       return all;
     }
@@ -162,12 +199,15 @@ export function CommandPalette() {
     decisions,
     personas,
     scenarios,
+    rules,
+    objects,
     query,
     runScan,
     copyContextPack,
     setActiveTab,
     setActivePersonaId,
     startWalkthrough,
+    openRule,
     selectEntity,
   ]);
 
