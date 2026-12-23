@@ -10,7 +10,7 @@ import type {
 } from "../generated";
 import { api, type ProposalListItem, type ScanResponse, type SupersedePayload } from "../api/client";
 
-export type ActiveTab = "canvas" | "decisions";
+export type ActiveTab = "canvas" | "decisions" | "matrix" | "wireframe";
 
 export interface StudioState {
   decisions: Decision[];
@@ -37,6 +37,7 @@ export interface StudioState {
   refreshProposals: () => Promise<void>;
   handleSseEvent: (event: DaemonEvent) => void;
   setActiveTab: (tab: ActiveTab) => void;
+  openWireframeForSurface: (surfaceId: string) => void;
   selectEntity: (id: string | null, openInspector?: boolean) => void;
   setInspectorOpen: (open: boolean) => void;
   setProposalsOpen: (open: boolean) => void;
@@ -173,6 +174,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   setActiveTab: (activeTab) => set({ activeTab }),
+  openWireframeForSurface: (surfaceId) =>
+    set({ selectedId: surfaceId, activeTab: "wireframe", inspectorOpen: false }),
   selectEntity: (selectedId, openInspector = true) =>
     set({ selectedId, inspectorOpen: Boolean(selectedId && openInspector) }),
   setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),

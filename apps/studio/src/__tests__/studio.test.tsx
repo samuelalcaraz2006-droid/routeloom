@@ -3,10 +3,12 @@ import { ReactFlowProvider } from "@xyflow/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandPalette } from "../components/CommandPalette";
 import { InspectorDrawer } from "../components/InspectorDrawer";
+import { MatrixView } from "../components/MatrixView";
 import { ProposalsDrawer } from "../components/ProposalsDrawer";
 import { SurfaceNode } from "../components/SurfaceNode";
 import { ThemeToggle } from "../components/ui";
 import { WelcomeView } from "../components/WelcomeView";
+import { WireframeStudioView } from "../components/WireframeStudioView";
 import type { Decision, Surface } from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
 
@@ -248,5 +250,100 @@ describe("RouteLoom Studio components", () => {
         }),
       );
     });
+  });
+
+  it("filters gaps and cycles state coverage in MatrixView", async () => {
+    const completeSurface: Surface = {
+      ...SAMPLE_SURFACE,
+      id: "surf_01j9srf0000000000000000002",
+      title: "Page couverte",
+      states: {
+        normal: "covered",
+        empty: "covered",
+        loading: "covered",
+        error: "covered",
+        unauthorized: "na",
+      },
+    };
+    const updateSurface = vi.fn().mockResolvedValue(SAMPLE_SURFACE);
+
+    useStudioStore.setState({
+      surfaces: [SAMPLE_SURFACE, completeSurface],
+      updateSurface,
+    });
+
+    render(<MatrixView />);
+    expect(screen.getByText("Liste des devis")).toBeInTheDocument();
+    expect(screen.getByText("Page couverte")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Trous uniquement/i }));
+    expect(screen.getByText("Liste des devis")).toBeInTheDocument();
+    expect(screen.queryByText("Page couverte")).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Liste des devis — Vide : missing/i }),
+    );
+    await waitFor(() => {
+      expect(updateSurface).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: SAMPLE_SURFACE.id,
+          states: expect.objectContaining({ empty: "draft" }),
+        }),
+      );
+    });
+  });
+
+  it("prefills, edits, saves wireframe blocks and blocks non-loopback preview origins", async () => {
+    const intentionSurface: Surface = {
+      ...SAMPLE_SURFACE,
+      fidelity: "intention",
+      archetype: "bulk_list",
+      wireframe: undefined,
+    };
+    const updateSurface = vi.fn().mockResolvedValue(intentionSurface);
+
+    useStudioStore.setState({
+      surfaces: [intentionSurface],
+      selectedId: intentionSurface.id,
+      updateSurface,
+    });
+
+    const { container } = render(<WireframeStudioView />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Pré-remplir selon l'archétype/i }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Tiroir latéral/i }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /Enregistrer le Wireframe/i }),
+    );
+
+    await waitFor(() => {
+      expect(updateSurface).toHaveBeenCalledWith(
+        expect.objectContaining({
+          fidelity: "wireframe",
+          wireframe: expect.objectContaining({
+            blocks: expect.arrayContaining([
+              expect.objectContaining({ block_type: "drawer" }),
+            ]),
+          }),
+        }),
+      );
+    });
+    const savedCall = updateSurface.mock.calls[0][0] as Surface;
+    expect(savedCall.wireframe?.blocks).toHaveLength(6);
+
+    const originInput = screen.getByPlaceholderText("http://127.0.0.1:3000");
+    fireEvent.change(originInput, { target: { value: "https://evil.example" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Appliquer$/i }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/http:\/\/ local/i);
+    expect(container.querySelector("iframe")).toBeNull();
+
+    fireEvent.change(originInput, { target: { value: "http://evil.example" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Appliquer$/i }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/loopback local/i);
+    expect(container.querySelector("iframe")).toBeNull();
   });
 });

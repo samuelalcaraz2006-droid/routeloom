@@ -5,10 +5,12 @@ import { CanvasView } from "./components/CanvasView";
 import { CommandPalette } from "./components/CommandPalette";
 import { DecisionsView } from "./components/DecisionsView";
 import { InspectorDrawer } from "./components/InspectorDrawer";
+import { MatrixView } from "./components/MatrixView";
 import { ProposalsDrawer } from "./components/ProposalsDrawer";
 import { TopBar } from "./components/TopBar";
 import { InfoNote } from "./components/ui";
 import { WelcomeView } from "./components/WelcomeView";
+import { WireframeStudioView } from "./components/WireframeStudioView";
 import { useTheme } from "./hooks/useTheme";
 import { useStudioStore } from "./store/useStudioStore";
 
@@ -76,6 +78,10 @@ export function App() {
             <WelcomeView />
           ) : activeTab === "canvas" ? (
             <CanvasView />
+          ) : activeTab === "matrix" ? (
+            <MatrixView />
+          ) : activeTab === "wireframe" ? (
+            <WireframeStudioView />
           ) : (
             <DecisionsView />
           )}

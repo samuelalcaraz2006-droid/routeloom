@@ -88,6 +88,18 @@ export function CommandPalette() {
         meta: "Vue",
         action: () => setActiveTab("decisions"),
       },
+      {
+        id: "action:tab-matrix",
+        label: "Aller à la Matrice des trous",
+        meta: "Vue",
+        action: () => setActiveTab("matrix"),
+      },
+      {
+        id: "action:tab-wireframe",
+        label: "Ouvrir l'atelier Wireframe",
+        meta: "Vue",
+        action: () => setActiveTab("wireframe"),
+      },
     ];
 
     const surfaceItems: PaletteItem[] = surfaces.map((s) => ({

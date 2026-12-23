@@ -9,8 +9,9 @@ use chrono::{TimeZone, Utc};
 use http_body_util::BodyExt;
 use routeloom_model::{
     CanvasLayout, CanvasNodeLayout, Decision, DecisionId, DecisionStatus, EntityId, Fidelity,
-    ProposalKind, ProposalLens, ProposalPatch, ProposalTargetRef, RevHash, Surface, SurfaceId,
-    SurfaceKind, SurfaceStates, SurfaceStatus,
+    ProposalKind, ProposalLens, ProposalPatch, ProposalTargetRef, ReadingPriority, RevHash,
+    Surface, SurfaceArchetype, SurfaceId, SurfaceKind, SurfaceStates, SurfaceStatus,
+    WireframeBlock, WireframeSpec,
 };
 use routeloom_server::{
     build_router, read_daemon_info, spawn_server, AppState, ServerConfig, TOKEN_HEADER,
@@ -484,7 +485,110 @@ async fn embedded_studio_serves_index_html_with_httponly_cookie_and_host_guard()
     assert!(set_cookie.contains("SameSite=Strict"));
     assert!(set_cookie.contains("Path=/"));
 
+    let csp = resp
+        .headers()
+        .get(header::CONTENT_SECURITY_POLICY)
+        .and_then(|v| v.to_str().ok())
+        .expect("CSP header present");
+    assert!(csp.contains("frame-src 'self' http://127.0.0.1:* http://localhost:*"));
+    assert!(csp.contains("frame-ancestors 'none'"));
+
     let body = resp.into_body().collect().await.expect("body").to_bytes();
     let html = String::from_utf8(body.to_vec()).expect("utf8 html");
     assert!(html.contains("RouteLoom Studio"));
+}
+
+#[tokio::test]
+async fn surface_wireframe_blocks_roundtrip_and_appear_in_focused_pack() {
+    let (_dir, _state, router) = setup_repo();
+
+    let s1 = make_surface("surf_01j9srf0000000000000000010", "Quotes", None);
+    let initial_rev = s1.rev_hash.clone();
+    assert_eq!(
+        send(
+            &router,
+            authed_req(Method::POST, "/api/surfaces", Some(json!(s1))),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    let mut updated = s1.clone();
+    updated.fidelity = Fidelity::Wireframe;
+    updated.archetype = Some(SurfaceArchetype::BulkList);
+    updated.wireframe = Some(WireframeSpec {
+        blocks: vec![
+            WireframeBlock {
+                block_type: "header".to_owned(),
+                label: "En-tête devis".to_owned(),
+                intent: "Afficher le titre et le compteur".to_owned(),
+                priority: ReadingPriority::P1,
+                constraint: None,
+            },
+            WireframeBlock {
+                block_type: "data_table".to_owned(),
+                label: "Liste des devis".to_owned(),
+                intent: "Comparer les statuts rapidement".to_owned(),
+                priority: ReadingPriority::P1,
+                constraint: Some("max 5 colonnes".to_owned()),
+            },
+        ],
+    });
+
+    let (status, _, saved) = send(
+        &router,
+        authed_req(
+            Method::PUT,
+            &format!("/api/surfaces/{}", s1.id),
+            Some(json!(updated)),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(
+        saved["rev_hash"].as_str(),
+        Some(initial_rev.as_str()),
+        "rev_hash must update when wireframe blocks change"
+    );
+
+    let (_, _, graph) = send(&router, authed_req(Method::GET, "/api/graph", None)).await;
+    let persisted = graph["surfaces"]
+        .as_array()
+        .expect("surfaces")
+        .iter()
+        .find(|s| s["id"] == s1.id.as_str())
+        .expect("persisted surface");
+    assert_eq!(persisted["fidelity"], "wireframe");
+    assert_eq!(persisted["archetype"], "bulk_list");
+    assert_eq!(
+        persisted["wireframe"]["blocks"]
+            .as_array()
+            .expect("blocks")
+            .len(),
+        2
+    );
+
+    let (status, _, pack) = send(
+        &router,
+        authed_req(
+            Method::GET,
+            &format!("/api/packs/focused?target={}", s1.id),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let p1 = pack["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["id"] == s1.id.as_str())
+        .expect("P1 target item");
+    let pack_blocks = p1["payload"]["surface"]["wireframe"]["blocks"]
+        .as_array()
+        .expect("wireframe blocks in focused pack");
+    assert_eq!(pack_blocks.len(), 2);
+    assert_eq!(pack_blocks[0]["block_type"], "header");
+    assert_eq!(pack_blocks[1]["constraint"], "max 5 colonnes");
 }
