@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use routeloom_model::{
     all_json_schemas, BlastRadiusReport, CanvasLayout, DaemonEvent, Decision, DiagnosticReport,
-    EntityStatusSummary, FocusedContextPack, MacroIndexPack, Manifest, Proposal, Surface,
+    EntityStatusSummary, FocusedContextPack, MacroIndexPack, Manifest, Persona, Proposal, Scenario,
+    Surface,
 };
 use ts_rs::TS;
 
@@ -51,6 +52,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Surface::export_all_to(&ts_dir)?;
     CanvasLayout::export_all_to(&ts_dir)?;
     Proposal::export_all_to(&ts_dir)?;
+    Persona::export_all_to(&ts_dir)?;
+    Scenario::export_all_to(&ts_dir)?;
     MacroIndexPack::export_all_to(&ts_dir)?;
     FocusedContextPack::export_all_to(&ts_dir)?;
     BlastRadiusReport::export_all_to(&ts_dir)?;

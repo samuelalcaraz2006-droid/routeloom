@@ -37,7 +37,11 @@
         "stale_element",
         "dead_end_surface",
         "orphan_surface",
-        "missing_state"
+        "missing_state",
+        "scenario_empty",
+        "scenario_blocked_step",
+        "scenario_missing_step_state",
+        "scenario_broken_transition"
       ]
     },
     "DiagnosticItem": {

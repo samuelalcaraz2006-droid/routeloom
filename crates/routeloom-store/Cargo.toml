@@ -14,7 +14,6 @@ workspace = true
 [dependencies]
 fs2.workspace = true
 notify.workspace = true
-notify-debouncer-mini.workspace = true
 routeloom-model.workspace = true
 serde.workspace = true
 tempfile.workspace = true

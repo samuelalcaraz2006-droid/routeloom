@@ -7,11 +7,15 @@ use std::thread;
 use chrono::{TimeZone, Utc};
 use routeloom_model::{
     BindingConfidence, BindingOrigin, CanvasLayout, CanvasNodeLayout, CodeBinding, Decision,
-    DecisionId, DecisionStatus, EntityId, Fidelity, Proposal, ProposalId, ProposalKind,
-    ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef, RelativePath, RevHash, Surface,
-    SurfaceId, SurfaceKind, SurfaceStates, SurfaceStatus,
+    DecisionId, DecisionStatus, EntityId, ErrorCost, Fidelity, Persona, PersonaAccessLevel,
+    PersonaId, Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState,
+    ProposalTargetRef, RelativePath, RevHash, Scenario, ScenarioId, ScenarioStep, Surface,
+    SurfaceId, SurfaceKind, SurfaceStateKey, SurfaceStates, SurfaceStatus, TechComfort,
+    UsageFrequency,
 };
-use routeloom_store::{classify_watch_path, ProposalOrigin, RepoStore, StoreError, WatchKind};
+use routeloom_store::{
+    classify_watch_path, ProposalOrigin, RepoStore, RepoWatcher, StoreError, WatchKind,
+};
 use tempfile::TempDir;
 
 fn sample_time() -> chrono::DateTime<Utc> {
@@ -108,6 +112,8 @@ fn init_creates_canonical_tree_and_refuses_double_init() {
     assert!(store.routeloom_dir().join("canvas/layout.toml").is_file());
     assert!(store.routeloom_dir().join("decisions").is_dir());
     assert!(store.routeloom_dir().join("surfaces").is_dir());
+    assert!(store.routeloom_dir().join("personas").is_dir());
+    assert!(store.routeloom_dir().join("scenarios").is_dir());
     assert!(store.routeloom_dir().join("staged-proposals").is_dir());
     assert!(store.routeloom_dir().join("local/proposals").is_dir());
     assert_eq!(
@@ -339,4 +345,130 @@ fn watch_classifier_filters_noise_and_routes_expected_kinds() {
         classify_watch_path(root, Path::new("/repo/.routeloom/manifest.toml")),
         Some(WatchKind::GraphChanged)
     );
+    assert_eq!(
+        classify_watch_path(root, Path::new("/repo/.routeloom/personas/pers_1.toml")),
+        Some(WatchKind::GraphChanged)
+    );
+    assert_eq!(
+        classify_watch_path(root, Path::new("/repo/.routeloom/scenarios/scen_1.toml")),
+        Some(WatchKind::GraphChanged)
+    );
+}
+
+#[test]
+fn saves_loads_deletes_personas_and_scenarios_with_v01_backcompat() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = RepoStore::new(dir.path());
+    store.init("demo-saas", "Fixture repo").expect("init");
+
+    // Simulate a V0.1 repo lacking personas/ and scenarios/ directories.
+    fs::remove_dir_all(store.routeloom_dir().join("personas")).expect("rm personas");
+    fs::remove_dir_all(store.routeloom_dir().join("scenarios")).expect("rm scenarios");
+    let empty_snap = store.load_snapshot().expect("snapshot without dirs");
+    assert!(empty_snap.personas.is_empty());
+    assert!(empty_snap.scenarios.is_empty());
+    assert_eq!(empty_snap.parse_errors, []);
+
+    let surf_id: SurfaceId = "surf_01j9srf0000000000000000001".parse().unwrap();
+    let mut persona = Persona {
+        id: PersonaId::generate(),
+        name: "Invité".to_owned(),
+        role: "guest".to_owned(),
+        plan: "free".to_owned(),
+        context: "Découvre la plateforme".to_owned(),
+        frequency: UsageFrequency::Occasional,
+        tech_comfort: TechComfort::Low,
+        error_cost: ErrorCost::Low,
+        created_at: sample_time(),
+        updated_at: sample_time(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_access: BTreeMap::from([(surf_id.clone(), PersonaAccessLevel::Blocked)]),
+        validated_refs: BTreeMap::new(),
+    };
+    let pers_path = store.save_persona(&mut persona).expect("save persona");
+    assert!(pers_path.is_file());
+
+    let mut scenario = Scenario {
+        id: ScenarioId::generate(),
+        code: "SC-001".to_owned(),
+        title: "Découverte devis".to_owned(),
+        goal: "Tester l'accès invité".to_owned(),
+        persona_id: Some(persona.id.clone()),
+        created_at: sample_time(),
+        updated_at: sample_time(),
+        rev_hash: "00000000".parse().unwrap(),
+        steps: vec![ScenarioStep {
+            surface_id: surf_id,
+            state: SurfaceStateKey::Normal,
+            action: "Ouvrir la page".to_owned(),
+            expected_outcome: "Voir un blocage clair".to_owned(),
+            friction_note: None,
+        }],
+        validated_refs: BTreeMap::new(),
+    };
+    let scen_path = store.save_scenario(&mut scenario).expect("save scenario");
+    assert!(scen_path.is_file());
+
+    let loaded = store.load_snapshot().expect("snapshot with entities");
+    assert_eq!(loaded.parse_errors, []);
+    assert_eq!(loaded.personas.get(&persona.id), Some(&persona));
+    assert_eq!(loaded.scenarios.get(&scenario.id), Some(&scenario));
+
+    assert!(store
+        .delete_scenario(&scenario.id)
+        .expect("delete scenario"));
+    assert!(!store
+        .delete_scenario(&scenario.id)
+        .expect("delete scenario twice"));
+    assert!(store.delete_persona(&persona.id).expect("delete persona"));
+    let after = store.load_snapshot().expect("snapshot after delete");
+    assert!(after.personas.is_empty());
+    assert!(after.scenarios.is_empty());
+}
+
+#[test]
+fn watcher_ignores_reads_and_emits_on_toml_write() {
+    use std::sync::mpsc::TryRecvError;
+    use std::time::Duration;
+
+    let dir = TempDir::new().expect("tempdir");
+    let store = RepoStore::new(dir.path());
+    store.init("demo-saas", "Watcher regression").expect("init");
+
+    let (_watcher, rx) = RepoWatcher::start(dir.path(), 50).expect("start watcher");
+
+    // Repeated read-only snapshot reloads MUST NOT trigger spurious watcher events.
+    for _ in 0..3 {
+        let _ = store.load_snapshot().expect("snapshot reload");
+    }
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+
+    // A real TOML write MUST emit GraphChanged.
+    let mut persona = Persona {
+        id: PersonaId::generate(),
+        name: "Admin".to_owned(),
+        role: "admin".to_owned(),
+        plan: "pro".to_owned(),
+        context: String::new(),
+        frequency: UsageFrequency::Daily,
+        tech_comfort: TechComfort::High,
+        error_cost: ErrorCost::High,
+        created_at: sample_time(),
+        updated_at: sample_time(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_access: BTreeMap::new(),
+        validated_refs: BTreeMap::new(),
+    };
+    store.save_persona(&mut persona).expect("save persona");
+
+    let kind = rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("expected GraphChanged on write");
+    assert_eq!(kind, WatchKind::GraphChanged);
+
+    // Reloading after the write MUST NOT re-trigger the watcher.
+    let _ = store.load_snapshot().expect("snapshot reload after write");
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
 }

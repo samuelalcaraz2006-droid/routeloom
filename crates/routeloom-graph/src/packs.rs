@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 
 use routeloom_model::{
     ContextItem, ContextPriority, DecisionStatus, EntityId, FocusedContextPack, MacroDecisionEntry,
-    MacroIndexPack, MacroSurfaceEntry, ProposalId, ProposalState, StaleStatus, SurfaceStatus,
+    MacroIndexPack, MacroPersonaEntry, MacroScenarioEntry, MacroSurfaceEntry, Persona, ProposalId,
+    ProposalState, Scenario, StaleStatus, SurfaceStatus,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -80,13 +81,43 @@ impl ProductGraph {
             });
         }
 
+        let mut personas = Vec::new();
+        for persona in self.personas().values() {
+            personas.push(MacroPersonaEntry {
+                id: persona.id.clone(),
+                name: persona.name.clone(),
+                role: persona.role.clone(),
+                plan: persona.plan.clone(),
+            });
+        }
+
+        let mut scenarios = Vec::new();
+        for scenario in self.scenarios().values() {
+            let entity_id = EntityId::from(scenario.id.clone());
+            scenarios.push(MacroScenarioEntry {
+                id: scenario.id.clone(),
+                code: scenario.code.clone(),
+                title: scenario.title.clone(),
+                persona_id: scenario.persona_id.clone(),
+                step_count: scenario.steps.len(),
+                stale: self.is_stale(&entity_id),
+            });
+        }
+
         let stale_count = surfaces.iter().filter(|s| s.stale).count()
-            + active_decisions.iter().filter(|d| d.stale).count();
+            + active_decisions.iter().filter(|d| d.stale).count()
+            + personas
+                .iter()
+                .filter(|p| self.is_stale(&EntityId::from(p.id.clone())))
+                .count()
+            + scenarios.iter().filter(|s| s.stale).count();
         let missing_ref_count = self.missing_refs().len();
 
         let mut pack = MacroIndexPack {
             surfaces,
             active_decisions,
+            personas,
+            scenarios,
             stale_count,
             missing_ref_count,
             estimated_tokens: 0,
@@ -118,6 +149,10 @@ impl ProductGraph {
                 return Err(GraphError::EntityNotFound(target_id.clone()));
             }
             self.collect_decision_context(decision, target_id, &mut seen_ids, &mut candidates);
+        } else if let Some(scenario) = self.find_scenario_by_entity(target_id) {
+            self.collect_scenario_context(scenario, target_id, &mut seen_ids, &mut candidates);
+        } else if let Some(persona) = self.find_persona_by_entity(target_id) {
+            self.collect_persona_context(persona, target_id, &mut seen_ids, &mut candidates);
         } else {
             return Err(GraphError::EntityNotFound(target_id.clone()));
         }
@@ -174,6 +209,34 @@ impl ProductGraph {
             return Ok(EntityPack {
                 id: id.clone(),
                 kind: "surface",
+                stale: self.stale_status(id),
+                untrusted: false,
+                payload,
+                estimated_tokens,
+            });
+        }
+
+        if let Some(persona) = self.find_persona_by_entity(id) {
+            let payload = serde_json::to_value(persona)
+                .map_err(|err| GraphError::Serialization(err.to_string()))?;
+            let estimated_tokens = estimate_json_tokens(&payload)?;
+            return Ok(EntityPack {
+                id: id.clone(),
+                kind: "persona",
+                stale: self.stale_status(id),
+                untrusted: false,
+                payload,
+                estimated_tokens,
+            });
+        }
+
+        if let Some(scenario) = self.find_scenario_by_entity(id) {
+            let payload = serde_json::to_value(scenario)
+                .map_err(|err| GraphError::Serialization(err.to_string()))?;
+            let estimated_tokens = estimate_json_tokens(&payload)?;
+            return Ok(EntityPack {
+                id: id.clone(),
+                kind: "scenario",
                 stale: self.stale_status(id),
                 untrusted: false,
                 payload,
@@ -258,6 +321,174 @@ impl ProductGraph {
                 seen_ids,
                 candidates,
             );
+        }
+
+        for scenario in self.scenarios().values() {
+            if !scenario.steps.iter().any(|s| s.surface_id == surface.id) {
+                continue;
+            }
+            let scen_entity = EntityId::from(scenario.id.clone());
+            if seen_ids.insert(scen_entity.clone()) {
+                candidates.push(ContextItem {
+                    id: scen_entity,
+                    priority: ContextPriority::P2,
+                    provenance: "store:scenario".to_owned(),
+                    untrusted: false,
+                    payload: json!({
+                        "id": scenario.id,
+                        "code": scenario.code,
+                        "title": scenario.title,
+                        "persona_id": scenario.persona_id,
+                        "step_count": scenario.steps.len(),
+                    }),
+                });
+            }
+        }
+    }
+
+    fn collect_scenario_context(
+        &self,
+        scenario: &Scenario,
+        target_id: &EntityId,
+        seen_ids: &mut BTreeSet<EntityId>,
+        candidates: &mut Vec<ContextItem>,
+    ) {
+        let stale = self.stale_status(target_id);
+        let diagnostics = self.diagnostics_for_scenario(scenario);
+        let persona = scenario.persona_id.as_ref().and_then(|id| self.persona(id));
+
+        candidates.push(ContextItem {
+            id: target_id.clone(),
+            priority: ContextPriority::P1,
+            provenance: "store:scenario".to_owned(),
+            untrusted: false,
+            payload: json!({
+                "scenario": scenario,
+                "stale": stale,
+                "diagnostics": diagnostics,
+            }),
+        });
+        seen_ids.insert(target_id.clone());
+
+        if let Some(p) = persona {
+            let pers_entity = EntityId::from(p.id.clone());
+            if seen_ids.insert(pers_entity.clone()) {
+                candidates.push(ContextItem {
+                    id: pers_entity,
+                    priority: ContextPriority::P1,
+                    provenance: "store:persona".to_owned(),
+                    untrusted: false,
+                    payload: json!({
+                        "persona": p,
+                        "stale": self.stale_status(&EntityId::from(p.id.clone())),
+                    }),
+                });
+            }
+        }
+
+        self.push_active_linked_decisions(
+            scenario.validated_refs.keys(),
+            ContextPriority::P1,
+            seen_ids,
+            candidates,
+        );
+
+        for step in &scenario.steps {
+            let surf_entity = EntityId::from(step.surface_id.clone());
+            let Some(surf) = self.surface(&step.surface_id) else {
+                continue;
+            };
+            if seen_ids.insert(surf_entity.clone()) {
+                let access = persona.map(|p| p.access_for(&surf.id));
+                candidates.push(ContextItem {
+                    id: surf_entity.clone(),
+                    priority: ContextPriority::P2,
+                    provenance: "store:surface".to_owned(),
+                    untrusted: false,
+                    payload: json!({
+                        "id": surf.id,
+                        "title": surf.title,
+                        "route_pattern": surf.code_binding.as_ref().map(|b| &b.route_pattern),
+                        "access_level": access,
+                        "missing_states": missing_states_for(surf),
+                        "stale": self.is_stale(&surf_entity),
+                    }),
+                });
+            }
+            self.push_active_linked_decisions(
+                surf.validated_refs.keys(),
+                ContextPriority::P2,
+                seen_ids,
+                candidates,
+            );
+        }
+    }
+
+    fn collect_persona_context(
+        &self,
+        persona: &Persona,
+        target_id: &EntityId,
+        seen_ids: &mut BTreeSet<EntityId>,
+        candidates: &mut Vec<ContextItem>,
+    ) {
+        candidates.push(ContextItem {
+            id: target_id.clone(),
+            priority: ContextPriority::P1,
+            provenance: "store:persona".to_owned(),
+            untrusted: false,
+            payload: json!({
+                "persona": persona,
+                "stale": self.stale_status(target_id),
+            }),
+        });
+        seen_ids.insert(target_id.clone());
+
+        self.push_active_linked_decisions(
+            persona.validated_refs.keys(),
+            ContextPriority::P1,
+            seen_ids,
+            candidates,
+        );
+
+        for scenario in self.scenarios().values() {
+            if scenario.persona_id.as_ref() != Some(&persona.id) {
+                continue;
+            }
+            let scen_entity = EntityId::from(scenario.id.clone());
+            if seen_ids.insert(scen_entity.clone()) {
+                candidates.push(ContextItem {
+                    id: scen_entity,
+                    priority: ContextPriority::P2,
+                    provenance: "store:scenario".to_owned(),
+                    untrusted: false,
+                    payload: json!({
+                        "id": scenario.id,
+                        "code": scenario.code,
+                        "title": scenario.title,
+                        "step_count": scenario.steps.len(),
+                    }),
+                });
+            }
+        }
+
+        for (surf_id, access) in &persona.surface_access {
+            let Some(surf) = self.surface(surf_id) else {
+                continue;
+            };
+            let surf_entity = EntityId::from(surf.id.clone());
+            if seen_ids.insert(surf_entity.clone()) {
+                candidates.push(ContextItem {
+                    id: surf_entity,
+                    priority: ContextPriority::P2,
+                    provenance: "store:surface".to_owned(),
+                    untrusted: false,
+                    payload: json!({
+                        "id": surf.id,
+                        "title": surf.title,
+                        "access_level": access,
+                    }),
+                });
+            }
         }
     }
 

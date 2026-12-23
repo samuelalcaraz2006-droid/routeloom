@@ -48,7 +48,6 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 ignore = "0.4"
 mime_guess = "2"
 notify = "8"
-notify-debouncer-mini = "0.6"
 oxc_allocator = "0.164"
 oxc_ast = "0.164"
 oxc_ast_visit = "0.164"

@@ -7,13 +7,17 @@ import type {
   EntityStatusSummary,
   FocusedContextPack,
   MacroIndexPack,
+  Persona,
   Proposal,
+  Scenario,
   Surface,
 } from "../generated";
 
 export interface GraphResponse {
   decisions: Decision[];
   surfaces: Surface[];
+  personas: Persona[];
+  scenarios: Scenario[];
   statuses: EntityStatusSummary[];
   missing_refs: string[];
   layout: CanvasLayout;
@@ -122,6 +126,36 @@ export const api = {
   reconcileSurface: (surfaceId: string) =>
     requestJson<Surface>(`/api/surfaces/${encodeURIComponent(surfaceId)}/reconcile`, {
       method: "POST",
+    }),
+
+  createPersona: (persona: Persona) =>
+    requestJson<Persona>("/api/personas", {
+      method: "POST",
+      body: JSON.stringify(persona),
+    }),
+  updatePersona: (persona: Persona) =>
+    requestJson<Persona>(`/api/personas/${encodeURIComponent(persona.id)}`, {
+      method: "PUT",
+      body: JSON.stringify(persona),
+    }),
+  deletePersona: (personaId: string) =>
+    requestJson<{ deleted: string }>(`/api/personas/${encodeURIComponent(personaId)}`, {
+      method: "DELETE",
+    }),
+
+  createScenario: (scenario: Scenario) =>
+    requestJson<Scenario>("/api/scenarios", {
+      method: "POST",
+      body: JSON.stringify(scenario),
+    }),
+  updateScenario: (scenario: Scenario) =>
+    requestJson<Scenario>(`/api/scenarios/${encodeURIComponent(scenario.id)}`, {
+      method: "PUT",
+      body: JSON.stringify(scenario),
+    }),
+  deleteScenario: (scenarioId: string) =>
+    requestJson<{ deleted: string }>(`/api/scenarios/${encodeURIComponent(scenarioId)}`, {
+      method: "DELETE",
     }),
 
   saveLayout: (layout: CanvasLayout) =>

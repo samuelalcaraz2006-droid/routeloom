@@ -3,8 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use routeloom_model::{
-    CanvasLayout, Decision, DecisionId, Manifest, Proposal, ProposalId, ProposalState, Surface,
-    SurfaceId, SCHEMA_VERSION,
+    CanvasLayout, Decision, DecisionId, Manifest, Persona, PersonaId, Proposal, ProposalId,
+    ProposalState, Scenario, ScenarioId, Surface, SurfaceId, SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 use walkdir::WalkDir;
@@ -77,6 +77,8 @@ impl RepoStore {
         for dir in [
             "decisions",
             "surfaces",
+            "personas",
+            "scenarios",
             "canvas",
             "staged-proposals",
             "local/proposals",
@@ -126,6 +128,8 @@ impl RepoStore {
         let mut parse_errors = Vec::new();
         let decisions = self.load_decisions(&mut parse_errors);
         let surfaces = self.load_surfaces(&mut parse_errors);
+        let personas = self.load_personas(&mut parse_errors);
+        let scenarios = self.load_scenarios(&mut parse_errors);
         let layout = self.load_layout(&mut parse_errors);
         let proposals = self.load_proposals(&mut parse_errors);
 
@@ -133,6 +137,8 @@ impl RepoStore {
             manifest,
             decisions,
             surfaces,
+            personas,
+            scenarios,
             layout,
             proposals,
             parse_errors,
@@ -172,6 +178,34 @@ impl RepoStore {
         let _lock = self.lock()?;
         let path = ensure_within_root(&self.routeloom_dir, Path::new(&rel))?;
         let content = to_canonical_toml(surface, &rel)?;
+        write_atomic(&path, &content)?;
+        Ok(path)
+    }
+
+    /// Normalizes, refreshes `rev_hash`, validates, and atomically writes a single Persona file.
+    pub fn save_persona(&self, persona: &mut Persona) -> Result<PathBuf, StoreError> {
+        persona.normalize();
+        persona.refresh_rev_hash()?;
+        persona.validate()?;
+
+        let rel = format!("personas/{}.toml", persona.id.as_str());
+        let _lock = self.lock()?;
+        let path = ensure_within_root(&self.routeloom_dir, Path::new(&rel))?;
+        let content = to_canonical_toml(persona, &rel)?;
+        write_atomic(&path, &content)?;
+        Ok(path)
+    }
+
+    /// Normalizes, refreshes `rev_hash`, validates, and atomically writes a single Scenario file.
+    pub fn save_scenario(&self, scenario: &mut Scenario) -> Result<PathBuf, StoreError> {
+        scenario.normalize();
+        scenario.refresh_rev_hash()?;
+        scenario.validate()?;
+
+        let rel = format!("scenarios/{}.toml", scenario.id.as_str());
+        let _lock = self.lock()?;
+        let path = ensure_within_root(&self.routeloom_dir, Path::new(&rel))?;
+        let content = to_canonical_toml(scenario, &rel)?;
         write_atomic(&path, &content)?;
         Ok(path)
     }
@@ -234,6 +268,18 @@ impl RepoStore {
     /// Deletes a single Surface file if present.
     pub fn delete_surface(&self, id: &SurfaceId) -> Result<bool, StoreError> {
         let rel = format!("surfaces/{}.toml", id.as_str());
+        self.delete_relative(&rel)
+    }
+
+    /// Deletes a single Persona file if present.
+    pub fn delete_persona(&self, id: &PersonaId) -> Result<bool, StoreError> {
+        let rel = format!("personas/{}.toml", id.as_str());
+        self.delete_relative(&rel)
+    }
+
+    /// Deletes a single Scenario file if present.
+    pub fn delete_scenario(&self, id: &ScenarioId) -> Result<bool, StoreError> {
+        let rel = format!("scenarios/{}.toml", id.as_str());
         self.delete_relative(&rel)
     }
 
@@ -304,6 +350,78 @@ impl RepoStore {
                         });
                     } else {
                         map.insert(surface.id.clone(), surface);
+                    }
+                }
+                Err(err) => parse_errors.push(to_corrupt_error(err, &rel)),
+            }
+        }
+        map
+    }
+
+    fn load_personas(
+        &self,
+        parse_errors: &mut Vec<CorruptFileError>,
+    ) -> BTreeMap<PersonaId, Persona> {
+        let mut map = BTreeMap::new();
+        for (rel, path) in self.list_toml_files("personas", parse_errors) {
+            match read_toml_strict::<Persona>(&path, &rel) {
+                Ok(mut persona) => {
+                    persona.normalize();
+                    let expected_stem = persona.id.as_str();
+                    if !file_stem_matches(&rel, expected_stem) {
+                        parse_errors.push(CorruptFileError {
+                            relative_path: rel,
+                            line: None,
+                            column: None,
+                            message: format!(
+                                "filename does not match persona id `{expected_stem}`"
+                            ),
+                        });
+                    } else if let Err(err) = persona.validate() {
+                        parse_errors.push(CorruptFileError {
+                            relative_path: rel,
+                            line: None,
+                            column: None,
+                            message: err.to_string(),
+                        });
+                    } else {
+                        map.insert(persona.id.clone(), persona);
+                    }
+                }
+                Err(err) => parse_errors.push(to_corrupt_error(err, &rel)),
+            }
+        }
+        map
+    }
+
+    fn load_scenarios(
+        &self,
+        parse_errors: &mut Vec<CorruptFileError>,
+    ) -> BTreeMap<ScenarioId, Scenario> {
+        let mut map = BTreeMap::new();
+        for (rel, path) in self.list_toml_files("scenarios", parse_errors) {
+            match read_toml_strict::<Scenario>(&path, &rel) {
+                Ok(mut scenario) => {
+                    scenario.normalize();
+                    let expected_stem = scenario.id.as_str();
+                    if !file_stem_matches(&rel, expected_stem) {
+                        parse_errors.push(CorruptFileError {
+                            relative_path: rel,
+                            line: None,
+                            column: None,
+                            message: format!(
+                                "filename does not match scenario id `{expected_stem}`"
+                            ),
+                        });
+                    } else if let Err(err) = scenario.validate() {
+                        parse_errors.push(CorruptFileError {
+                            relative_path: rel,
+                            line: None,
+                            column: None,
+                            message: err.to_string(),
+                        });
+                    } else {
+                        map.insert(scenario.id.clone(), scenario);
                     }
                 }
                 Err(err) => parse_errors.push(to_corrupt_error(err, &rel)),

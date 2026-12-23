@@ -1,15 +1,17 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CanvasView } from "../components/CanvasView";
 import { CommandPalette } from "../components/CommandPalette";
 import { InspectorDrawer } from "../components/InspectorDrawer";
 import { MatrixView } from "../components/MatrixView";
 import { ProposalsDrawer } from "../components/ProposalsDrawer";
+import { ScenariosView } from "../components/ScenariosView";
 import { SurfaceNode } from "../components/SurfaceNode";
 import { ThemeToggle } from "../components/ui";
 import { WelcomeView } from "../components/WelcomeView";
 import { WireframeStudioView } from "../components/WireframeStudioView";
-import type { Decision, Surface } from "../generated";
+import type { Decision, Persona, Scenario, Surface } from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
 
 const SAMPLE_SURFACE: Surface = {
@@ -45,14 +47,20 @@ describe("RouteLoom Studio components", () => {
     useStudioStore.setState({
       decisions: [],
       surfaces: [SAMPLE_SURFACE],
+      personas: [],
+      scenarios: [],
       statuses: {},
       proposals: [],
+      diagnostics: null,
       activeTab: "canvas",
       selectedId: null,
       inspectorOpen: false,
       proposalsOpen: false,
       commandPaletteOpen: false,
       blastRadius: null,
+      activePersonaId: null,
+      walkthroughScenarioId: null,
+      walkthroughStepIndex: 0,
       expandedSurfaceIds: {},
       lastScanResult: null,
       toast: null,
@@ -345,5 +353,225 @@ describe("RouteLoom Studio components", () => {
 
     expect(screen.getByRole("alert")).toHaveTextContent(/loopback local/i);
     expect(container.querySelector("iframe")).toBeNull();
+  });
+
+  it("renders Persona Lens badges and Walkthrough step badge on SurfaceNode", () => {
+    const { container } = render(
+      <ReactFlowProvider>
+        <SurfaceNode
+          id={SAMPLE_SURFACE.id}
+          type="surface"
+          data={{
+            surface: SAMPLE_SURFACE,
+            isStale: false,
+            isImpacted: false,
+            isExpanded: false,
+            personaAccess: "blocked",
+            walkthroughState: "active",
+            walkthroughStepLabel: "Étape 2/3",
+            onToggleExpand: vi.fn(),
+            onSelect: vi.fn(),
+          }}
+          selected={false}
+          dragging={false}
+          zIndex={1}
+          selectable
+          deletable
+          draggable
+          isConnectable
+          positionAbsoluteX={0}
+          positionAbsoluteY={0}
+        />
+      </ReactFlowProvider>,
+    );
+
+    expect(screen.getByText("Bloqué")).toBeInTheDocument();
+    expect(screen.getByText("Étape 2/3")).toBeInTheDocument();
+    const card = container.querySelector(`[data-surface-id="${SAMPLE_SURFACE.id}"]`);
+    expect(card?.getAttribute("data-persona-access")).toBe("blocked");
+    expect(card?.getAttribute("data-walkthrough-state")).toBe("active");
+  });
+
+  it("shows petgraph linter warnings and updates persona access in ScenariosView", async () => {
+    const billingSurface: Surface = {
+      ...SAMPLE_SURFACE,
+      id: "surf_01j9srf0000000000000000003",
+      title: "Facturation",
+      code_binding: {
+        route_pattern: "/settings/billing",
+        entry_file: "src/app/(app)/settings/billing/page.tsx",
+        fingerprint: "ef123456",
+        origin: "scanner-nextjs",
+        confidence: "exact",
+      },
+    };
+    const persona: Persona = {
+      id: "pers_01j9prs0000000000000000001",
+      name: "Invité",
+      role: "guest",
+      plan: "free",
+      context: "",
+      frequency: "occasional",
+      tech_comfort: "low",
+      error_cost: "low",
+      created_at: "2026-12-23T12:00:00Z",
+      updated_at: "2026-12-23T12:00:00Z",
+      rev_hash: "1111aaaa",
+      surface_access: { [billingSurface.id]: "blocked" },
+      validated_refs: {},
+    };
+    const scenario: Scenario = {
+      id: "scen_01j9scn0000000000000000001",
+      code: "SC-001",
+      title: "Test accès facturation",
+      goal: "Vérifier le blocage invité",
+      persona_id: persona.id,
+      created_at: "2026-12-23T12:00:00Z",
+      updated_at: "2026-12-23T12:00:00Z",
+      rev_hash: "2222bbbb",
+      steps: [
+        {
+          surface_id: SAMPLE_SURFACE.id,
+          state: "normal",
+          action: "Ouvrir devis",
+          expected_outcome: "Voir devis",
+        },
+        {
+          surface_id: billingSurface.id,
+          state: "normal",
+          action: "Ouvrir facturation",
+          expected_outcome: "Bloqué",
+        },
+      ],
+      validated_refs: {},
+    };
+
+    const updatePersona = vi.fn().mockResolvedValue(persona);
+    useStudioStore.setState({
+      surfaces: [SAMPLE_SURFACE, billingSurface],
+      personas: [persona],
+      scenarios: [scenario],
+      diagnostics: {
+        error_count: 0,
+        warning_count: 1,
+        items: [
+          {
+            code: "scenario_blocked_step",
+            severity: "warning",
+            entity_id: scenario.id,
+            message: "SC-001 étape 2: Surface `Facturation` bloquée pour le persona `Invité`",
+          },
+        ],
+      },
+      updatePersona,
+    });
+
+    render(<ScenariosView />);
+    expect(screen.getByText(/Linter d'ergonomie \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/scenario_blocked_step/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Invité/i }));
+    const quotesGroup = screen.getByRole("group", { name: /Accès Liste des devis/i });
+    const paidButton = Array.from(quotesGroup.querySelectorAll("button")).find(
+      (b) => b.textContent === "Payant",
+    );
+    expect(paidButton).toBeDefined();
+    fireEvent.click(paidButton!);
+
+    await waitFor(() => {
+      expect(updatePersona).toHaveBeenCalledWith(
+        expect.objectContaining({
+          surface_access: expect.objectContaining({
+            [SAMPLE_SURFACE.id]: "paid",
+            [billingSurface.id]: "blocked",
+          }),
+        }),
+      );
+    });
+  });
+
+  it("steps through Walkthrough HUD at human pace with keyboard controls in CanvasView", () => {
+    const secondSurface: Surface = {
+      ...SAMPLE_SURFACE,
+      id: "surf_01j9srf0000000000000000004",
+      title: "Détail devis",
+    };
+    const scenario: Scenario = {
+      id: "scen_01j9scn0000000000000000002",
+      code: "SC-002",
+      title: "Parcours devis",
+      goal: "Tester la navigation",
+      created_at: "2026-12-23T12:00:00Z",
+      updated_at: "2026-12-23T12:00:00Z",
+      rev_hash: "3333cccc",
+      steps: [
+        {
+          surface_id: SAMPLE_SURFACE.id,
+          state: "normal",
+          action: "Choisir un devis",
+          expected_outcome: "Tiroir prêt",
+        },
+        {
+          surface_id: secondSurface.id,
+          state: "empty",
+          action: "Ouvrir le détail",
+          expected_outcome: "Voir les lignes",
+        },
+      ],
+      validated_refs: {},
+    };
+
+    useStudioStore.setState({
+      surfaces: [SAMPLE_SURFACE, secondSurface],
+      scenarios: [scenario],
+      walkthroughScenarioId: scenario.id,
+      walkthroughStepIndex: 0,
+    });
+
+    render(<CanvasView />);
+    expect(screen.getByText("SC-002 · 1/2")).toBeInTheDocument();
+    expect(screen.getByText("Choisir un devis")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByText("SC-002 · 2/2")).toBeInTheDocument();
+    expect(screen.getByText("Ouvrir le détail")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(screen.getByText("SC-002 · 1/2")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(useStudioStore.getState().walkthroughScenarioId).toBeNull();
+  });
+
+  it("adds a step in ScenarioEditor and preserves unsaved draft across identical store refreshes", () => {
+    const scenario: Scenario = {
+      id: "scen_01j9scn0000000000000000009",
+      code: "SC-009",
+      title: "Draft survival",
+      goal: "Survive SSE refresh",
+      created_at: "2026-12-23T12:00:00Z",
+      updated_at: "2026-12-23T12:00:00Z",
+      rev_hash: "4444dddd",
+      steps: [],
+      validated_refs: {},
+    };
+
+    useStudioStore.setState({
+      surfaces: [SAMPLE_SURFACE],
+      personas: [],
+      scenarios: [scenario],
+      diagnostics: { error_count: 0, warning_count: 0, items: [] },
+    });
+
+    const { rerender } = render(<ScenariosView />);
+    expect(screen.getByText("Étapes du parcours (0)")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Ajouter une étape/i }));
+    expect(screen.getByText("Étapes du parcours (1)")).toBeInTheDocument();
+
+    // Simulate a background SSE refresh returning a fresh identical scenario object.
+    useStudioStore.setState({ scenarios: [{ ...scenario }] });
+    rerender(<ScenariosView />);
+    expect(screen.getByText("Étapes du parcours (1)")).toBeInTheDocument();
   });
 });

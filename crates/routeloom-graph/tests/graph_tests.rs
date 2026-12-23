@@ -5,9 +5,11 @@ use chrono::{TimeZone, Utc};
 use routeloom_graph::{DiagnosticScope, GraphError, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET};
 use routeloom_model::{
     CanvasLayout, CanvasNodeLayout, Decision, DecisionId, DecisionStatus, DiagnosticCode,
-    DiagnosticSeverity, EdgeKind, EntityId, Fidelity, Proposal, ProposalId, ProposalKind,
-    ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef, RevHash, StaleReason,
-    StaleStatus, Surface, SurfaceEdge, SurfaceId, SurfaceKind, SurfaceStates, SurfaceStatus,
+    DiagnosticSeverity, EdgeKind, EntityId, ErrorCost, Fidelity, Persona, PersonaAccessLevel,
+    PersonaId, Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState,
+    ProposalTargetRef, RevHash, Scenario, ScenarioId, ScenarioStep, StaleReason, StaleStatus,
+    StateCoverage, Surface, SurfaceEdge, SurfaceId, SurfaceKind, SurfaceStateKey, SurfaceStates,
+    SurfaceStatus, TechComfort, UsageFrequency,
 };
 use routeloom_store::RepoStore;
 use tempfile::TempDir;
@@ -363,4 +365,253 @@ fn context_packs_exclude_superseded_decisions_respect_budget_and_flag_untrusted_
         .expect("entity pack");
     assert_eq!(entity_pack.kind, "proposal");
     assert!(entity_pack.untrusted);
+}
+
+fn build_guest_and_scenarios(
+    store: &RepoStore,
+    dec: &Decision,
+    s1: &Surface,
+    s2: &Surface,
+    s3: &Surface,
+) -> (Persona, Scenario, Scenario, Scenario) {
+    let mut guest = Persona {
+        id: "pers_01j9prs0000000000000000001"
+            .parse::<PersonaId>()
+            .unwrap(),
+        name: "Invité".to_owned(),
+        role: "guest".to_owned(),
+        plan: "free".to_owned(),
+        context: "Découverte".to_owned(),
+        frequency: UsageFrequency::Occasional,
+        tech_comfort: TechComfort::Low,
+        error_cost: ErrorCost::Low,
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_access: BTreeMap::from([(s3.id.clone(), PersonaAccessLevel::Blocked)]),
+        validated_refs: BTreeMap::from([(EntityId::from(dec.id.clone()), dec.rev_hash.clone())]),
+    };
+    store.save_persona(&mut guest).expect("save guest");
+
+    let mut empty_scen = Scenario {
+        id: "scen_01j9scn0000000000000000001"
+            .parse::<ScenarioId>()
+            .unwrap(),
+        code: "SC-001".to_owned(),
+        title: "Vide".to_owned(),
+        goal: String::new(),
+        persona_id: None,
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        steps: Vec::new(),
+        validated_refs: BTreeMap::new(),
+    };
+    store.save_scenario(&mut empty_scen).expect("save empty");
+
+    let mut bad_scen = Scenario {
+        id: "scen_01j9scn0000000000000000002"
+            .parse::<ScenarioId>()
+            .unwrap(),
+        code: "SC-002".to_owned(),
+        title: "Parcours bloqué".to_owned(),
+        goal: "Détecter les trous".to_owned(),
+        persona_id: Some(guest.id.clone()),
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        steps: vec![
+            ScenarioStep {
+                surface_id: s1.id.clone(),
+                state: SurfaceStateKey::Normal,
+                action: "Entrer".to_owned(),
+                expected_outcome: "Voir dashboard".to_owned(),
+                friction_note: None,
+            },
+            ScenarioStep {
+                surface_id: s2.id.clone(),
+                state: SurfaceStateKey::Empty,
+                action: "Ouvrir devis".to_owned(),
+                expected_outcome: "Voir état vide".to_owned(),
+                friction_note: None,
+            },
+            ScenarioStep {
+                surface_id: s3.id.clone(),
+                state: SurfaceStateKey::Normal,
+                action: "Ouvrir facturation".to_owned(),
+                expected_outcome: "Ne doit pas accéder".to_owned(),
+                friction_note: None,
+            },
+        ],
+        validated_refs: BTreeMap::from([(EntityId::from(dec.id.clone()), dec.rev_hash.clone())]),
+    };
+    store.save_scenario(&mut bad_scen).expect("save bad");
+
+    let mut unauth_scen = Scenario {
+        id: "scen_01j9scn0000000000000000003"
+            .parse::<ScenarioId>()
+            .unwrap(),
+        code: "SC-003".to_owned(),
+        title: "Refus attendu".to_owned(),
+        goal: "Vérifier l'écran unauthorized".to_owned(),
+        persona_id: Some(guest.id.clone()),
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        steps: vec![ScenarioStep {
+            surface_id: s3.id.clone(),
+            state: SurfaceStateKey::Unauthorized,
+            action: "Tenter facturation".to_owned(),
+            expected_outcome: "Voir écran non autorisé".to_owned(),
+            friction_note: None,
+        }],
+        validated_refs: BTreeMap::new(),
+    };
+    store.save_scenario(&mut unauth_scen).expect("save unauth");
+
+    (guest, empty_scen, bad_scen, unauth_scen)
+}
+
+#[test]
+fn ergonomics_linter_checks_scenarios_blast_radius_and_packs() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = RepoStore::new(dir.path());
+    store.init("demo-saas", "Scenarios test").expect("init");
+
+    let mut dec = make_decision(
+        "dec_01j9dec0000000000000000099",
+        "DEC-099",
+        "Guests cannot access billing",
+    );
+    store.save_decision(&mut dec).expect("save decision");
+
+    let mut s1 = make_surface("surf_01j9srf0000000000000000010", "Dashboard");
+    s1.states.normal = StateCoverage::Covered;
+    let mut s2 = make_surface("surf_01j9srf0000000000000000011", "Quotes");
+    s2.states.empty = StateCoverage::Missing;
+    let mut s3 = make_surface("surf_01j9srf0000000000000000012", "Billing");
+    s3.states.normal = StateCoverage::Covered;
+    s3.states.unauthorized = StateCoverage::Covered;
+    s1.edges.push(SurfaceEdge {
+        target_id: s2.id.clone(),
+        kind: EdgeKind::Navigation,
+        trigger: Some("Voir devis".to_owned()),
+        from_state: None,
+        to_state: None,
+        preserves_context: None,
+    });
+    for s in [&mut s1, &mut s2, &mut s3] {
+        store.save_surface(s).expect("save surface");
+    }
+
+    let (guest, empty_scen, bad_scen, unauth_scen) =
+        build_guest_and_scenarios(&store, &dec, &s1, &s2, &s3);
+
+    let graph = ProductGraph::from_snapshot(store.load_snapshot().expect("snapshot"));
+    let report = graph.run_diagnostics(DiagnosticScope::Ergonomics);
+    let has_code = |code: DiagnosticCode, id: &EntityId| {
+        report
+            .items
+            .iter()
+            .any(|i| i.code == code && i.entity_id.as_ref() == Some(id))
+    };
+    assert!(has_code(
+        DiagnosticCode::ScenarioEmpty,
+        &EntityId::from(empty_scen.id.clone())
+    ));
+    assert!(has_code(
+        DiagnosticCode::ScenarioMissingStepState,
+        &EntityId::from(bad_scen.id.clone())
+    ));
+    assert!(has_code(
+        DiagnosticCode::ScenarioBlockedStep,
+        &EntityId::from(bad_scen.id.clone())
+    ));
+    assert!(has_code(
+        DiagnosticCode::ScenarioBrokenTransition,
+        &EntityId::from(bad_scen.id.clone())
+    ));
+    // Expected unauthorized state on a blocked surface MUST NOT emit ScenarioBlockedStep.
+    assert!(!has_code(
+        DiagnosticCode::ScenarioBlockedStep,
+        &EntityId::from(unauth_scen.id.clone())
+    ));
+
+    assert_blast_radius_and_packs(&graph, &dec, &s1, &s2, &guest, &bad_scen, &unauth_scen);
+}
+
+fn assert_blast_radius_and_packs(
+    graph: &ProductGraph,
+    dec: &Decision,
+    s1: &Surface,
+    s2: &Surface,
+    guest: &Persona,
+    bad_scen: &Scenario,
+    unauth_scen: &Scenario,
+) {
+    // Blast radius includes Persona and Scenario referencing the Decision.
+    let blast = graph.simulate_blast_radius(&dec.id).expect("blast");
+    assert_eq!(blast.total, 2);
+    assert!(blast
+        .impacted
+        .iter()
+        .any(|n| n.id == EntityId::from(guest.id.clone())));
+    assert!(blast
+        .impacted
+        .iter()
+        .any(|n| n.id == EntityId::from(bad_scen.id.clone())));
+
+    // N1 / N2 / N3 packs include Personas & Scenarios.
+    let macro_pack = graph.build_macro_index_pack();
+    assert_eq!(macro_pack.personas.len(), 1);
+    assert_eq!(macro_pack.scenarios.len(), 3);
+
+    assert_eq!(
+        graph
+            .build_entity_pack(&EntityId::from(guest.id.clone()))
+            .expect("persona entity pack")
+            .kind,
+        "persona"
+    );
+    assert_eq!(
+        graph
+            .build_entity_pack(&EntityId::from(bad_scen.id.clone()))
+            .expect("scenario entity pack")
+            .kind,
+        "scenario"
+    );
+
+    let focused_scen = graph
+        .build_focused_context_pack(
+            &EntityId::from(bad_scen.id.clone()),
+            DEFAULT_FOCUSED_PACK_BUDGET,
+        )
+        .expect("focused scenario pack");
+    assert!(focused_scen
+        .items
+        .iter()
+        .any(|item| item.id == EntityId::from(guest.id.clone())));
+    assert!(focused_scen
+        .items
+        .iter()
+        .any(|item| item.id == EntityId::from(s2.id.clone())));
+
+    let focused_pers = graph
+        .build_focused_context_pack(
+            &EntityId::from(guest.id.clone()),
+            DEFAULT_FOCUSED_PACK_BUDGET,
+        )
+        .expect("focused persona pack");
+    assert!(focused_pers
+        .items
+        .iter()
+        .any(|item| item.id == EntityId::from(unauth_scen.id.clone())));
+
+    let focused_s1 = graph
+        .build_focused_context_pack(&EntityId::from(s1.id.clone()), DEFAULT_FOCUSED_PACK_BUDGET)
+        .expect("focused surface pack");
+    assert!(focused_s1
+        .items
+        .iter()
+        .any(|item| item.provenance == "store:scenario"));
 }

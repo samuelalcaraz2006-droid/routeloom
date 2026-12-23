@@ -8,10 +8,11 @@ use axum::http::{header, Method, Request, StatusCode};
 use chrono::{TimeZone, Utc};
 use http_body_util::BodyExt;
 use routeloom_model::{
-    CanvasLayout, CanvasNodeLayout, Decision, DecisionId, DecisionStatus, EntityId, Fidelity,
-    ProposalKind, ProposalLens, ProposalPatch, ProposalTargetRef, ReadingPriority, RevHash,
-    Surface, SurfaceArchetype, SurfaceId, SurfaceKind, SurfaceStates, SurfaceStatus,
-    WireframeBlock, WireframeSpec,
+    CanvasLayout, CanvasNodeLayout, Decision, DecisionId, DecisionStatus, EntityId, ErrorCost,
+    Fidelity, Persona, PersonaAccessLevel, PersonaId, ProposalKind, ProposalLens, ProposalPatch,
+    ProposalTargetRef, ReadingPriority, RevHash, Scenario, ScenarioId, ScenarioStep, Surface,
+    SurfaceArchetype, SurfaceId, SurfaceKind, SurfaceStateKey, SurfaceStates, SurfaceStatus,
+    TechComfort, UsageFrequency, WireframeBlock, WireframeSpec,
 };
 use routeloom_server::{
     build_router, read_daemon_info, spawn_server, AppState, ServerConfig, TOKEN_HEADER,
@@ -591,4 +592,178 @@ async fn surface_wireframe_blocks_roundtrip_and_appear_in_focused_pack() {
     assert_eq!(pack_blocks.len(), 2);
     assert_eq!(pack_blocks[0]["block_type"], "header");
     assert_eq!(pack_blocks[1]["constraint"], "max 5 colonnes");
+}
+
+fn sample_guest_and_scenario(s1: &Surface, s2: &Surface) -> (Persona, Scenario) {
+    let persona = Persona {
+        id: "pers_01j9prs0000000000000000091"
+            .parse::<PersonaId>()
+            .unwrap(),
+        name: "Invité".to_owned(),
+        role: "guest".to_owned(),
+        plan: "free".to_owned(),
+        context: "Découvre le produit".to_owned(),
+        frequency: UsageFrequency::Occasional,
+        tech_comfort: TechComfort::Low,
+        error_cost: ErrorCost::Low,
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_access: BTreeMap::from([(s2.id.clone(), PersonaAccessLevel::Blocked)]),
+        validated_refs: BTreeMap::new(),
+    };
+    let scenario = Scenario {
+        id: "scen_01j9scn0000000000000000091"
+            .parse::<ScenarioId>()
+            .unwrap(),
+        code: "SC-001".to_owned(),
+        title: "Accès facturation invité".to_owned(),
+        goal: "Vérifier le blocage".to_owned(),
+        persona_id: Some(persona.id.clone()),
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        steps: vec![
+            ScenarioStep {
+                surface_id: s1.id.clone(),
+                state: SurfaceStateKey::Normal,
+                action: "Ouvrir dashboard".to_owned(),
+                expected_outcome: "Voir accueil".to_owned(),
+                friction_note: None,
+            },
+            ScenarioStep {
+                surface_id: s2.id.clone(),
+                state: SurfaceStateKey::Normal,
+                action: "Cliquer Facturation".to_owned(),
+                expected_outcome: "Refus clair".to_owned(),
+                friction_note: None,
+            },
+        ],
+        validated_refs: BTreeMap::new(),
+    };
+    (persona, scenario)
+}
+
+#[tokio::test]
+async fn personas_and_scenarios_crud_ergonomics_check_and_packs_roundtrip() {
+    let (_dir, _state, router) = setup_repo();
+
+    let s1 = make_surface("surf_01j9srf0000000000000000091", "Tableau de bord", None);
+    let s2 = make_surface("surf_01j9srf0000000000000000092", "Facturation", None);
+    for s in [&s1, &s2] {
+        let (status, _, _) = send(
+            &router,
+            authed_req(Method::POST, "/api/surfaces", Some(json!(s))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let (persona, scenario) = sample_guest_and_scenario(&s1, &s2);
+    let (status, _, created_pers) = send(
+        &router,
+        authed_req(Method::POST, "/api/personas", Some(json!(persona))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(created_pers["name"], "Invité");
+
+    let mut updated_pers = persona.clone();
+    updated_pers.plan = "starter".to_owned();
+    let (status, _, saved_pers) = send(
+        &router,
+        authed_req(
+            Method::PUT,
+            &format!("/api/personas/{}", persona.id),
+            Some(json!(updated_pers)),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved_pers["plan"], "starter");
+
+    let (status, _, created_scen) = send(
+        &router,
+        authed_req(Method::POST, "/api/scenarios", Some(json!(scenario))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(created_scen["code"], "SC-001");
+
+    assert_ergonomics_packs_and_delete(&router, &persona, &scenario).await;
+}
+
+async fn assert_ergonomics_packs_and_delete(
+    router: &axum::Router,
+    persona: &Persona,
+    scenario: &Scenario,
+) {
+    let (status, _, graph) = send(router, authed_req(Method::GET, "/api/graph", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(graph["personas"].as_array().unwrap().len(), 1);
+    assert_eq!(graph["scenarios"].as_array().unwrap().len(), 1);
+
+    let (status, _, check) = send(
+        router,
+        authed_req(Method::GET, "/api/check?scope=ergonomics", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let codes: Vec<&str> = check["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["code"].as_str())
+        .collect();
+    assert!(codes.contains(&"scenario_blocked_step"));
+    assert!(codes.contains(&"scenario_broken_transition"));
+
+    let (status, _, focused) = send(
+        router,
+        authed_req(
+            Method::GET,
+            &format!("/api/packs/focused?target={}", scenario.id),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(focused["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["id"] == persona.id.as_str()));
+
+    let (status, _, entity_pack) = send(
+        router,
+        authed_req(
+            Method::GET,
+            &format!("/api/packs/entity/{}", persona.id),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(entity_pack["kind"], "persona");
+
+    let scen_path = format!("/api/scenarios/{}", scenario.id);
+    assert_eq!(
+        send(router, authed_req(Method::DELETE, &scen_path, None))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(router, authed_req(Method::DELETE, &scen_path, None))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let pers_path = format!("/api/personas/{}", persona.id);
+    assert_eq!(
+        send(router, authed_req(Method::DELETE, &pers_path, None))
+            .await
+            .0,
+        StatusCode::OK
+    );
 }
