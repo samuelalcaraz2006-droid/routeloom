@@ -4,7 +4,7 @@
 
 RouteLoom relie vos **Décisions**, vos **Règles métier**, votre **Contrat Design System**, votre **Passe Sécurité Fonctionnelle** et vos **Surfaces vivantes** (React / Next.js) dans un canvas 2D calme et versionnable dans Git — tout en alimentant vos agents IA via des **Packs de contexte** ciblés et des **Propositions** maintenues en quarantaine humaine.
 
-> **Statut du projet** : phase de cadrage & fondations architecturales (**pre-alpha**, aucun code applicatif publié).  
+> **Statut du projet** : pré-release **`v0.1.0-rc.1`** sur `staging` (cœur Rust + Studio 2D embarqué + MCP `stdio` opérationnels).  
 > **Licence** : [Apache-2.0](./LICENSE) · **Zéro télémétrie** · **Engagement anti-rug-pull** : [OPEN_CORE_PLEDGE.md](./OPEN_CORE_PLEDGE.md)
 
 ---
@@ -41,6 +41,26 @@ Voir la [Feuille de route détaillée](./docs/ROADMAP.md) :
 | **V0.2** | Wireframe sémantique, split côte à côte, reverse-proxy `*.localhost` authentifié hors dépôt, Personas, Walkthrough, Matrice des trous |
 | **V0.5** | Règles métier (`RM-XXX`), Objets/RLS, Passe Sécurité Fonctionnelle, CI SARIF / `diff` PR / `pr-guard`, Design System lean, Backlog MD + Linear |
 | **V1.0** | `AiProviderPort` (OpenAI-compatible + CLI générique), `--offline` / `--no-ai`, CA privées, packaging 1-commande sans `postinstall`, SBOM & Cosign |
+
+---
+
+## Démarrage rapide (V0.1)
+
+```bash
+# Construire le Studio et vérifier tout le workspace
+make check
+
+# Initialiser et cartographier un dépôt Next.js App Router (ex. fixture demo-saas)
+cargo run -p routeloom-cli -- --root examples/demo-saas init --name demo-saas
+cargo run -p routeloom-cli -- --root examples/demo-saas scan --apply
+cargo run -p routeloom-cli -- --root examples/demo-saas check
+
+# Lancer le Studio 2D + API loopback (127.0.0.1:4747)
+cargo run -p routeloom-cli -- --root examples/demo-saas dev
+
+# Brancher un agent IA en MCP (stdio JSON-RPC 2.0, pont live vers le daemon si actif)
+cargo run -p routeloom-cli -- --root examples/demo-saas mcp
+```
 
 ---
 
