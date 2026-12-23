@@ -1,0 +1,391 @@
+/*
+ * RouteLoom Studio — 3-Layer Design Token Architecture
+ * Original Apache-2.0 stylesheet inspired by Atomize 3.4 design token values.
+ * Zero proprietary binary assets; all typefaces are self-hosted SIL OFL-1.1.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* ======================================================================
+   * Layer 1 — Primitives
+   * ====================================================================== */
+
+  /* Neutral Gray Scale */
+  --p-gray-50: #f9f9fa;
+  --p-gray-100: #f2f2f4;
+  --p-gray-200: #ececf0;
+  --p-gray-300: #dddfe4;
+  --p-gray-400: #c3c6cc;
+  --p-gray-500: #afb3bb;
+  --p-gray-600: #8c929c;
+  --p-gray-700: #5b616d;
+  --p-gray-800: #3f444f;
+  --p-gray-900: #1b202a;
+  --p-gray-950: #0a0c11;
+
+  /* Dark Surface Scale */
+  --p-dark-500: #3a3a3a;
+  --p-dark-600: #2e2e2e;
+  --p-dark-700: #242424;
+  --p-dark-800: #1a1a1a;
+  --p-dark-900: #151515;
+  --p-dark-950: #0a0a0a;
+
+  /* Brand — Electric Violet */
+  --p-brand-50: #f5f4ff;
+  --p-brand-100: #e9e6ff;
+  --p-brand-200: #d8d4ff;
+  --p-brand-300: #b5aeff;
+  --p-brand-400: #9187ff;
+  --p-brand-500: #6f61ff;
+  --p-brand-600: #5548d8;
+  --p-brand-700: #4539c3;
+  --p-brand-800: #392f9f;
+  --p-brand-900: #2b237f;
+  --p-brand-950: #1d184f;
+
+  /* Info */
+  --p-info-50: #effaff;
+  --p-info-100: #dff3ff;
+  --p-info-200: #b8eaff;
+  --p-info-400: #18c1ff;
+  --p-info-500: #06b1f1;
+  --p-info-600: #008ece;
+  --p-info-700: #0071a7;
+
+  /* Success */
+  --p-success-50: #f4faf3;
+  --p-success-100: #e3f6e2;
+  --p-success-200: #c8ebc7;
+  --p-success-400: #69c068;
+  --p-success-500: #409b3f;
+  --p-success-600: #338732;
+  --p-success-700: #2c6a2b;
+
+  /* Warning (Stale / Blast Radius) */
+  --p-warning-50: #fffeea;
+  --p-warning-100: #fffbc4;
+  --p-warning-200: #fff67b;
+  --p-warning-400: #ffe020;
+  --p-warning-500: #ffc30a;
+  --p-warning-600: #e4a000;
+  --p-warning-700: #b47500;
+  --p-warning-800: #885304;
+
+  /* Danger */
+  --p-danger-50: #fff3f2;
+  --p-danger-100: #ffe4e1;
+  --p-danger-200: #ffc7c2;
+  --p-danger-400: #ff6b5d;
+  --p-danger-500: #ed4030;
+  --p-danger-600: #df2917;
+  --p-danger-700: #ba1e0f;
+
+  /* Radius (Regular mode) */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 14px;
+  --radius-card: 16px;
+  --radius-card-lg: 20px;
+  --radius-pill: 9999px;
+
+  /* Typography */
+  --font-display: "Radio Canada Big Variable", "Radio Canada Big", "Open Sauce Two", system-ui, sans-serif;
+  --font-sans: "Open Sauce Two", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* ======================================================================
+   * Layer 2 — Semantic Tokens (Light defaults + Dark overrides)
+   * ====================================================================== */
+
+  /* Surfaces */
+  --surface-s0-light: #ffffff;
+  --surface-s0-dark: var(--p-dark-900);
+  --surface-s1-light: var(--p-gray-50);
+  --surface-s1-dark: var(--p-dark-950);
+  --surface-s2-light: var(--p-gray-100);
+  --surface-s2-dark: var(--p-dark-800);
+  --surface-s3-light: var(--p-gray-200);
+  --surface-s3-dark: var(--p-dark-700);
+  --surface-s4-light: var(--p-gray-300);
+  --surface-s4-dark: var(--p-dark-600);
+
+  /* Text */
+  --text-high-light: var(--p-gray-950);
+  --text-high-dark: var(--p-gray-50);
+  --text-med-light: var(--p-gray-700);
+  --text-med-dark: var(--p-gray-500);
+  --text-low-light: var(--p-gray-600);
+  --text-low-dark: var(--p-gray-600);
+  --text-base-light: var(--p-gray-400);
+  --text-base-dark: var(--p-gray-700);
+
+  /* Outlines */
+  --outline-low-light: rgba(0, 0, 0, 0.05);
+  --outline-low-dark: rgba(255, 255, 255, 0.06);
+  --outline-med-light: rgba(0, 0, 0, 0.09);
+  --outline-med-dark: rgba(255, 255, 255, 0.11);
+  --outline-high-light: rgba(0, 0, 0, 0.15);
+  --outline-high-dark: rgba(255, 255, 255, 0.18);
+
+  /* Active light values (baseline fallback for browsers without light-dark) */
+  --surface-s0: var(--surface-s0-light);
+  --surface-s1: var(--surface-s1-light);
+  --surface-s2: var(--surface-s2-light);
+  --surface-s3: var(--surface-s3-light);
+  --surface-s4: var(--surface-s4-light);
+
+  --text-high: var(--text-high-light);
+  --text-med: var(--text-med-light);
+  --text-low: var(--text-low-light);
+  --text-base: var(--text-base-light);
+
+  --outline-low: var(--outline-low-light);
+  --outline-med: var(--outline-med-light);
+  --outline-high: var(--outline-high-light);
+
+  /* Semantic Status — Light */
+  --brand-bg: var(--p-brand-500);
+  --brand-bg-hover: var(--p-brand-600);
+  --brand-tint: var(--p-brand-50);
+  --brand-tint-strong: var(--p-brand-100);
+  --brand-border: var(--p-brand-200);
+  --brand-text: var(--p-brand-600);
+  --brand-fg: #ffffff;
+
+  --success-bg: var(--p-success-500);
+  --success-bg-hover: var(--p-success-600);
+  --success-tint: var(--p-success-50);
+  --success-border: var(--p-success-200);
+  --success-text: var(--p-success-700);
+  --success-fg: #ffffff;
+
+  --warning-bg: var(--p-warning-600);
+  --warning-bg-hover: var(--p-warning-700);
+  --warning-tint: var(--p-warning-50);
+  --warning-border: rgba(228, 160, 0, 0.35);
+  --warning-text: var(--p-warning-700);
+  --warning-dot: var(--p-warning-600);
+  --warning-fg: #ffffff;
+
+  --danger-bg: var(--p-danger-500);
+  --danger-bg-hover: var(--p-danger-600);
+  --danger-tint: var(--p-danger-50);
+  --danger-border: var(--p-danger-200);
+  --danger-text: var(--p-danger-600);
+  --danger-fg: #ffffff;
+
+  --info-bg: var(--p-info-500);
+  --info-tint: var(--p-info-50);
+  --info-border: var(--p-info-200);
+  --info-text: var(--p-info-700);
+
+  /* Multi-layer Elevation Shadows */
+  --shadow-e1: 0 1px 1px -0.5px rgba(0, 0, 0, 0.04);
+  --shadow-e2: 0 1px 1px -0.5px rgba(0, 0, 0, 0.04), 0 3px 3px -1.5px rgba(0, 0, 0, 0.04);
+  --shadow-e3: 0 1px 1px -0.5px rgba(0, 0, 0, 0.04), 0 3px 3px -1.5px rgba(0, 0, 0, 0.04), 0 20px 20px -12px rgba(0, 0, 0, 0.06);
+  --shadow-card:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 1px 1px -0.5px rgba(0, 0, 0, 0.03),
+    0 3px 3px -1.5px rgba(0, 0, 0, 0.03),
+    0 12px 24px -12px rgba(10, 12, 17, 0.06);
+  --shadow-dialog:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 1px 2px rgba(0, 0, 0, 0.06),
+    0 8px 16px -6px rgba(10, 12, 17, 0.1),
+    0 28px 56px -16px rgba(10, 12, 17, 0.18);
+
+  /* Tactile Button Elevation */
+  --shadow-btn-primary:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 3px 3px rgba(255, 255, 255, 0.12),
+    0 1px 2px rgba(10, 12, 17, 0.12);
+  --shadow-btn-secondary:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 1px 2px -0.5px rgba(0, 0, 0, 0.05);
+
+  /* Focus / Pressed Rings */
+  --ring-primary: 0 0 0 3px rgba(111, 97, 255, 0.22);
+  --ring-warning: 0 0 0 3px rgba(255, 195, 10, 0.28);
+  --ring-success: 0 0 0 3px rgba(64, 155, 63, 0.22);
+  --ring-danger: 0 0 0 3px rgba(237, 64, 48, 0.22);
+  --ring-neutral: 0 0 0 3px rgba(0, 0, 0, 0.08);
+
+  /* Backdrop */
+  --dialog-backdrop: rgba(10, 12, 17, 0.42);
+
+  /* Keycaps */
+  --kb-bg: #ffffff;
+  --kb-border: rgba(0, 0, 0, 0.09);
+  --kb-shadow: 0 1px 0 rgba(0, 0, 0, 0.08);
+  --kb-text: var(--p-gray-700);
+
+  /* ======================================================================
+   * Layer 3 — RouteLoom Domain Aliases (backward-compatible)
+   * ====================================================================== */
+  --bg-canvas: var(--surface-s1);
+  --bg-surface: var(--surface-s0);
+  --border-subtle: var(--outline-med);
+  --text-primary: var(--text-high);
+  --text-secondary: var(--text-med);
+  --accent-indigo: var(--brand-text);
+  --accent-amber: var(--warning-text);
+  --accent-sage: var(--success-text);
+  --accent-muted: var(--text-low);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --surface-s0: var(--surface-s0-dark);
+    --surface-s1: var(--surface-s1-dark);
+    --surface-s2: var(--surface-s2-dark);
+    --surface-s3: var(--surface-s3-dark);
+    --surface-s4: var(--surface-s4-dark);
+
+    --text-high: var(--text-high-dark);
+    --text-med: var(--text-med-dark);
+    --text-low: var(--text-low-dark);
+    --text-base: var(--text-base-dark);
+
+    --outline-low: var(--outline-low-dark);
+    --outline-med: var(--outline-med-dark);
+    --outline-high: var(--outline-high-dark);
+
+    --brand-tint: rgba(111, 97, 255, 0.14);
+    --brand-tint-strong: rgba(111, 97, 255, 0.22);
+    --brand-border: rgba(145, 135, 255, 0.34);
+    --brand-text: var(--p-brand-300);
+
+    --success-tint: rgba(64, 155, 63, 0.14);
+    --success-border: rgba(105, 192, 104, 0.32);
+    --success-text: var(--p-success-400);
+
+    --warning-tint: rgba(255, 195, 10, 0.12);
+    --warning-border: rgba(255, 195, 10, 0.32);
+    --warning-text: var(--p-warning-500);
+    --warning-dot: var(--p-warning-500);
+
+    --danger-tint: rgba(237, 64, 48, 0.14);
+    --danger-border: rgba(255, 107, 93, 0.32);
+    --danger-text: var(--p-danger-400);
+
+    --info-tint: rgba(6, 177, 241, 0.14);
+    --info-border: rgba(24, 193, 255, 0.32);
+    --info-text: var(--p-info-400);
+
+    --shadow-e1: 0 1px 1px -0.5px rgba(0, 0, 0, 0.35);
+    --shadow-e2: 0 1px 1px -0.5px rgba(0, 0, 0, 0.35), 0 3px 6px -2px rgba(0, 0, 0, 0.4);
+    --shadow-e3: 0 1px 2px rgba(0, 0, 0, 0.45), 0 8px 18px -6px rgba(0, 0, 0, 0.55);
+    --shadow-card:
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      0 1px 2px rgba(0, 0, 0, 0.4),
+      0 14px 28px -12px rgba(0, 0, 0, 0.55);
+    --shadow-dialog:
+      inset 0 1px 0 rgba(255, 255, 255, 0.08),
+      0 4px 10px rgba(0, 0, 0, 0.5),
+      0 28px 60px -16px rgba(0, 0, 0, 0.72);
+
+    --shadow-btn-secondary:
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      0 1px 2px rgba(0, 0, 0, 0.35);
+
+    --ring-neutral: 0 0 0 3px rgba(255, 255, 255, 0.14);
+    --dialog-backdrop: rgba(0, 0, 0, 0.62);
+
+    --kb-bg: var(--p-dark-700);
+    --kb-border: rgba(255, 255, 255, 0.12);
+    --kb-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+    --kb-text: var(--p-gray-400);
+  }
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --surface-s0: var(--surface-s0-dark);
+  --surface-s1: var(--surface-s1-dark);
+  --surface-s2: var(--surface-s2-dark);
+  --surface-s3: var(--surface-s3-dark);
+  --surface-s4: var(--surface-s4-dark);
+
+  --text-high: var(--text-high-dark);
+  --text-med: var(--text-med-dark);
+  --text-low: var(--text-low-dark);
+  --text-base: var(--text-base-dark);
+
+  --outline-low: var(--outline-low-dark);
+  --outline-med: var(--outline-med-dark);
+  --outline-high: var(--outline-high-dark);
+
+  --brand-tint: rgba(111, 97, 255, 0.14);
+  --brand-tint-strong: rgba(111, 97, 255, 0.22);
+  --brand-border: rgba(145, 135, 255, 0.34);
+  --brand-text: var(--p-brand-300);
+
+  --success-tint: rgba(64, 155, 63, 0.14);
+  --success-border: rgba(105, 192, 104, 0.32);
+  --success-text: var(--p-success-400);
+
+  --warning-tint: rgba(255, 195, 10, 0.12);
+  --warning-border: rgba(255, 195, 10, 0.32);
+  --warning-text: var(--p-warning-500);
+  --warning-dot: var(--p-warning-500);
+
+  --danger-tint: rgba(237, 64, 48, 0.14);
+  --danger-border: rgba(255, 107, 93, 0.32);
+  --danger-text: var(--p-danger-400);
+
+  --info-tint: rgba(6, 177, 241, 0.14);
+  --info-border: rgba(24, 193, 255, 0.32);
+  --info-text: var(--p-info-400);
+
+  --shadow-e1: 0 1px 1px -0.5px rgba(0, 0, 0, 0.35);
+  --shadow-e2: 0 1px 1px -0.5px rgba(0, 0, 0, 0.35), 0 3px 6px -2px rgba(0, 0, 0, 0.4);
+  --shadow-e3: 0 1px 2px rgba(0, 0, 0, 0.45), 0 8px 18px -6px rgba(0, 0, 0, 0.55);
+  --shadow-card:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.4),
+    0 14px 28px -12px rgba(0, 0, 0, 0.55);
+  --shadow-dialog:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 4px 10px rgba(0, 0, 0, 0.5),
+    0 28px 60px -16px rgba(0, 0, 0, 0.72);
+
+  --shadow-btn-secondary:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.35);
+
+  --ring-neutral: 0 0 0 3px rgba(255, 255, 255, 0.14);
+  --dialog-backdrop: rgba(0, 0, 0, 0.62);
+
+  --kb-bg: var(--p-dark-700);
+  --kb-border: rgba(255, 255, 255, 0.12);
+  --kb-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+  --kb-text: var(--p-gray-400);
+}
+
+@supports (color: light-dark(white, black)) {
+  :root {
+    --surface-s0: light-dark(var(--surface-s0-light), var(--surface-s0-dark));
+    --surface-s1: light-dark(var(--surface-s1-light), var(--surface-s1-dark));
+    --surface-s2: light-dark(var(--surface-s2-light), var(--surface-s2-dark));
+    --surface-s3: light-dark(var(--surface-s3-light), var(--surface-s3-dark));
+    --surface-s4: light-dark(var(--surface-s4-light), var(--surface-s4-dark));
+
+    --text-high: light-dark(var(--text-high-light), var(--text-high-dark));
+    --text-med: light-dark(var(--text-med-light), var(--text-med-dark));
+    --text-low: light-dark(var(--text-low-light), var(--text-low-dark));
+    --text-base: light-dark(var(--text-base-light), var(--text-base-dark));
+
+    --outline-low: light-dark(var(--outline-low-light), var(--outline-low-dark));
+    --outline-med: light-dark(var(--outline-med-light), var(--outline-med-dark));
+    --outline-high: light-dark(var(--outline-high-light), var(--outline-high-dark));
+  }
+}

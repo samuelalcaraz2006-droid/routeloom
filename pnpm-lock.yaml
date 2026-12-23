@@ -168,6 +168,15 @@ importers:
 
   apps/studio:
     dependencies:
+      '@fontsource-variable/jetbrains-mono':
+        specifier: ^5.3.1
+        version: 5.3.1
+      '@fontsource-variable/radio-canada-big':
+        specifier: ^5.3.1
+        version: 5.3.1
+      '@fontsource/open-sauce-two':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@xyflow/react':
         specifier: ^12.6.0
         version: 12.12.1(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -474,6 +483,15 @@ packages:
     peerDependenciesMeta:
       '@noble/hashes':
         optional: true
+
+  '@fontsource-variable/jetbrains-mono@5.3.1':
+    resolution: {integrity: sha512-vMT6GZLekHGSS+WxmiIcIiA7rStudDPKVMNezDVonS/8cVB12vyF0bhGAHWWBJuTq4c8VYf36/N+eMLhlPsQBg==}
+
+  '@fontsource-variable/radio-canada-big@5.3.1':
+    resolution: {integrity: sha512-ZpC4kRItDRku4rgEtyNj86zRcHmFoS12SQyYVw0N/9tueVOgzccmlEk0O3aMNXleakNqsOwXDcpPp9FS7Bzexg==}
+
+  '@fontsource/open-sauce-two@5.3.1':
+    resolution: {integrity: sha512-qDubs7z5zI+hv8mU1TxT7CCaycr4EyPjoUCwgIhsxEke8JTv2GB+P7fNtl8974GFwYSns2Rqs2NFyT6QO3hgjA==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -1642,6 +1660,12 @@ snapshots:
     optional: true
 
   '@exodus/bytes@1.16.0': {}
+
+  '@fontsource-variable/jetbrains-mono@5.3.1': {}
+
+  '@fontsource-variable/radio-canada-big@5.3.1': {}
+
+  '@fontsource/open-sauce-two@5.3.1': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Search } from "lucide-react";
 import { useStudioStore } from "../store/useStudioStore";
+import { Chip, Kbd } from "./ui";
 
 interface PaletteItem {
   id: string;
@@ -128,30 +130,38 @@ export function CommandPalette() {
         setOpen(false);
       }}
     >
-      <div className="p-4">
+      <div className="flex flex-col">
         <h1 id="command-palette-title" className="visually-hidden">
           Palette de commandes
         </h1>
         <label htmlFor="command-search" className="visually-hidden">
           Rechercher une commande, Surface ou Décision
         </label>
-        <input
-          id="command-search"
-          type="search"
-          autoFocus
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Rechercher une Surface, Décision ou action..."
-          className="w-full rounded-lg border px-3 py-2 text-sm"
-          style={{
-            backgroundColor: "var(--bg-canvas)",
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-primary)",
-          }}
-        />
-        <ul className="mt-3 max-h-72 space-y-1 overflow-y-auto">
+        <div
+          className="flex items-center gap-2.5 border-b px-4 py-3"
+          style={{ borderColor: "var(--outline-low)" }}
+        >
+          <Search
+            className="h-4 w-4 shrink-0"
+            style={{ color: "var(--text-low)" }}
+            aria-hidden="true"
+          />
+          <input
+            id="command-search"
+            type="search"
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Rechercher une Surface, Décision ou action..."
+            className="w-full bg-transparent text-sm outline-none"
+            style={{ color: "var(--text-high)" }}
+          />
+          <Kbd>ESC</Kbd>
+        </div>
+
+        <ul className="max-h-80 space-y-0.5 overflow-y-auto p-2">
           {items.length === 0 ? (
-            <li className="px-3 py-2 text-xs" style={{ color: "var(--text-secondary)" }}>
+            <li className="px-3 py-6 text-center text-xs" style={{ color: "var(--text-med)" }}>
               Aucun résultat.
             </li>
           ) : (
@@ -163,16 +173,14 @@ export function CommandPalette() {
                     item.action();
                     dialogRef.current?.close();
                   }}
-                  className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-xs hover:opacity-90"
-                  style={{ backgroundColor: "transparent" }}
+                  className="flex w-full items-center justify-between gap-3 rounded-[9px] px-3 py-2 text-left text-xs transition-colors hover:bg-[var(--surface-s2)]"
                 >
-                  <span className="truncate font-medium">{item.label}</span>
-                  <span
-                    className="font-mono-code shrink-0 text-[10px]"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    {item.meta}
+                  <span className="truncate font-medium" style={{ color: "var(--text-high)" }}>
+                    {item.label}
                   </span>
+                  <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+                    {item.meta}
+                  </Chip>
                 </button>
               </li>
             ))

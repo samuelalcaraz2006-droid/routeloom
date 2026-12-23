@@ -10,6 +10,9 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/radio-canada-big": "^5.3.1",
+    "@fontsource/open-sauce-two": "^5.3.1",
     "@xyflow/react": "^12.6.0",
     "lucide-react": "^0.487.0",
     "react": "^19.1.0",

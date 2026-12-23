@@ -1,83 +1,45 @@
 @import "tailwindcss";
 @import "@xyflow/react/dist/style.css";
+@import "./tokens.css";
 
-:root {
-  color-scheme: light dark;
-
-  --bg-canvas-light: #f8f8f7;
-  --bg-canvas-dark: #111214;
-  --bg-surface-light: #ffffff;
-  --bg-surface-dark: #181a1f;
-  --border-subtle-light: #e5e7eb;
-  --border-subtle-dark: #2a2d35;
-  --text-primary-light: #111827;
-  --text-primary-dark: #f3f4f6;
-  --text-secondary-light: #6b7280;
-  --text-secondary-dark: #9ca3af;
-  --accent-amber-light: #d97706;
-  --accent-amber-dark: #f59e0b;
-  --accent-indigo-light: #6366f1;
-  --accent-indigo-dark: #818cf8;
-  --accent-sage-light: #15803d;
-  --accent-sage-dark: #4ade80;
-  --accent-muted-light: #9ca3af;
-  --accent-muted-dark: #6b7280;
-
-  --bg-canvas: var(--bg-canvas-light);
-  --bg-surface: var(--bg-surface-light);
-  --border-subtle: var(--border-subtle-light);
-  --text-primary: var(--text-primary-light);
-  --text-secondary: var(--text-secondary-light);
-  --accent-amber: var(--accent-amber-light);
-  --accent-indigo: var(--accent-indigo-light);
-  --accent-sage: var(--accent-sage-light);
-  --accent-muted: var(--accent-muted-light);
-  --font-sans: "Inter", "Geist", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-
-  @media (prefers-color-scheme: dark) {
-    --bg-canvas: var(--bg-canvas-dark);
-    --bg-surface: var(--bg-surface-dark);
-    --border-subtle: var(--border-subtle-dark);
-    --text-primary: var(--text-primary-dark);
-    --text-secondary: var(--text-secondary-dark);
-    --accent-amber: var(--accent-amber-dark);
-    --accent-indigo: var(--accent-indigo-dark);
-    --accent-sage: var(--accent-sage-dark);
-    --accent-muted: var(--accent-muted-dark);
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    background-color: var(--surface-s1);
+    color: var(--text-high);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
-  @supports (color: light-dark(white, black)) {
-    --bg-canvas: light-dark(var(--bg-canvas-light), var(--bg-canvas-dark));
-    --bg-surface: light-dark(var(--bg-surface-light), var(--bg-surface-dark));
-    --border-subtle: light-dark(var(--border-subtle-light), var(--border-subtle-dark));
-    --text-primary: light-dark(var(--text-primary-light), var(--text-primary-dark));
-    --text-secondary: light-dark(var(--text-secondary-light), var(--text-secondary-dark));
-    --accent-amber: light-dark(var(--accent-amber-light), var(--accent-amber-dark));
-    --accent-indigo: light-dark(var(--accent-indigo-light), var(--accent-indigo-dark));
-    --accent-sage: light-dark(var(--accent-sage-light), var(--accent-sage-dark));
-    --accent-muted: light-dark(var(--accent-muted-light), var(--accent-muted-dark));
+  :where(a:any-link, button, input, select, textarea):focus-visible {
+    outline: 2px solid var(--p-brand-500);
+    outline-offset: 2px;
+    box-shadow: var(--ring-primary);
   }
 }
 
-html,
-body,
-#root {
-  height: 100%;
-  margin: 0;
-  background-color: var(--bg-canvas);
-  color: var(--text-primary);
-  font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
+.font-display {
+  font-family: var(--font-display);
 }
 
 .font-mono-code {
   font-family: var(--font-mono);
 }
 
-:where(a:any-link, button, input, select, textarea):focus-visible {
-  outline: 2px solid var(--accent-indigo);
-  outline-offset: 2px;
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+.text-pretty {
+  text-wrap: pretty;
 }
 
 .visually-hidden:where(:not(:focus-within, :active)) {
@@ -92,13 +54,254 @@ body,
   white-space: nowrap !important;
 }
 
-/* Native <dialog> modal scroll containment (Modern Web Guidance) */
+@layer components {
+  /* Tactile Button System */
+  .at-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    border-width: 1px;
+    border-style: solid;
+    transition-property: background-color, border-color, color, box-shadow, transform, opacity;
+    transition-duration: 140ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .at-btn:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  .at-btn:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+  }
+
+  .at-btn-xs {
+    min-height: 1.75rem;
+    padding: 0 0.625rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.75rem;
+    line-height: 1;
+  }
+
+  .at-btn-sm {
+    min-height: 2rem;
+    padding: 0 0.75rem;
+    border-radius: var(--radius-sm);
+    font-size: 0.75rem;
+    line-height: 1;
+  }
+
+  .at-btn-md {
+    min-height: 2.25rem;
+    padding: 0 0.875rem;
+    border-radius: var(--radius-md);
+    font-size: 0.8125rem;
+    line-height: 1;
+  }
+
+  .at-btn-primary {
+    background-color: var(--brand-bg);
+    border-color: rgba(0, 0, 0, 0.14);
+    color: var(--brand-fg);
+    box-shadow: var(--shadow-btn-primary);
+  }
+
+  .at-btn-primary:hover:not(:disabled) {
+    background-color: var(--brand-bg-hover);
+  }
+
+  .at-btn-primary:focus-visible {
+    box-shadow: var(--shadow-btn-primary), var(--ring-primary);
+  }
+
+  .at-btn-secondary {
+    background-color: var(--surface-s0);
+    border-color: var(--outline-med);
+    color: var(--text-high);
+    box-shadow: var(--shadow-btn-secondary);
+  }
+
+  .at-btn-secondary:hover:not(:disabled) {
+    background-color: var(--surface-s2);
+    border-color: var(--outline-high);
+  }
+
+  .at-btn-ghost {
+    background-color: transparent;
+    border-color: transparent;
+    color: var(--text-med);
+  }
+
+  .at-btn-ghost:hover:not(:disabled) {
+    background-color: var(--surface-s2);
+    color: var(--text-high);
+  }
+
+  .at-btn-success {
+    background-color: var(--success-bg);
+    border-color: rgba(0, 0, 0, 0.14);
+    color: var(--success-fg);
+    box-shadow: var(--shadow-btn-primary);
+  }
+
+  .at-btn-success:hover:not(:disabled) {
+    background-color: var(--success-bg-hover);
+  }
+
+  .at-btn-success:focus-visible {
+    box-shadow: var(--shadow-btn-primary), var(--ring-success);
+  }
+
+  .at-btn-warning {
+    background-color: var(--warning-bg);
+    border-color: rgba(0, 0, 0, 0.14);
+    color: var(--warning-fg);
+    box-shadow: var(--shadow-btn-primary);
+  }
+
+  .at-btn-warning:hover:not(:disabled) {
+    background-color: var(--warning-bg-hover);
+  }
+
+  .at-btn-warning:focus-visible {
+    box-shadow: var(--shadow-btn-primary), var(--ring-warning);
+  }
+
+  .at-btn-danger {
+    background-color: var(--danger-bg);
+    border-color: rgba(0, 0, 0, 0.14);
+    color: var(--danger-fg);
+    box-shadow: var(--shadow-btn-primary);
+  }
+
+  .at-btn-danger:hover:not(:disabled) {
+    background-color: var(--danger-bg-hover);
+  }
+
+  .at-btn-danger:focus-visible {
+    box-shadow: var(--shadow-btn-primary), var(--ring-danger);
+  }
+
+  /* Recessed Input / Select / Textarea */
+  .at-input {
+    background-color: var(--surface-s1);
+    border: 1px solid var(--outline-med);
+    border-radius: var(--radius-md);
+    color: var(--text-high);
+    transition-property: background-color, border-color, box-shadow;
+    transition-duration: 140ms;
+    transition-timing-function: ease-out;
+  }
+
+  .at-input::placeholder {
+    color: var(--text-low);
+  }
+
+  .at-input:hover:not(:disabled) {
+    border-color: var(--outline-high);
+  }
+
+  .at-input:focus-visible {
+    background-color: var(--surface-s0);
+    border-color: var(--p-brand-500);
+    outline: none;
+    box-shadow: var(--ring-primary);
+  }
+
+  /* Elevated Card */
+  .at-card {
+    background-color: var(--surface-s0);
+    border: 1px solid var(--outline-med);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-card);
+  }
+
+  /* Keyboard Cap */
+  .at-kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.25rem;
+    height: 1.25rem;
+    padding: 0 0.3125rem;
+    border-radius: 5px;
+    background-color: var(--kb-bg);
+    border: 1px solid var(--kb-border);
+    box-shadow: var(--kb-shadow);
+    color: var(--kb-text);
+    font-family: var(--font-mono);
+    font-size: 0.625rem;
+    font-weight: 500;
+    line-height: 1;
+  }
+
+  /* Segmented Switcher */
+  .at-switcher {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: var(--radius-md);
+    background-color: var(--surface-s2);
+    border: 1px solid var(--outline-low);
+  }
+
+  .at-switcher-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-height: 1.75rem;
+    padding: 0 0.625rem;
+    border-radius: 7px;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--text-med);
+    border: 1px solid transparent;
+    transition-property: background-color, color, box-shadow, border-color;
+    transition-duration: 140ms;
+    transition-timing-function: ease-out;
+  }
+
+  .at-switcher-item:hover:not([aria-pressed="true"]) {
+    color: var(--text-high);
+  }
+
+  .at-switcher-item[aria-pressed="true"] {
+    background-color: var(--surface-s0);
+    color: var(--text-high);
+    border-color: var(--outline-low);
+    box-shadow: var(--shadow-e2);
+  }
+
+  /* RouteLoom Brand Squircle */
+  .at-brand-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: var(--radius-sm);
+    background: linear-gradient(180deg, var(--p-brand-400) 0%, var(--p-brand-500) 55%, var(--p-brand-600) 100%);
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    box-shadow: var(--shadow-btn-primary);
+    color: #ffffff;
+  }
+}
+
+/* Native <dialog> modal with Atomize elevation & backdrop blur */
 dialog:modal {
   overscroll-behavior: contain;
-  background-color: var(--bg-surface);
-  color: var(--text-primary);
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
+  background-color: var(--surface-s0);
+  color: var(--text-high);
+  border: 1px solid var(--outline-med);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-dialog);
   padding: 0;
   margin: auto;
   max-width: min(36rem, calc(100vw - 2rem));
@@ -108,27 +311,41 @@ dialog:modal {
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background: rgb(17 18 20 / 0.45);
+  background: var(--dialog-backdrop);
+  backdrop-filter: blur(6px);
 }
 
-/* React Flow calm overrides */
+/* React Flow calm Atomize controls */
 .react-flow__controls {
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  border-radius: 8px;
+  border: 1px solid var(--outline-med);
+  background: var(--surface-s0);
+  border-radius: var(--radius-lg);
   overflow: hidden;
-  box-shadow: none;
+  box-shadow: var(--shadow-e3);
 }
 
 .react-flow__controls-button {
-  background: var(--bg-surface);
-  border-bottom: 1px solid var(--border-subtle);
-  color: var(--text-primary);
+  background: var(--surface-s0);
+  border-bottom: 1px solid var(--outline-low);
+  color: var(--text-high);
   fill: currentColor;
+  width: 32px;
+  height: 32px;
+  transition-property: background-color, color;
+  transition-duration: 120ms;
+}
+
+.react-flow__controls-button:last-child {
+  border-bottom: none;
 }
 
 .react-flow__controls-button:hover {
-  background: var(--bg-canvas);
+  background: var(--surface-s2);
+}
+
+.react-flow__edge-text {
+  font-family: var(--font-sans);
+  font-weight: 500;
 }
 
 @media (prefers-reduced-motion: reduce) {

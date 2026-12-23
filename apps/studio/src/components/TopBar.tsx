@@ -1,9 +1,12 @@
-import { ClipboardCopy, Command, Inbox } from "lucide-react";
+import { ClipboardCopy, Inbox, Search } from "lucide-react";
 import { useStudioStore } from "../store/useStudioStore";
+import { Button, Chip, Kbd, ThemeToggle } from "./ui";
 
 export function TopBar() {
   const activeTab = useStudioStore((s) => s.activeTab);
   const setActiveTab = useStudioStore((s) => s.setActiveTab);
+  const surfaces = useStudioStore((s) => s.surfaces);
+  const decisions = useStudioStore((s) => s.decisions);
   const proposals = useStudioStore((s) => s.proposals);
   const proposalsOpen = useStudioStore((s) => s.proposalsOpen);
   const setProposalsOpen = useStudioStore((s) => s.setProposalsOpen);
@@ -15,100 +18,131 @@ export function TopBar() {
 
   return (
     <header
-      className="flex h-11 shrink-0 items-center justify-between border-b px-4"
+      className="flex h-13 shrink-0 items-center justify-between gap-4 border-b px-4"
       style={{
-        backgroundColor: "var(--bg-surface)",
-        borderColor: "var(--border-subtle)",
+        backgroundColor: "var(--surface-s0)",
+        borderColor: "var(--outline-med)",
       }}
     >
-      <div className="flex items-center gap-5">
-        <span className="text-sm font-semibold tracking-tight">RouteLoom</span>
-        <nav aria-label="Vues principales" className="flex items-center gap-1">
+      <div className="flex items-center gap-4">
+        <div className="flex items-center gap-2.5">
+          <span className="at-brand-mark" aria-hidden="true">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+              <path
+                d="M3 4.5H7.5C8.88 4.5 10 5.62 10 7V9C10 10.38 11.12 11.5 12.5 11.5H13"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+              />
+              <circle cx="3" cy="4.5" r="1.5" fill="currentColor" />
+              <circle cx="13" cy="11.5" r="1.5" fill="currentColor" />
+              <circle cx="3" cy="11.5" r="1.5" fill="currentColor" fillOpacity="0.55" />
+            </svg>
+          </span>
+          <span
+            className="font-display text-[15px] font-semibold tracking-[-0.02em]"
+            style={{ color: "var(--text-high)" }}
+          >
+            RouteLoom
+          </span>
+        </div>
+
+        <nav aria-label="Vues principales" className="at-switcher">
           <button
             type="button"
             onClick={() => setActiveTab("decisions")}
             aria-pressed={activeTab === "decisions"}
-            className="min-h-7 rounded-md px-2.5 text-xs font-medium transition-colors"
-            style={{
-              backgroundColor:
-                activeTab === "decisions" ? "var(--bg-canvas)" : "transparent",
-              color:
-                activeTab === "decisions"
-                  ? "var(--text-primary)"
-                  : "var(--text-secondary)",
-            }}
+            className="at-switcher-item"
           >
-            Décisions
+            <span>Décisions</span>
+            <span
+              className="tabular-nums font-mono-code rounded-[5px] px-1.5 py-0.5 text-[10px] leading-none"
+              style={{
+                backgroundColor:
+                  activeTab === "decisions" ? "var(--surface-s2)" : "transparent",
+                color: "var(--text-med)",
+              }}
+            >
+              {decisions.length}
+            </span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab("canvas")}
             aria-pressed={activeTab === "canvas"}
-            className="min-h-7 rounded-md px-2.5 text-xs font-medium transition-colors"
-            style={{
-              backgroundColor:
-                activeTab === "canvas" ? "var(--bg-canvas)" : "transparent",
-              color:
-                activeTab === "canvas"
-                  ? "var(--text-primary)"
-                  : "var(--text-secondary)",
-            }}
+            className="at-switcher-item"
           >
-            Canvas
+            <span>Canvas</span>
+            <span
+              className="tabular-nums font-mono-code rounded-[5px] px-1.5 py-0.5 text-[10px] leading-none"
+              style={{
+                backgroundColor:
+                  activeTab === "canvas" ? "var(--surface-s2)" : "transparent",
+                color: "var(--text-med)",
+              }}
+            >
+              {surfaces.length}
+            </span>
           </button>
         </nav>
       </div>
 
       <div className="flex items-center gap-2">
-        <button
-          type="button"
+        <Button
+          variant="secondary"
+          size="xs"
           onClick={() => setProposalsOpen(!proposalsOpen)}
           aria-pressed={proposalsOpen}
-          className="inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium"
           style={{
-            borderColor:
-              pendingCount > 0 ? "var(--accent-indigo)" : "var(--border-subtle)",
-            color:
-              pendingCount > 0 ? "var(--accent-indigo)" : "var(--text-secondary)",
-            backgroundColor: proposalsOpen ? "var(--bg-canvas)" : "transparent",
+            borderColor: proposalsOpen
+              ? "var(--p-brand-500)"
+              : pendingCount > 0
+                ? "var(--brand-border)"
+                : "var(--outline-med)",
+            backgroundColor: proposalsOpen ? "var(--brand-tint)" : undefined,
           }}
         >
-          <Inbox className="h-3.5 w-3.5" aria-hidden="true" />
+          <Inbox
+            className="h-3.5 w-3.5"
+            style={{ color: pendingCount > 0 ? "var(--brand-text)" : "var(--text-med)" }}
+            aria-hidden="true"
+          />
           <span>Propositions</span>
-          <span
-            className="font-mono-code rounded px-1 text-[11px]"
-            style={{ backgroundColor: "var(--bg-canvas)" }}
+          <Chip
+            tone={pendingCount > 0 ? "brand" : "neutral"}
+            mono
+            className="tabular-nums px-1.5 py-0 text-[10px]"
           >
             {pendingCount}
-          </span>
-        </button>
+          </Chip>
+        </Button>
 
-        <button
-          type="button"
+        <Button
+          variant="secondary"
+          size="xs"
           onClick={() => void copyContextPack(selectedId)}
-          className="inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium"
-          style={{
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-primary)",
-          }}
         >
-          <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />
+          <ClipboardCopy className="h-3.5 w-3.5" style={{ color: "var(--text-med)" }} aria-hidden="true" />
           <span>Copier Pack</span>
-        </button>
+        </Button>
 
-        <button
-          type="button"
+        <Button
+          variant="secondary"
+          size="xs"
           onClick={() => setCommandPaletteOpen(true)}
           aria-label="Ouvrir la palette de commandes"
-          className="inline-flex min-h-7 items-center gap-1 rounded-md border px-2 text-xs font-medium"
-          style={{
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-secondary)",
-          }}
+          className="gap-1.5"
         >
-          <Command className="h-3.5 w-3.5" aria-hidden="true" />
-          <span className="font-mono-code">K</span>
-        </button>
+          <Search className="h-3.5 w-3.5" style={{ color: "var(--text-med)" }} aria-hidden="true" />
+          <span className="hidden items-center gap-0.5 sm:inline-flex">
+            <Kbd>⌘</Kbd>
+            <Kbd>K</Kbd>
+          </span>
+        </Button>
+
+        <div className="mx-0.5 h-5 w-px" style={{ backgroundColor: "var(--outline-med)" }} aria-hidden="true" />
+
+        <ThemeToggle />
       </div>
     </header>
   );

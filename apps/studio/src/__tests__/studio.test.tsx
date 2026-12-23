@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandPalette } from "../components/CommandPalette";
 import { ProposalsDrawer } from "../components/ProposalsDrawer";
 import { SurfaceNode } from "../components/SurfaceNode";
+import { ThemeToggle } from "../components/ui";
 import { WelcomeView } from "../components/WelcomeView";
 import type { Surface } from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
@@ -180,5 +181,23 @@ describe("RouteLoom Studio components", () => {
     const btn = screen.getByRole("button", { name: /Liste des devis/i });
     fireEvent.click(btn);
     expect(selectEntity).toHaveBeenCalledWith(SAMPLE_SURFACE.id, true);
+  });
+
+  it("cycles ThemeToggle between auto, light and dark on document root", () => {
+    window.localStorage.removeItem("routeloom-theme");
+    delete document.documentElement.dataset.theme;
+
+    render(<ThemeToggle />);
+    const toggle = screen.getByTestId("theme-toggle");
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+
+    fireEvent.click(toggle);
+    expect(document.documentElement.dataset.theme).toBe("light");
+
+    fireEvent.click(toggle);
+    expect(document.documentElement.dataset.theme).toBe("dark");
+
+    fireEvent.click(toggle);
+    expect(document.documentElement.dataset.theme).toBeUndefined();
   });
 });

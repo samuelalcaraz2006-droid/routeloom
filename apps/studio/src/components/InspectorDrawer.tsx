@@ -1,9 +1,23 @@
-import { CheckCircle2, ClipboardCopy, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ClipboardCopy, X } from "lucide-react";
 import type { StateCoverage, SurfaceStateKey } from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
 import { SURFACE_STATES } from "./SurfaceNode";
+import { Button, Chip, InfoNote } from "./ui";
 
 const COVERAGE_OPTIONS: StateCoverage[] = ["missing", "draft", "covered", "na"];
+
+function coverageDotColor(coverage: StateCoverage): string {
+  switch (coverage) {
+    case "covered":
+      return "var(--p-success-500)";
+    case "draft":
+      return "var(--p-brand-500)";
+    case "na":
+      return "var(--text-low)";
+    case "missing":
+      return "var(--warning-dot)";
+  }
+}
 
 export function InspectorDrawer() {
   const inspectorOpen = useStudioStore((s) => s.inspectorOpen);
@@ -42,81 +56,125 @@ export function InspectorDrawer() {
   return (
     <aside
       aria-label="Inspecteur d'élément"
-      className="flex h-full w-80 shrink-0 flex-col border-l"
+      className="flex h-full w-84 shrink-0 flex-col border-l"
       style={{
-        backgroundColor: "var(--bg-surface)",
-        borderColor: "var(--border-subtle)",
+        backgroundColor: "var(--surface-s0)",
+        borderColor: "var(--outline-med)",
+        boxShadow: "var(--shadow-e3)",
       }}
     >
       <div
-        className="flex h-11 shrink-0 items-center justify-between border-b px-4"
-        style={{ borderColor: "var(--border-subtle)" }}
+        className="flex h-13 shrink-0 items-center justify-between gap-2 border-b px-4"
+        style={{ borderColor: "var(--outline-low)" }}
       >
-        <span className="truncate text-xs font-semibold">
-          {surface ? surface.title : decision?.code}
-        </span>
-        <button
-          type="button"
+        <div className="flex min-w-0 items-center gap-2">
+          <Chip tone={surface ? "brand" : "info"} className="px-1.5 py-0 text-[10px]">
+            {surface ? "Surface" : "Décision"}
+          </Chip>
+          <span className="truncate text-xs font-semibold">
+            {surface ? surface.title : decision?.code}
+          </span>
+        </div>
+        <Button
+          variant="ghost"
+          size="xs"
           onClick={() => setInspectorOpen(false)}
           aria-label="Fermer l'inspecteur"
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md"
+          className="h-8 w-8 p-0"
         >
           <X className="h-4 w-4" aria-hidden="true" />
-        </button>
+        </Button>
       </div>
 
       <div className="flex-1 space-y-5 overflow-y-auto p-4 text-xs">
         {isStale && (
-          <div
-            className="rounded-lg border p-3"
-            style={{ borderColor: "var(--accent-amber)" }}
+          <InfoNote
+            tone="warning"
+            icon={<AlertTriangle className="h-3.5 w-3.5" />}
+            title={
+              <span className="tabular-nums">
+                À réconcilier ({stale.reasons.length})
+              </span>
+            }
           >
-            <p className="font-semibold" style={{ color: "var(--accent-amber)" }}>
-              À réconcilier ({stale.reasons.length})
-            </p>
             {surface && (
-              <button
-                type="button"
+              <Button
+                variant="warning"
+                size="xs"
                 onClick={() => void reconcileSurface(surface.id)}
-                className="mt-2 inline-flex min-h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium text-white"
-                style={{ backgroundColor: "var(--accent-amber)" }}
               >
                 <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Réconcilier</span>
-              </button>
+              </Button>
             )}
-          </div>
+          </InfoNote>
         )}
 
         {surface && (
           <>
             <div>
-              <p className="font-medium" style={{ color: "var(--text-secondary)" }}>
+              <p
+                className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                style={{ color: "var(--text-low)" }}
+              >
                 Route
               </p>
-              <p className="font-mono-code mt-1">
+              <code
+                className="font-mono-code mt-1.5 block rounded-[8px] border px-2.5 py-1.5 text-[11px]"
+                style={{
+                  backgroundColor: "var(--surface-s1)",
+                  borderColor: "var(--outline-low)",
+                  color: "var(--text-high)",
+                }}
+              >
                 {surface.code_binding?.route_pattern ?? "Non liée au code"}
-              </p>
+              </code>
             </div>
 
             {surface.summary && (
               <div>
-                <p className="font-medium" style={{ color: "var(--text-secondary)" }}>
+                <p
+                  className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--text-low)" }}
+                >
                   Intention
                 </p>
-                <p className="mt-1 leading-relaxed">{surface.summary}</p>
+                <p className="text-pretty mt-1.5 leading-relaxed" style={{ color: "var(--text-med)" }}>
+                  {surface.summary}
+                </p>
               </div>
             )}
 
             <div>
-              <p className="mb-2 font-medium" style={{ color: "var(--text-secondary)" }}>
+              <p
+                className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em]"
+                style={{ color: "var(--text-low)" }}
+              >
                 États de la Surface
               </p>
-              <div className="space-y-2">
+              <div
+                className="divide-y rounded-[12px] border"
+                style={{
+                  borderColor: "var(--outline-med)",
+                  backgroundColor: "var(--surface-s1)",
+                }}
+              >
                 {SURFACE_STATES.map((key) => (
-                  <div key={key} className="flex items-center justify-between gap-2">
-                    <label htmlFor={`state-select-${key}`} className="capitalize">
-                      {key}
+                  <div
+                    key={key}
+                    className="flex items-center justify-between gap-2 px-3 py-2"
+                    style={{ borderColor: "var(--outline-low)" }}
+                  >
+                    <label
+                      htmlFor={`state-select-${key}`}
+                      className="flex items-center gap-2 font-medium capitalize"
+                    >
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: coverageDotColor(surface.states[key]) }}
+                        aria-hidden="true"
+                      />
+                      <span>{key}</span>
                     </label>
                     <select
                       id={`state-select-${key}`}
@@ -124,11 +182,7 @@ export function InspectorDrawer() {
                       onChange={(e) =>
                         void handleStateChange(key, e.target.value as StateCoverage)
                       }
-                      className="rounded border px-2 py-1 text-xs"
-                      style={{
-                        backgroundColor: "var(--bg-canvas)",
-                        borderColor: "var(--border-subtle)",
-                      }}
+                      className="at-input px-2 py-1 text-xs"
                     >
                       {COVERAGE_OPTIONS.map((opt) => (
                         <option key={opt} value={opt}>
@@ -145,24 +199,35 @@ export function InspectorDrawer() {
 
         {decision && (
           <div>
-            <p className="font-medium" style={{ color: "var(--text-secondary)" }}>
+            <p
+              className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+              style={{ color: "var(--text-low)" }}
+            >
               Énoncé
             </p>
-            <p className="mt-1 leading-relaxed">{decision.statement}</p>
+            <p className="text-pretty mt-1.5 leading-relaxed" style={{ color: "var(--text-high)" }}>
+              {decision.statement}
+            </p>
           </div>
         )}
+      </div>
 
-        <div className="border-t pt-4" style={{ borderColor: "var(--border-subtle)" }}>
-          <button
-            type="button"
-            onClick={() => void copyContextPack(selectedId)}
-            className="inline-flex min-h-8 w-full items-center justify-center gap-1.5 rounded-md border px-3 text-xs font-medium"
-            style={{ borderColor: "var(--border-subtle)" }}
-          >
-            <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Copier Pack N2</span>
-          </button>
-        </div>
+      <div
+        className="shrink-0 border-t p-4"
+        style={{
+          borderColor: "var(--outline-low)",
+          backgroundColor: "var(--surface-s0)",
+        }}
+      >
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => void copyContextPack(selectedId)}
+          className="w-full"
+        >
+          <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Copier Pack N2</span>
+        </Button>
       </div>
     </aside>
   );
