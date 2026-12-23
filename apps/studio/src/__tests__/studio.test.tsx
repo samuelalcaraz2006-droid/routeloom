@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CanvasView } from "../components/CanvasView";
@@ -9,7 +9,7 @@ import { ProposalsDrawer } from "../components/ProposalsDrawer";
 import { RulesRlsView } from "../components/RulesRlsView";
 import { ScenariosView } from "../components/ScenariosView";
 import { SpecsExportView } from "../components/SpecsExportView";
-import { parseMarkdownSections } from "../components/SpecReadableView";
+import { parseMarkdownSections, SpecReadableView } from "../components/SpecReadableView";
 import { SurfaceNode } from "../components/SurfaceNode";
 import { ThemeToggle } from "../components/ui";
 import { WelcomeView } from "../components/WelcomeView";
@@ -1138,5 +1138,94 @@ describe("RouteLoom Studio components", () => {
     expect(parsed.sections).toHaveLength(2);
     expect(parsed.sections[0].title).toBe("Surfaces");
     expect(parsed.sections[1].title).toBe("Diagnostics");
+  });
+
+  it("filters objects by search and RLS- toggle in RulesRlsView", () => {
+    const mkObj = (id: string, name: string, table: string, rls: boolean): DomainObject => ({
+      id,
+      name,
+      description: "",
+      table_name: table,
+      rls_enabled: rls,
+      created_at: "2026-12-23T12:00:00Z",
+      updated_at: "2026-12-23T12:00:00Z",
+      rev_hash: "abcd1234",
+      endpoints: [],
+      fields: [],
+      raw_policies: [],
+      rls_matrix: {},
+      validated_refs: {},
+    });
+
+    useStudioStore.setState({
+      rules: [],
+      objects: [
+        mkObj("obj_01j9obj0000000000000000021", "Orders", "public.orders", true),
+        mkObj("obj_01j9obj0000000000000000022", "AuditLog", "public.audit_log", false),
+      ],
+      personas: [],
+      proposals: [],
+    });
+
+    render(<RulesRlsView />);
+    const sidebar = screen.getByRole("complementary");
+    expect(within(sidebar).getByText("2/2")).toBeInTheDocument();
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: /RLS− \(1\)/i }));
+    expect(within(sidebar).getByText("1/2")).toBeInTheDocument();
+    expect(within(sidebar).getByText("public.audit_log")).toBeInTheDocument();
+    expect(within(sidebar).queryByText("public.orders")).not.toBeInTheDocument();
+
+    fireEvent.change(within(sidebar).getByLabelText("Rechercher un objet métier"), {
+      target: { value: "missing" },
+    });
+    expect(within(sidebar).getByText("Aucun objet ne correspond au filtre.")).toBeInTheDocument();
+  });
+
+  it("paginates and filters large tables in SpecReadableView", () => {
+    const objects: DomainObject[] = Array.from({ length: 30 }, (_, i) => ({
+      id: `obj_01j9obj0000000000000000${String(i).padStart(3, "0")}`,
+      name: `Table ${i + 1}`,
+      description: "",
+      table_name: `public.table_${i + 1}`,
+      rls_enabled: i < 2 ? false : true,
+      created_at: "2026-12-23T12:00:00Z",
+      updated_at: "2026-12-23T12:00:00Z",
+      rev_hash: "abcd1234",
+      endpoints: [],
+      fields: [],
+      raw_policies: [],
+      rls_matrix: {},
+      validated_refs: {},
+    }));
+    const bundle: CompiledBundle = {
+      project_name: "Demo",
+      generated_at: "2026-12-23T12:00:00Z",
+      spec_markdown: "# Demo — SPEC",
+      roadmap_markdown: "# Demo — ROADMAP",
+      tickets: [],
+      diagnostic_summary: { items: [], error_count: 0, warning_count: 0 },
+    };
+
+    render(
+      <SpecReadableView
+        bundle={bundle}
+        personas={[]}
+        objects={objects}
+        rules={[]}
+        decisions={[]}
+        surfaces={[]}
+        scenarios={[]}
+        onlyGaps={false}
+      />,
+    );
+
+    expect(screen.getByText("Affichage de 25 sur 30")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Afficher tout (30)" }));
+    expect(screen.getByText("Affichage de 30 sur 30")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /RLS− \(2\)/i }));
+    expect(screen.getByText("public.table_1")).toBeInTheDocument();
+    expect(screen.queryByText("public.table_10")).not.toBeInTheDocument();
   });
 });

@@ -1,9 +1,10 @@
-import type { ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   Check,
   Clock,
   Minus,
+  Search,
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
@@ -18,7 +19,9 @@ import type {
   Surface,
   SurfaceStateKey,
 } from "../generated";
-import { Chip, InfoNote, type Tone } from "./ui";
+import { Button, Chip, InfoNote, type Tone } from "./ui";
+
+const INITIAL_ROW_LIMIT = 25;
 
 const STATE_COLUMNS: Array<{ key: SurfaceStateKey; label: string }> = [
   { key: "normal", label: "Normal" },
@@ -243,6 +246,68 @@ export function SpecReadableView({
   );
   const parsed = parseMarkdownSections(bundle.spec_markdown);
 
+  const [objectQuery, setObjectQuery] = useState("");
+  const [objectOnlyRlsOff, setObjectOnlyRlsOff] = useState(false);
+  const [showAllObjects, setShowAllObjects] = useState(false);
+
+  const [surfaceQuery, setSurfaceQuery] = useState("");
+  const [surfaceOnlyGaps, setSurfaceOnlyGaps] = useState(false);
+  const [showAllSurfaces, setShowAllSurfaces] = useState(false);
+
+  const rlsDisabledCount = useMemo(
+    () => objects.filter((o) => o.rls_enabled === false).length,
+    [objects],
+  );
+  const filteredObjects = useMemo(() => {
+    const q = objectQuery.trim().toLowerCase();
+    return objects.filter((o) => {
+      if (objectOnlyRlsOff && o.rls_enabled !== false) {
+        return false;
+      }
+      if (!q) {
+        return true;
+      }
+      return (
+        o.name.toLowerCase().includes(q) ||
+        (o.table_name ?? "").toLowerCase().includes(q) ||
+        o.description.toLowerCase().includes(q)
+      );
+    });
+  }, [objects, objectQuery, objectOnlyRlsOff]);
+  const visibleObjects = showAllObjects
+    ? filteredObjects
+    : filteredObjects.slice(0, INITIAL_ROW_LIMIT);
+
+  const surfacesWithGapsCount = useMemo(
+    () =>
+      surfaces.filter((s) =>
+        STATE_COLUMNS.some((col) => s.states[col.key] === "missing"),
+      ).length,
+    [surfaces],
+  );
+  const filteredSurfaces = useMemo(() => {
+    const q = surfaceQuery.trim().toLowerCase();
+    return surfaces.filter((s) => {
+      if (
+        surfaceOnlyGaps &&
+        !STATE_COLUMNS.some((col) => s.states[col.key] === "missing")
+      ) {
+        return false;
+      }
+      if (!q) {
+        return true;
+      }
+      return (
+        s.title.toLowerCase().includes(q) ||
+        (s.zone ?? "").toLowerCase().includes(q) ||
+        (s.code_binding?.route_pattern ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [surfaces, surfaceQuery, surfaceOnlyGaps]);
+  const visibleSurfaces = showAllSurfaces
+    ? filteredSurfaces
+    : filteredSurfaces.slice(0, INITIAL_ROW_LIMIT);
+
   return (
     <div className="space-y-6" data-testid="spec-readable-view">
       {/* Synthèse KPI cards */}
@@ -366,37 +431,82 @@ export function SpecReadableView({
 
           {/* Objets & RLS */}
           <section className="at-card overflow-hidden rounded-[14px]">
-            <div className="border-b px-5 py-3" style={{ borderColor: "var(--outline-low)" }}>
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3"
+              style={{ borderColor: "var(--outline-low)" }}
+            >
               <h2 className="font-display text-sm font-semibold tabular-nums" style={{ color: "var(--text-high)" }}>
-                Objets &amp; RLS ({objects.length})
+                Objets &amp; RLS ({filteredObjects.length}/{objects.length})
               </h2>
+              {objects.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="relative flex items-center">
+                    <Search
+                      className="pointer-events-none absolute left-2.5 h-3.5 w-3.5"
+                      style={{ color: "var(--text-low)" }}
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      value={objectQuery}
+                      onChange={(e) => setObjectQuery(e.target.value)}
+                      placeholder="Filtrer objets…"
+                      aria-label="Filtrer les objets dans SPEC"
+                      className="w-44 rounded-[8px] border py-1 pl-8 pr-2.5 text-xs outline-none"
+                      style={{
+                        backgroundColor: "var(--surface-s1)",
+                        borderColor: "var(--outline-low)",
+                        color: "var(--text-high)",
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setObjectOnlyRlsOff((prev) => !prev)}
+                    aria-pressed={objectOnlyRlsOff}
+                    className="rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors"
+                    style={{
+                      backgroundColor: objectOnlyRlsOff ? "var(--danger-tint)" : "transparent",
+                      borderColor: objectOnlyRlsOff ? "var(--danger-border)" : "var(--outline-low)",
+                      color: objectOnlyRlsOff ? "var(--danger-text)" : "var(--text-med)",
+                    }}
+                  >
+                    RLS− ({rlsDisabledCount})
+                  </button>
+                </div>
+              )}
             </div>
             {objects.length === 0 ? (
               <p className="px-5 py-4 text-xs" style={{ color: "var(--text-med)" }}>
                 Aucun objet métier déclaré.
               </p>
+            ) : filteredObjects.length === 0 ? (
+              <p className="px-5 py-4 text-xs" style={{ color: "var(--text-med)" }}>
+                Aucun objet ne correspond au filtre.
+              </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-xs">
-                  <thead>
-                    <tr
-                      className="border-b text-left text-[11px] uppercase tracking-[0.04em]"
-                      style={{
-                        borderColor: "var(--outline-low)",
-                        backgroundColor: "var(--surface-s1)",
-                        color: "var(--text-low)",
-                      }}
-                    >
-                      <th className="px-5 py-2.5 font-semibold">Objet</th>
-                      <th className="px-3 py-2.5 font-semibold">Table SQL</th>
-                      <th className="px-3 py-2.5 font-semibold">RLS Postgres</th>
-                      <th className="px-3 py-2.5 text-right font-semibold">Champs</th>
-                      <th className="px-3 py-2.5 text-right font-semibold">Policies</th>
-                      <th className="px-5 py-2.5 text-right font-semibold">Endpoints</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y" style={{ borderColor: "var(--outline-low)" }}>
-                    {objects.map((obj) => (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-xs">
+                    <thead>
+                      <tr
+                        className="border-b text-left text-[11px] uppercase tracking-[0.04em]"
+                        style={{
+                          borderColor: "var(--outline-low)",
+                          backgroundColor: "var(--surface-s1)",
+                          color: "var(--text-low)",
+                        }}
+                      >
+                        <th className="px-5 py-2.5 font-semibold">Objet</th>
+                        <th className="px-3 py-2.5 font-semibold">Table SQL</th>
+                        <th className="px-3 py-2.5 font-semibold">RLS Postgres</th>
+                        <th className="px-3 py-2.5 text-right font-semibold">Champs</th>
+                        <th className="px-3 py-2.5 text-right font-semibold">Policies</th>
+                        <th className="px-5 py-2.5 text-right font-semibold">Endpoints</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y" style={{ borderColor: "var(--outline-low)" }}>
+                      {visibleObjects.map((obj) => (
                       <tr key={obj.id}>
                         <td className="px-5 py-2.5">
                           <div className="font-semibold" style={{ color: "var(--text-high)" }}>
@@ -448,6 +558,24 @@ export function SpecReadableView({
                   </tbody>
                 </table>
               </div>
+              {filteredObjects.length > INITIAL_ROW_LIMIT && (
+                <div
+                  className="flex items-center justify-between border-t px-5 py-2.5"
+                  style={{ borderColor: "var(--outline-low)" }}
+                >
+                  <span className="tabular-nums text-[11px]" style={{ color: "var(--text-low)" }}>
+                    Affichage de {visibleObjects.length} sur {filteredObjects.length}
+                  </span>
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => setShowAllObjects((prev) => !prev)}
+                  >
+                    {showAllObjects ? "Réduire (25)" : `Afficher tout (${filteredObjects.length})`}
+                  </Button>
+                </div>
+              )}
+              </>
             )}
           </section>
 
@@ -530,39 +658,84 @@ export function SpecReadableView({
 
           {/* Surfaces & Couverture d'états */}
           <section className="at-card overflow-hidden rounded-[14px]">
-            <div className="border-b px-5 py-3" style={{ borderColor: "var(--outline-low)" }}>
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3"
+              style={{ borderColor: "var(--outline-low)" }}
+            >
               <h2 className="font-display text-sm font-semibold tabular-nums" style={{ color: "var(--text-high)" }}>
-                Surfaces &amp; Couverture d&apos;états ({surfaces.length})
+                Surfaces &amp; Couverture d&apos;états ({filteredSurfaces.length}/{surfaces.length})
               </h2>
+              {surfaces.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="relative flex items-center">
+                    <Search
+                      className="pointer-events-none absolute left-2.5 h-3.5 w-3.5"
+                      style={{ color: "var(--text-low)" }}
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      value={surfaceQuery}
+                      onChange={(e) => setSurfaceQuery(e.target.value)}
+                      placeholder="Filtrer surfaces…"
+                      aria-label="Filtrer les surfaces dans SPEC"
+                      className="w-44 rounded-[8px] border py-1 pl-8 pr-2.5 text-xs outline-none"
+                      style={{
+                        backgroundColor: "var(--surface-s1)",
+                        borderColor: "var(--outline-low)",
+                        color: "var(--text-high)",
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setSurfaceOnlyGaps((prev) => !prev)}
+                    aria-pressed={surfaceOnlyGaps}
+                    className="rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors"
+                    style={{
+                      backgroundColor: surfaceOnlyGaps ? "var(--warning-tint)" : "transparent",
+                      borderColor: surfaceOnlyGaps ? "var(--warning-border)" : "var(--outline-low)",
+                      color: surfaceOnlyGaps ? "var(--warning-text)" : "var(--text-med)",
+                    }}
+                  >
+                    Trous uniquement ({surfacesWithGapsCount})
+                  </button>
+                </div>
+              )}
             </div>
             {surfaces.length === 0 ? (
               <p className="px-5 py-4 text-xs" style={{ color: "var(--text-med)" }}>
                 Aucune surface cartographiée.
               </p>
+            ) : filteredSurfaces.length === 0 ? (
+              <p className="px-5 py-4 text-xs" style={{ color: "var(--text-med)" }}>
+                Aucune surface ne correspond au filtre.
+              </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-xs">
-                  <thead>
-                    <tr
-                      className="border-b text-left text-[11px] uppercase tracking-[0.04em]"
-                      style={{
-                        borderColor: "var(--outline-low)",
-                        backgroundColor: "var(--surface-s1)",
-                        color: "var(--text-low)",
-                      }}
-                    >
-                      <th className="px-5 py-2.5 font-semibold">Surface</th>
-                      <th className="px-3 py-2.5 font-semibold">Zone</th>
-                      <th className="px-3 py-2.5 font-semibold">Route</th>
-                      {STATE_COLUMNS.map((col) => (
-                        <th key={col.key} className="px-2.5 py-2.5 text-center font-semibold">
-                          {col.label}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y" style={{ borderColor: "var(--outline-low)" }}>
-                    {surfaces.map((s) => (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-xs">
+                    <thead>
+                      <tr
+                        className="border-b text-left text-[11px] uppercase tracking-[0.04em]"
+                        style={{
+                          borderColor: "var(--outline-low)",
+                          backgroundColor: "var(--surface-s1)",
+                          color: "var(--text-low)",
+                        }}
+                      >
+                        <th className="px-5 py-2.5 font-semibold">Surface</th>
+                        <th className="px-3 py-2.5 font-semibold">Zone</th>
+                        <th className="px-3 py-2.5 font-semibold">Route</th>
+                        {STATE_COLUMNS.map((col) => (
+                          <th key={col.key} className="px-2.5 py-2.5 text-center font-semibold">
+                            {col.label}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y" style={{ borderColor: "var(--outline-low)" }}>
+                      {visibleSurfaces.map((s) => (
                       <tr key={s.id}>
                         <td className="px-5 py-2.5 font-medium" style={{ color: "var(--text-high)" }}>
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -603,6 +776,24 @@ export function SpecReadableView({
                   </tbody>
                 </table>
               </div>
+              {filteredSurfaces.length > INITIAL_ROW_LIMIT && (
+                <div
+                  className="flex items-center justify-between border-t px-5 py-2.5"
+                  style={{ borderColor: "var(--outline-low)" }}
+                >
+                  <span className="tabular-nums text-[11px]" style={{ color: "var(--text-low)" }}>
+                    Affichage de {visibleSurfaces.length} sur {filteredSurfaces.length}
+                  </span>
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => setShowAllSurfaces((prev) => !prev)}
+                  >
+                    {showAllSurfaces ? "Réduire (25)" : `Afficher tout (${filteredSurfaces.length})`}
+                  </Button>
+                </div>
+              )}
+              </>
             )}
           </section>
 

@@ -241,3 +241,56 @@ pub fn humanize_identifier(raw: &str) -> String {
     out.push_str(chars.as_str());
     out
 }
+
+/// Splits an identifier or path on separators (`_`, `-`, `/`, `.`) and camelCase boundaries
+/// and returns lowercase word tokens.
+fn split_identifier_words(raw: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let chars: Vec<char> = raw.chars().collect();
+
+    for (idx, &ch) in chars.iter().enumerate() {
+        if matches!(ch, '_' | '-' | '/' | '.' | '\\' | ' ') {
+            if !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+            continue;
+        }
+        if !ch.is_alphanumeric() {
+            if !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+            continue;
+        }
+        let prev_is_lower_or_digit =
+            idx > 0 && (chars[idx - 1].is_ascii_lowercase() || chars[idx - 1].is_ascii_digit());
+        let next_is_lower = idx + 1 < chars.len() && chars[idx + 1].is_ascii_lowercase();
+        let prev_is_upper = idx > 0 && chars[idx - 1].is_ascii_uppercase();
+        if ch.is_ascii_uppercase()
+            && !current.is_empty()
+            && (prev_is_lower_or_digit || (prev_is_upper && next_is_lower))
+        {
+            words.push(std::mem::take(&mut current));
+        }
+        current.push(ch.to_ascii_lowercase());
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+/// Returns `true` if `raw` contains the standalone word `role` or `roles`
+/// (avoiding false matches like `controle`, `controller`, `payroll`, `patrol`, `scroller`).
+#[must_use]
+pub fn contains_role_word(raw: &str) -> bool {
+    split_identifier_words(raw)
+        .iter()
+        .any(|w| matches!(w.as_str(), "role" | "roles"))
+}
+
+/// Returns `true` if `raw` contains the standalone word `auth`.
+#[must_use]
+pub fn contains_auth_word(raw: &str) -> bool {
+    split_identifier_words(raw).iter().any(|w| w == "auth")
+}

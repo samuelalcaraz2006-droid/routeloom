@@ -20,7 +20,14 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce pr
   - Affichage des `Objets métier liés` cliquables dans `InspectorDrawer`.
 - **Moteur d'ingestion fidèle V0.6 — Lot 4 : Pack d'ingestion MCP & compilation delta (`routeloom-graph`, `routeloom-mcp`, `routeloom-cli`, `routeloom-server`, `apps/studio`)** :
   - Pack d'ingestion compact (`≤ 3 000` tokens) exposé en MCP (`read_ingestion_pack`), HTTP (`GET /api/packs/ingestion`), CLI (`routeloom pack ingestion --json`) et dans le Studio (*« Copier Pack d'ingestion (Agent/MCP) »*), plus validation/application des patches `CreatePersona`, `CreateBusinessRule`, `CreateScenario`.
-  - Compilation orientée travail restant (`--only-gaps` / `?only_gaps=true`), regroupement des tickets `front` du Jalon 2 par zone (`### Zone : ...` + label `zone:<zone>`), et vue lisible structurée React (sans `dangerouslySetInnerHTML`) dans `SpecsExportView`.
+  - **Compilation orientée travail restant (`--only-gaps` / `?only_gaps=true`)**, regroupement des tickets `front` du Jalon 2 par zone (`### Zone : ...` + label `zone:<zone>`), et vue lisible structurée React (sans `dangerouslySetInnerHTML`) dans `SpecsExportView`.
+
+### Changed
+
+- **Polish V0.6.1 à grande échelle (`routeloom-scanner-sql`, `routeloom-server`, `apps/studio`)** :
+  - Filtrage par mot entier (`contains_role_word` / `contains_auth_word`) dans `ts_roles.rs` et `sql_parser.rs` + suppression de l'extraction des champs `TSTypeLiteral` et `Record<string, ...>` génériques pour éliminer les faux positifs de `persona_draft`.
+  - Grille auto-layout Canvas élargie à **6 colonnes** (`CARDS_PER_ROW = 6`).
+  - Recherche rapide + filtre **`RLS−`** dans `RulesRlsView` et `SpecReadableView`, filtre **`Trous uniquement`** et pagination initiale à **25 lignes** (*« Afficher tout »*) dans `SpecReadableView`.
 
 - **Matrice des trous V1 (`apps/studio`)** : vue transversale *Surfaces × 5 états* avec KPIs de couverture `tabular-nums`, filtres (recherche, *Trous uniquement*, fidélité, archétype), progression 1-coup des cellules (`missing → draft → covered → n/a`), édition inline de la fidélité/archétype et saut direct vers le Wireframe.
 - **Wireframe sémantique & split côte à côte (`apps/studio`, `routeloom-server`)** : atelier de 10 blocs structurels typés avec squelettes par archétype, silhouettes basse fidélité, édition complète (`label`, `priority`, `intent`, `constraint`), barre de fidélité progressive, prévisualisation locale strictement **loopback** (`http://127.0.0.1:*` / `http://localhost:*`) protégée par validation client et directive CSP `frame-src 'self' http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'`, plus compteur de blocs sur les cartes Canvas et dans l'Inspecteur.

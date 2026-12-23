@@ -6,9 +6,9 @@ use routeloom_model::{ObjectField, RelativePath, RlsPermissions};
 use routeloom_ports::{DiscoveredObject, DiscoveredRlsPolicy, ScanWarning, SqlScanOptions};
 
 use crate::security::{
-    confine_existing_path, confine_optional_relative_dir, humanize_identifier, is_denied_path,
-    is_excluded_path, is_sql_builtin_role, is_valid_role_candidate, read_confined_file,
-    to_forward_slash_rel,
+    confine_existing_path, confine_optional_relative_dir, contains_role_word, humanize_identifier,
+    is_denied_path, is_excluded_path, is_sql_builtin_role, is_valid_role_candidate,
+    read_confined_file, to_forward_slash_rel,
 };
 
 const INTERNAL_SCHEMAS: &[&str] = &[
@@ -709,7 +709,7 @@ fn handle_create_type(tokens: &[Token], source_file: &RelativePath, state: &mut 
     let Some((_schema, type_name, next_idx)) = parse_qualified_name(tokens, 0) else {
         return;
     };
-    if !type_name.to_ascii_lowercase().contains("role") {
+    if !contains_role_word(&type_name) {
         return;
     }
     let idx = next_idx;
@@ -735,7 +735,7 @@ fn handle_alter_type(tokens: &[Token], source_file: &RelativePath, state: &mut R
     let Some((_schema, type_name, mut idx)) = parse_qualified_name(tokens, 0) else {
         return;
     };
-    if !type_name.to_ascii_lowercase().contains("role") {
+    if !contains_role_word(&type_name) {
         return;
     }
     if !tokens.get(idx).is_some_and(|t| t.is_word("ADD"))

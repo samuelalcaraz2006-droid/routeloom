@@ -322,6 +322,49 @@ fn merges_sql_and_ts_roles_with_display_names() {
 }
 
 #[test]
+fn ignores_non_role_words_and_dto_type_literals() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path();
+
+    write_file(
+        root,
+        "supabase/migrations/001.sql",
+        "CREATE TYPE public.controle_status AS ENUM ('ok', 'ko');",
+    );
+    write_file(
+        root,
+        "src/lib/controle-3-voies.ts",
+        r"
+        export type ControleRole = { totalCents: number; lineItems: string[] };
+        export type ControleResult = 'matched' | 'mismatch';
+        ",
+    );
+    write_file(
+        root,
+        "src/lib/auth/roles.ts",
+        r"
+        export type MemberRole = 'owner' | 'member' | 'viewer';
+        export type RoleDto = { totalOrderCents: number; hasReceipt: boolean };
+        export const ROLE_RANK: Record<MemberRole, number> = {
+            owner: 3,
+            member: 2,
+            viewer: 1,
+        };
+        export const ROLE_META: Record<string, string> = {
+            shouldIgnoreMe: 'nope',
+        };
+        ",
+    );
+
+    let res = SqlDomainScanner
+        .scan_domain(root, &SqlScanOptions::default())
+        .expect("scan domain");
+
+    let roles: Vec<&str> = res.roles.iter().map(|r| r.role.as_str()).collect();
+    assert_eq!(roles, vec!["member", "owner", "viewer"]);
+}
+
+#[test]
 fn compute_rls_for_role_respects_app_and_sql_roles() {
     let policies = vec![
         SqlPolicySummary {

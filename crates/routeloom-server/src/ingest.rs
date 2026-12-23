@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::ServerError;
 
-const CARDS_PER_ROW: usize = 4;
+const CARDS_PER_ROW: usize = 6;
 const LAYOUT_DX: f64 = 310.0;
 const LAYOUT_DY: f64 = 200.0;
 const LAYOUT_ZONE_GAP: f64 = 150.0;

@@ -6,6 +6,7 @@ import {
   Plus,
   Save,
   Scale,
+  Search,
   ShieldCheck,
   Trash2,
   X,
@@ -116,6 +117,30 @@ export function RulesRlsView() {
 
   const [newObjName, setNewObjName] = useState("");
   const [newObjDescription, setNewObjDescription] = useState("");
+  const [searchObjects, setSearchObjects] = useState("");
+  const [onlyRlsDisabled, setOnlyRlsDisabled] = useState(false);
+
+  const filteredObjects = useMemo(() => {
+    const q = searchObjects.trim().toLowerCase();
+    return objects.filter((obj) => {
+      if (onlyRlsDisabled && obj.rls_enabled !== false) {
+        return false;
+      }
+      if (!q) {
+        return true;
+      }
+      return (
+        obj.name.toLowerCase().includes(q) ||
+        (obj.table_name ?? "").toLowerCase().includes(q) ||
+        obj.description.toLowerCase().includes(q)
+      );
+    });
+  }, [objects, searchObjects, onlyRlsDisabled]);
+
+  const rlsDisabledCount = useMemo(
+    () => objects.filter((o) => o.rls_enabled === false).length,
+    [objects],
+  );
 
   const securityDiagnostics = useMemo(
     () => (diagnostics?.items ?? []).filter((item) => SECURITY_CODES.has(item.code)),
@@ -290,6 +315,9 @@ export function RulesRlsView() {
           <div className="flex items-center gap-2">
             <Database className="h-4 w-4" style={{ color: "var(--text-med)" }} aria-hidden="true" />
             <h2 className="font-display text-sm font-semibold">Objets métier</h2>
+            <span className="tabular-nums text-[11px]" style={{ color: "var(--text-low)" }}>
+              {filteredObjects.length}/{objects.length}
+            </span>
           </div>
           <Button
             variant="secondary"
@@ -301,14 +329,74 @@ export function RulesRlsView() {
           </Button>
         </div>
 
+        {objects.length > 0 && (
+          <div
+            className="shrink-0 space-y-2 border-b px-3 py-2"
+            style={{ borderColor: "var(--outline-low)" }}
+          >
+            <label className="relative flex items-center">
+              <Search
+                className="pointer-events-none absolute left-2.5 h-3.5 w-3.5"
+                style={{ color: "var(--text-low)" }}
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={searchObjects}
+                onChange={(e) => setSearchObjects(e.target.value)}
+                placeholder="Rechercher une table…"
+                aria-label="Rechercher un objet métier"
+                className="w-full rounded-[8px] border py-1.5 pl-8 pr-2.5 text-xs outline-none"
+                style={{
+                  backgroundColor: "var(--surface-s1)",
+                  borderColor: "var(--outline-low)",
+                  color: "var(--text-high)",
+                }}
+              />
+            </label>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setOnlyRlsDisabled(false)}
+                aria-pressed={!onlyRlsDisabled}
+                className="rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors"
+                style={{
+                  backgroundColor: !onlyRlsDisabled ? "var(--brand-tint)" : "transparent",
+                  borderColor: !onlyRlsDisabled ? "var(--brand-border)" : "var(--outline-low)",
+                  color: !onlyRlsDisabled ? "var(--brand-text)" : "var(--text-med)",
+                }}
+              >
+                Tous ({objects.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setOnlyRlsDisabled((prev) => !prev)}
+                aria-pressed={onlyRlsDisabled}
+                className="rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors"
+                style={{
+                  backgroundColor: onlyRlsDisabled ? "var(--danger-tint)" : "transparent",
+                  borderColor: onlyRlsDisabled ? "var(--danger-border)" : "var(--outline-low)",
+                  color: onlyRlsDisabled ? "var(--danger-text)" : "var(--text-med)",
+                }}
+              >
+                RLS− ({rlsDisabledCount})
+              </button>
+            </div>
+          </div>
+        )}
+
         <ul className="flex-1 space-y-1 overflow-y-auto p-2.5">
           {objects.length === 0 ? (
             <li className="px-2 py-3 text-xs" style={{ color: "var(--text-med)" }}>
               Aucun objet métier défini. Déclarez vos entités (ex. Quote, Invoice) et leur matrice
               RLS par Persona.
             </li>
+          ) : filteredObjects.length === 0 ? (
+            <li className="px-2 py-3 text-xs" style={{ color: "var(--text-med)" }}>
+              Aucun objet ne correspond au filtre.
+            </li>
           ) : (
-            objects.map((obj) => {
+            filteredObjects.map((obj) => {
               const isSelected =
                 resolvedSelection?.kind === "object" && resolvedSelection.id === obj.id;
               const warnCount = warningsByEntityId[obj.id] ?? 0;
