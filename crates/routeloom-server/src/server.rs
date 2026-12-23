@@ -116,7 +116,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             security_middleware,
         ));
 
-    Router::new().nest("/api", api).with_state(state)
+    Router::new()
+        .nest("/api", api)
+        .fallback(crate::studio_assets::serve_studio_asset)
+        .with_state(state)
 }
 
 /// Binds strictly on `127.0.0.1`, writes `daemon.json` (`0600`), starts the debounced watcher,

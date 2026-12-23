@@ -1,0 +1,184 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { ReactFlowProvider } from "@xyflow/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CommandPalette } from "../components/CommandPalette";
+import { ProposalsDrawer } from "../components/ProposalsDrawer";
+import { SurfaceNode } from "../components/SurfaceNode";
+import { WelcomeView } from "../components/WelcomeView";
+import type { Surface } from "../generated";
+import { useStudioStore } from "../store/useStudioStore";
+
+const SAMPLE_SURFACE: Surface = {
+  id: "surf_01j9srf0000000000000000001",
+  title: "Liste des devis",
+  summary: "Vue principale des devis",
+  kind: "page",
+  fidelity: "live_mockup",
+  status: "existing",
+  code_binding: {
+    route_pattern: "/quotes",
+    entry_file: "src/app/(app)/quotes/page.tsx",
+    fingerprint: "abcd1234",
+    origin: "scanner-nextjs",
+    confidence: "exact",
+  },
+  states: {
+    normal: "covered",
+    empty: "missing",
+    loading: "covered",
+    error: "covered",
+    unauthorized: "missing",
+  },
+  edges: [],
+  validated_refs: {},
+  created_at: "2026-12-23T12:00:00Z",
+  updated_at: "2026-12-23T12:00:00Z",
+  rev_hash: "1234abcd",
+};
+
+describe("RouteLoom Studio components", () => {
+  beforeEach(() => {
+    useStudioStore.setState({
+      decisions: [],
+      surfaces: [SAMPLE_SURFACE],
+      statuses: {},
+      proposals: [],
+      activeTab: "canvas",
+      selectedId: null,
+      inspectorOpen: false,
+      proposalsOpen: false,
+      commandPaletteOpen: false,
+      blastRadius: null,
+      expandedSurfaceIds: {},
+      lastScanResult: null,
+      toast: null,
+      loading: false,
+      error: null,
+    });
+  });
+
+  it("renders WelcomeView deterministic 5-card Grill and triggers scan", async () => {
+    const createDecision = vi.fn().mockResolvedValue({
+      id: "dec_01j9dec0000000000000000001",
+      code: "DEC-001",
+      title: "Facturation calme",
+      status: "active",
+      statement: "Tiroir latéral pour éditer",
+      rationale: "",
+      alternatives_rejected: [],
+      depends_on: [],
+      origin: "human",
+      created_at: "2026-12-23T12:00:00Z",
+      updated_at: "2026-12-23T12:00:00Z",
+      rev_hash: "abcd1234",
+      validated_refs: {},
+    });
+    const createSurface = vi.fn().mockResolvedValue(SAMPLE_SURFACE);
+    const runScan = vi.fn().mockResolvedValue(null);
+
+    useStudioStore.setState({ createDecision, createSurface, runScan });
+
+    render(<WelcomeView />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Lancer le scan/i }));
+    expect(runScan).toHaveBeenCalledTimes(1);
+
+    for (let i = 0; i < 4; i += 1) {
+      fireEvent.click(screen.getByRole("button", { name: /Carte suivante/i }));
+    }
+    fireEvent.click(screen.getByRole("button", { name: /Créer DEC-001 et la Surface/i }));
+
+    await waitFor(() => {
+      expect(createDecision).toHaveBeenCalledTimes(1);
+      expect(createSurface).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("keeps all 5 state handles mounted on SurfaceNode and shows stale amber badge", () => {
+    const { container } = render(
+      <ReactFlowProvider>
+        <SurfaceNode
+          id={SAMPLE_SURFACE.id}
+          type="surface"
+          data={{
+            surface: SAMPLE_SURFACE,
+            isStale: true,
+            isImpacted: false,
+            isExpanded: false,
+            onToggleExpand: vi.fn(),
+            onSelect: vi.fn(),
+          }}
+          selected={false}
+          dragging={false}
+          zIndex={1}
+          selectable
+          deletable
+          draggable
+          isConnectable
+          positionAbsoluteX={0}
+          positionAbsoluteY={0}
+        />
+      </ReactFlowProvider>,
+    );
+
+    expect(screen.getByText("Liste des devis")).toBeInTheDocument();
+    expect(screen.getByText("À réconcilier")).toBeInTheDocument();
+    for (const key of ["normal", "empty", "loading", "error", "unauthorized"]) {
+      expect(container.querySelector(`[data-handleid="state:${key}"]`)).not.toBeNull();
+    }
+  });
+
+  it("supports keyboard triage (A accept, R reject) and stage in ProposalsDrawer", () => {
+    const acceptProposal = vi.fn().mockResolvedValue(undefined);
+    const rejectProposal = vi.fn().mockResolvedValue(undefined);
+    const stageProposal = vi.fn().mockResolvedValue(undefined);
+
+    useStudioStore.setState({
+      proposalsOpen: true,
+      acceptProposal,
+      rejectProposal,
+      stageProposal,
+      proposals: [
+        {
+          id: "prop_01j9prp0000000000000000001",
+          author: "mcp:agent",
+          lens: "ergonomics",
+          kind: "finding",
+          title: "Ajouter état vide guidé",
+          rationale: "Aide l'utilisateur à créer le premier devis.",
+          state: "pending",
+          created_at: "2026-12-23T12:00:00Z",
+          target_ref: { surface_id: SAMPLE_SURFACE.id },
+          patch: { op: "add_finding", message: "Ajouter un CTA." },
+          origin: "local",
+          relative_path: "local/proposals/prop_01j9prp0000000000000000001.toml",
+        },
+      ],
+    });
+
+    render(<ProposalsDrawer />);
+    expect(screen.getByText("Ajouter état vide guidé")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "a" });
+    expect(acceptProposal).toHaveBeenCalledWith("prop_01j9prp0000000000000000001");
+
+    fireEvent.keyDown(window, { key: "r" });
+    expect(rejectProposal).toHaveBeenCalledWith("prop_01j9prp0000000000000000001");
+
+    fireEvent.click(screen.getByRole("button", { name: /Promouvoir PR/i }));
+    expect(stageProposal).toHaveBeenCalledWith("prop_01j9prp0000000000000000001");
+  });
+
+  it("filters items in native CommandPalette dialog", () => {
+    const selectEntity = vi.fn();
+    useStudioStore.setState({ commandPaletteOpen: true, selectEntity });
+
+    render(<CommandPalette />);
+    const input = screen.getByPlaceholderText(/Rechercher une Surface/i);
+    fireEvent.change(input, { target: { value: "devis" } });
+
+    const btn = screen.getByRole("button", { name: /Liste des devis/i });
+    fireEvent.click(btn);
+    expect(selectEntity).toHaveBeenCalledWith(SAMPLE_SURFACE.id, true);
+  });
+});

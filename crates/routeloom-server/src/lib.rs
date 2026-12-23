@@ -6,6 +6,7 @@ pub mod routes;
 pub mod security;
 pub mod server;
 pub mod state;
+pub mod studio_assets;
 
 pub use daemon_info::{
     generate_session_token, read_daemon_info, write_daemon_info, DaemonInfo, DaemonInfoGuard,
