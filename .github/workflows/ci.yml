@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - staging
+      - main
+  push:
+    branches:
+      - staging
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    name: Repository hygiene & ADR checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify required governance files
+        run: |
+          for f in LICENSE README.md SECURITY.md CONTRIBUTING.md OPEN_CORE_PLEDGE.md CHANGELOG.md GLOSSARY.md; do
+            test -f "$f" || { echo "Missing required file: $f"; exit 1; }
+          done
+
+      - name: Check for leaked local machine paths
+        run: |
+          if grep -rnE --exclude-dir=.git --exclude='ci.yml' --exclude='CONTRIBUTING.md' --exclude='pull_request_template.md' '/(home|Users)/[A-Za-z0-9._-]+' .; then
+            echo "Detected hardcoded local machine path(s)!"
+            exit 1
+          fi
+
+      - name: Validate ADR filenames and status frontmatter
+        run: |
+          for adr in docs/adr/*.md; do
+            base="$(basename "$adr")"
+            if ! [[ "$base" =~ ^[0-9]{4}-[a-z0-9-]+\.md$ ]]; then
+              echo "Invalid ADR filename: $base"
+              exit 1
+            fi
+            if ! grep -qE '^status: (proposed|accepted|deprecated|superseded by ADR-[0-9]{4})$' "$adr"; then
+              echo "Missing or invalid status frontmatter in: $adr"
+              exit 1
+            fi
+          done
+
+  secrets:
+    name: Secret scanning (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Future jobs to enable in feat/v0.1-* once Cargo.toml and apps/studio exist:
+  # - rust: cargo fmt --check, cargo clippy --all-targets -- -D warnings, cargo test, cargo audit, cargo deny
+  # - studio: pnpm install --frozen-lockfile, pnpm typecheck, pnpm test, pnpm audit --frozen-lockfile

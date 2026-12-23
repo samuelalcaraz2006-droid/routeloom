@@ -1,0 +1,30 @@
+# Rust (note: Cargo.lock is intentionally committed for the binary workspace)
+/target/
+**/*.rs.bk
+
+# Node / Studio frontend
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# RouteLoom local runtime state (never commit)
+.routeloom/local/
+
+# Secrets & certificates (never commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*.swo
+*~
