@@ -7,4 +7,4 @@ import type { SurfaceStatus } from "./SurfaceStatus";
 /**
  * Entry for a Surface in the N1 macro context pack.
  */
-export type MacroSurfaceEntry = { id: SurfaceId, title: string, route_pattern: string | null, fidelity: Fidelity, status: SurfaceStatus, missing_states: Array<SurfaceStateKey>, stale: boolean, };
+export type MacroSurfaceEntry = { id: SurfaceId, title: string, route_pattern?: string, fidelity: Fidelity, status: SurfaceStatus, missing_states: Array<SurfaceStateKey>, stale: boolean, };

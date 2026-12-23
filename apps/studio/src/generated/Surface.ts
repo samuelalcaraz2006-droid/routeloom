@@ -15,4 +15,4 @@ import type { WireframeSpec } from "./WireframeSpec";
 /**
  * Full interaction container represented as one node on the RouteLoom canvas.
  */
-export type Surface = { id: SurfaceId, title: string, summary: string, kind: SurfaceKind, channel: OffAppChannel | null, fidelity: Fidelity, status: SurfaceStatus, archetype: SurfaceArchetype | null, code_binding: CodeBinding | null, states: SurfaceStates, edges: Array<SurfaceEdge>, wireframe: WireframeSpec | null, validated_refs: { [key in EntityId]?: RevHash }, created_at: string, updated_at: string, rev_hash: RevHash, };
+export type Surface = { id: SurfaceId, title: string, summary: string, kind: SurfaceKind, channel?: OffAppChannel, fidelity: Fidelity, status: SurfaceStatus, archetype?: SurfaceArchetype, code_binding?: CodeBinding, states: SurfaceStates, edges: Array<SurfaceEdge>, wireframe?: WireframeSpec, validated_refs: { [key in EntityId]?: RevHash }, created_at: string, updated_at: string, rev_hash: RevHash, };

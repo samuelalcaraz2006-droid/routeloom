@@ -34,6 +34,7 @@ pub struct CanvasNodeLayout {
     #[serde(default = "default_collapsed")]
     pub collapsed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub group: Option<String>,
 }
 

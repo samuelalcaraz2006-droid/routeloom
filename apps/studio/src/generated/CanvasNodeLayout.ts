@@ -3,4 +3,4 @@
 /**
  * Visual placement and collapse state for a single canvas node.
  */
-export type CanvasNodeLayout = { x: number, y: number, collapsed: boolean, group: string | null, };
+export type CanvasNodeLayout = { x: number, y: number, collapsed: boolean, group?: string, };

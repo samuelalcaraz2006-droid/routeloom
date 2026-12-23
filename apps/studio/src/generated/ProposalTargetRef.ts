@@ -5,4 +5,4 @@ import type { SurfaceId } from "./SurfaceId";
 /**
  * Target element(s) referenced by a Proposal.
  */
-export type ProposalTargetRef = { surface_id: SurfaceId | null, decision_id: DecisionId | null, };
+export type ProposalTargetRef = { surface_id?: SurfaceId, decision_id?: DecisionId, };

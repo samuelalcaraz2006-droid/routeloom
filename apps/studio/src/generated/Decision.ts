@@ -7,4 +7,4 @@ import type { RevHash } from "./RevHash";
 /**
  * Single-source authoritative product, ergonomics, or architecture decision.
  */
-export type Decision = { id: DecisionId, code: string, title: string, status: DecisionStatus, statement: string, rationale: string, alternatives_rejected: Array<string>, superseded_by: DecisionId | null, depends_on: Array<DecisionId>, origin: string, reviewed_by: string | null, created_at: string, updated_at: string, rev_hash: RevHash, validated_refs: { [key in EntityId]?: RevHash }, };
+export type Decision = { id: DecisionId, code: string, title: string, status: DecisionStatus, statement: string, rationale: string, alternatives_rejected: Array<string>, superseded_by?: DecisionId, depends_on: Array<DecisionId>, origin: string, reviewed_by?: string, created_at: string, updated_at: string, rev_hash: RevHash, validated_refs: { [key in EntityId]?: RevHash }, };

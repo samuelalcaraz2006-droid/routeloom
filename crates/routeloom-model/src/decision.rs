@@ -33,12 +33,14 @@ pub struct Decision {
     #[serde(default)]
     pub alternatives_rejected: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub superseded_by: Option<DecisionId>,
     #[serde(default)]
     pub depends_on: Vec<DecisionId>,
     #[serde(default = "default_origin")]
     pub origin: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub reviewed_by: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,

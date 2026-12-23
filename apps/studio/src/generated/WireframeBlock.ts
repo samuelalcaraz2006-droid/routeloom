@@ -4,4 +4,4 @@ import type { ReadingPriority } from "./ReadingPriority";
 /**
  * Low-fidelity semantic wireframe block (forward-compatible slot for V0.2).
  */
-export type WireframeBlock = { block_type: string, label: string, intent: string, priority: ReadingPriority, constraint: string | null, };
+export type WireframeBlock = { block_type: string, label: string, intent: string, priority: ReadingPriority, constraint?: string, };

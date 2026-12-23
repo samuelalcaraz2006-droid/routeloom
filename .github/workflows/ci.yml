@@ -29,7 +29,7 @@ jobs:
 
       - name: Check for leaked local machine paths
         run: |
-          if grep -rnE --exclude-dir=.git --exclude='ci.yml' --exclude='CONTRIBUTING.md' --exclude='pull_request_template.md' '/(home|Users)/[A-Za-z0-9._-]+' .; then
+          if grep -rnE --exclude-dir=.git --exclude-dir=target --exclude-dir=node_modules --exclude='ci.yml' --exclude='CONTRIBUTING.md' --exclude='pull_request_template.md' --exclude='Makefile' '/(home|Users)/[A-Za-z0-9._-]+' .; then
             echo "Detected hardcoded local machine path(s)!"
             exit 1
           fi
@@ -91,5 +91,26 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Future job to enable in feat/v0.1-studio-canvas once apps/studio/package.json exists:
-  # - studio: pnpm install --frozen-lockfile, pnpm typecheck, pnpm test, pnpm audit --frozen-lockfile
+  studio:
+    name: Studio TypeScript contract check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck generated contracts
+        run: pnpm --filter @routeloom/studio typecheck
+
+      # Lot 5 will add: pnpm test and pnpm audit --frozen-lockfile

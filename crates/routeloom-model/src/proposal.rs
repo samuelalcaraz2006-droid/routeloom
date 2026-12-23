@@ -44,8 +44,10 @@ pub enum ProposalState {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct ProposalTargetRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub surface_id: Option<SurfaceId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub decision_id: Option<DecisionId>,
 }
 
@@ -62,25 +64,32 @@ pub enum ProposalPatch {
         summary: String,
         kind: SurfaceKind,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         channel: Option<OffAppChannel>,
         #[serde(default)]
         fidelity: Fidelity,
         #[serde(default)]
         status: SurfaceStatus,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         archetype: Option<SurfaceArchetype>,
     },
     UpdateSurface {
         surface_id: SurfaceId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         summary: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         fidelity: Option<Fidelity>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         archetype: Option<SurfaceArchetype>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
         states: Option<SurfaceStates>,
     },
     CreateDecision {
@@ -116,6 +125,7 @@ pub struct Proposal {
     #[serde(default)]
     pub state: ProposalState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub rejection_reason: Option<String>,
     pub created_at: DateTime<Utc>,
     #[serde(default)]

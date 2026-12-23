@@ -13,6 +13,7 @@ pub struct MacroSurfaceEntry {
     pub id: SurfaceId,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub route_pattern: Option<String>,
     pub fidelity: Fidelity,
     pub status: SurfaceStatus,

@@ -9,4 +9,4 @@ import type { ProposalTargetRef } from "./ProposalTargetRef";
 /**
  * Quarantined suggestion emitted by an AI agent (`local/proposals/` or `staged-proposals/`).
  */
-export type Proposal = { id: ProposalId, author: string, lens: ProposalLens, kind: ProposalKind, title: string, rationale: string, state: ProposalState, rejection_reason: string | null, created_at: string, target_ref: ProposalTargetRef, patch: ProposalPatch, };
+export type Proposal = { id: ProposalId, author: string, lens: ProposalLens, kind: ProposalKind, title: string, rationale: string, state: ProposalState, rejection_reason?: string, created_at: string, target_ref: ProposalTargetRef, patch: ProposalPatch, };

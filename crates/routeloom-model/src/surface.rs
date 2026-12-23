@@ -145,12 +145,16 @@ pub struct SurfaceEdge {
     pub target_id: SurfaceId,
     pub kind: EdgeKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub trigger: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub from_state: Option<SurfaceStateKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub to_state: Option<SurfaceStateKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub preserves_context: Option<bool>,
 }
 
@@ -172,6 +176,7 @@ pub struct WireframeBlock {
     pub intent: String,
     pub priority: ReadingPriority,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub constraint: Option<String>,
 }
 
@@ -191,20 +196,24 @@ pub struct Surface {
     pub summary: String,
     pub kind: SurfaceKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub channel: Option<OffAppChannel>,
     #[serde(default)]
     pub fidelity: Fidelity,
     #[serde(default)]
     pub status: SurfaceStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub archetype: Option<SurfaceArchetype>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub code_binding: Option<CodeBinding>,
     #[serde(default)]
     pub states: SurfaceStates,
     #[serde(default)]
     pub edges: Vec<SurfaceEdge>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub wireframe: Option<WireframeSpec>,
     #[serde(default)]
     pub validated_refs: BTreeMap<EntityId, RevHash>,

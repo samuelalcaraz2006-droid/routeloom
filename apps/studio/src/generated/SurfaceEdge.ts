@@ -6,4 +6,4 @@ import type { SurfaceStateKey } from "./SurfaceStateKey";
 /**
  * Directed edge from a Surface to another Surface.
  */
-export type SurfaceEdge = { target_id: SurfaceId, kind: EdgeKind, trigger: string | null, from_state: SurfaceStateKey | null, to_state: SurfaceStateKey | null, preserves_context: boolean | null, };
+export type SurfaceEdge = { target_id: SurfaceId, kind: EdgeKind, trigger?: string, from_state?: SurfaceStateKey, to_state?: SurfaceStateKey, preserves_context?: boolean, };
