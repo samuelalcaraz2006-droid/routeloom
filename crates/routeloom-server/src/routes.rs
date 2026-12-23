@@ -9,18 +9,15 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::Json;
 use chrono::{DateTime, Utc};
 use rand::RngCore;
-use routeloom_graph::{DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET};
+use routeloom_graph::{CompileOptions, DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET};
 use routeloom_model::{
     BusinessRule, CanvasLayout, CompiledBundle, DaemonEvent, Decision, DecisionId, DecisionStatus,
-    DomainObject, EntityId, Fidelity, ObjectId, Persona, PersonaId, Proposal, ProposalId,
-    ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef, RevHash, RuleId,
-    Scenario, ScenarioId, Surface, SurfaceId, SurfaceKind, SurfaceStatus, TrackerLink,
-    TrackerProvider, TrackerTicketStatus, SCHEMA_VERSION,
+    DomainObject, EntityId, ErrorCost, Fidelity, ObjectId, Persona, PersonaId, Proposal,
+    ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
+    RevHash, RuleId, Scenario, ScenarioId, Surface, SurfaceId, SurfaceKind, SurfaceStatus,
+    TechComfort, TrackerLink, TrackerProvider, TrackerTicketStatus, UsageFrequency, SCHEMA_VERSION,
 };
-use routeloom_ports::{
-    compute_scan_diff, DefaultTrackerExporter, ScanOptions, ScannerPort, TrackerPort,
-};
-use routeloom_scanner_nextjs::NextjsScanner;
+use routeloom_ports::{DefaultTrackerExporter, TrackerPort};
 use routeloom_store::ProposalOrigin;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -29,6 +26,18 @@ use tokio_stream::{self, StreamExt};
 
 use crate::error::ServerError;
 use crate::state::{event_name, event_seq, AppState};
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ScanQuery {
+    #[serde(default)]
+    pub apply: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct CompileQuery {
+    #[serde(default)]
+    pub only_gaps: bool,
+}
 
 #[derive(Debug, Deserialize)]
 pub struct CheckQuery {
@@ -159,25 +168,45 @@ pub async fn get_graph(State(state): State<Arc<AppState>>) -> Result<Json<Value>
     })))
 }
 
-pub async fn post_scan(State(state): State<Arc<AppState>>) -> Result<Json<Value>, ServerError> {
-    let (options, existing_surfaces) = {
+pub async fn post_scan(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<ScanQuery>,
+) -> Result<Json<Value>, ServerError> {
+    let snapshot = {
         let guard = read_graph(&state)?;
-        (
-            ScanOptions::from(&guard.snapshot().manifest.scanners.nextjs),
-            guard.surfaces().clone(),
-        )
+        guard.snapshot().clone()
     };
-    let scan = NextjsScanner.scan(state.store.repo_root(), &options)?;
-    let diff = compute_scan_diff(&existing_surfaces, &scan);
+    let (scan, diff, sql_scan, apply_summary) =
+        crate::ingest::run_full_ingestion(&state.store, &snapshot, query.apply)?;
     let discovered_count = scan.surfaces.len();
     state.emit_event(|seq| DaemonEvent::ScanCompleted {
         seq,
         discovered_count,
     });
 
+    if query.apply {
+        state.reload_graph()?;
+        if apply_summary
+            .as_ref()
+            .is_some_and(|summary| summary.layout_placed > 0)
+        {
+            state.emit_event(|seq| DaemonEvent::LayoutUpdated { seq });
+        }
+        state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+        return Ok(Json(json!({
+            "scan": scan,
+            "diff": diff,
+            "applied": true,
+            "sql_scan": sql_scan,
+            "apply_summary": apply_summary,
+        })));
+    }
+
     Ok(Json(json!({
         "scan": scan,
         "diff": diff,
+        "applied": false,
+        "sql_scan": sql_scan,
     })))
 }
 
@@ -421,6 +450,7 @@ pub async fn create_persona(
     Json(mut persona): Json<Persona>,
 ) -> Result<Json<Persona>, ServerError> {
     state.store.save_persona(&mut persona)?;
+    crate::ingest::hydrate_objects_for_persona(&state.store, &persona)?;
     state.reload_graph()?;
     state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
     Ok(Json(persona))
@@ -588,6 +618,17 @@ pub async fn update_object(
             object.id
         )));
     }
+    if let Some(existing) = read_graph(&state)?.objects().get(&id).cloned() {
+        if object.table_name.is_none() {
+            object.table_name = existing.table_name;
+        }
+        if object.rls_enabled.is_none() {
+            object.rls_enabled = existing.rls_enabled;
+        }
+        if object.raw_policies.is_empty() && !existing.raw_policies.is_empty() {
+            object.raw_policies = existing.raw_policies;
+        }
+    }
     object.updated_at = Utc::now();
     state.store.save_object(&mut object)?;
     state.reload_graph()?;
@@ -737,9 +778,14 @@ pub async fn delete_tracker_link(
 
 pub async fn get_compile(
     State(state): State<Arc<AppState>>,
+    Query(query): Query<CompileQuery>,
 ) -> Result<Json<CompiledBundle>, ServerError> {
     let guard = read_graph(&state)?;
-    Ok(Json(guard.compile_product_spec()))
+    Ok(Json(guard.compile_product_spec_with_options(
+        CompileOptions {
+            only_gaps: query.only_gaps,
+        },
+    )))
 }
 
 pub async fn post_export_linear(
@@ -972,6 +1018,13 @@ pub async fn get_entity_pack(
     Ok(Json(serde_json::to_value(pack)?))
 }
 
+pub async fn get_ingestion_pack(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Value>, ServerError> {
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.build_ingestion_pack()))
+}
+
 pub async fn get_events(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -1069,6 +1122,30 @@ fn validate_patch_payload(patch: &ProposalPatch) -> Result<(), ServerError> {
                 "decision code, title, and statement cannot be empty".to_owned(),
             ))
         }
+        ProposalPatch::CreatePersona { name, role, .. }
+            if name.trim().is_empty() || role.trim().is_empty() =>
+        {
+            Err(ServerError::BadRequest(
+                "persona name and role cannot be empty".to_owned(),
+            ))
+        }
+        ProposalPatch::CreateBusinessRule {
+            code,
+            title,
+            statement,
+            ..
+        } if code.trim().is_empty() || title.trim().is_empty() || statement.trim().is_empty() => {
+            Err(ServerError::BadRequest(
+                "business rule code, title, and statement cannot be empty".to_owned(),
+            ))
+        }
+        ProposalPatch::CreateScenario { code, title, .. }
+            if code.trim().is_empty() || title.trim().is_empty() =>
+        {
+            Err(ServerError::BadRequest(
+                "scenario code and title cannot be empty".to_owned(),
+            ))
+        }
         _ => Ok(()),
     }
 }
@@ -1104,7 +1181,91 @@ fn apply_proposal_patch(state: &AppState, patch: &ProposalPatch) -> Result<(), S
         ProposalPatch::ReconcileSurface { surface_id, .. } => {
             reconcile_surface_refs(state, surface_id, now).map(|_| ())
         }
+        ProposalPatch::CreatePersona { .. } => {
+            apply_create_persona_patch(state, patch, now, placeholder)
+        }
+        ProposalPatch::CreateBusinessRule {
+            code,
+            title,
+            statement,
+            severity,
+            object_id,
+            surface_ids,
+        } => {
+            let mut rule = BusinessRule {
+                id: RuleId::generate(),
+                code: code.clone(),
+                title: title.clone(),
+                statement: statement.clone(),
+                severity: *severity,
+                object_id: object_id.clone(),
+                created_at: now,
+                updated_at: now,
+                rev_hash: placeholder,
+                surface_ids: surface_ids.clone(),
+                validated_refs: BTreeMap::new(),
+            };
+            state.store.save_rule(&mut rule)?;
+            Ok(())
+        }
+        ProposalPatch::CreateScenario {
+            code,
+            title,
+            goal,
+            persona_id,
+            steps,
+        } => {
+            let mut scenario = Scenario {
+                id: ScenarioId::generate(),
+                code: code.clone(),
+                title: title.clone(),
+                goal: goal.clone(),
+                persona_id: persona_id.clone(),
+                created_at: now,
+                updated_at: now,
+                rev_hash: placeholder,
+                steps: steps.clone(),
+                validated_refs: BTreeMap::new(),
+            };
+            state.store.save_scenario(&mut scenario)?;
+            Ok(())
+        }
     }
+}
+
+fn apply_create_persona_patch(
+    state: &AppState,
+    patch: &ProposalPatch,
+    now: chrono::DateTime<Utc>,
+    placeholder: RevHash,
+) -> Result<(), ServerError> {
+    let ProposalPatch::CreatePersona {
+        name,
+        role,
+        plan,
+        context,
+    } = patch
+    else {
+        return Ok(());
+    };
+    let mut persona = Persona {
+        id: PersonaId::generate(),
+        name: name.clone(),
+        role: role.clone(),
+        plan: plan.clone(),
+        context: context.clone(),
+        frequency: UsageFrequency::default(),
+        tech_comfort: TechComfort::default(),
+        error_cost: ErrorCost::default(),
+        created_at: now,
+        updated_at: now,
+        rev_hash: placeholder,
+        surface_access: BTreeMap::new(),
+        validated_refs: BTreeMap::new(),
+    };
+    state.store.save_persona(&mut persona)?;
+    crate::ingest::hydrate_objects_for_persona(&state.store, &persona)?;
+    Ok(())
 }
 
 fn apply_create_surface_patch(
@@ -1142,6 +1303,9 @@ fn apply_create_surface_patch(
             *status
         },
         archetype: *archetype,
+        zone: None,
+        external_entry: false,
+        object_refs: Vec::new(),
         code_binding: None,
         states: routeloom_model::SurfaceStates::default(),
         edges: Vec::new(),

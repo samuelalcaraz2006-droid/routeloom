@@ -30,10 +30,10 @@ pub use ids::{
 };
 pub use layout::{CanvasLayout, CanvasNodeLayout};
 pub use manifest::{
-    AiConfig, Manifest, McpDefaultMode, NetworkPolicy, NextjsScannerConfig, ProjectMeta,
-    ScannersConfig, SecurityConfig, TrackersConfig,
+    AiConfig, BackendScannerConfig, Manifest, McpDefaultMode, NetworkPolicy, NextjsScannerConfig,
+    ProjectMeta, ScannersConfig, SecurityConfig, SqlScannerConfig, TrackersConfig,
 };
-pub use object::{DomainObject, ObjectField, RlsPermissions};
+pub use object::{DomainObject, ObjectField, RlsPermissions, SqlPolicySummary};
 pub use persona::{ErrorCost, Persona, PersonaAccessLevel, TechComfort, UsageFrequency};
 pub use proposal::{
     Proposal, ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,

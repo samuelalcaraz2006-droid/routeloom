@@ -1,11 +1,18 @@
 //! Read-only static Next.js App Router scanner implementing [`routeloom_ports::ScannerPort`].
 
 pub mod ast;
+pub mod backend;
+pub mod middleware;
 pub mod resolver;
 pub mod routes;
 pub mod scanner;
 pub mod security;
 
-pub use routes::{dir_to_route_pattern, route_pattern_to_title};
+pub use backend::{scan_api_endpoints, scan_email_surfaces, DiscoveredApiEndpoint};
+pub use middleware::MiddlewareAuthInfo;
+pub use routes::{
+    dir_to_route_pattern, extract_zone, is_auth_route, is_external_entry_route,
+    is_static_public_route, route_pattern_to_title,
+};
 pub use scanner::NextjsScanner;
 pub use security::is_denied_path;

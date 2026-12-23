@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "DomainObject",
-  "description": "Canonical data entity owned by the product along with its RLS matrix and endpoints.\n\nScalar fields and primitive arrays (`endpoints`) precede array-of-tables (`fields`) and map tables (`rls_matrix`, `validated_refs`) so TOML serialization never triggers `ValueAfterTable`.",
+  "description": "Canonical data entity owned by the product along with its RLS matrix and endpoints.\n\nScalar fields and primitive arrays (`endpoints`) precede array-of-tables (`fields`, `raw_policies`) and map tables (`rls_matrix`, `validated_refs`) so TOML serialization never triggers `ValueAfterTable`.",
   "type": "object",
   "required": [
     "created_at",
@@ -39,8 +39,20 @@
     "name": {
       "type": "string"
     },
+    "raw_policies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/SqlPolicySummary"
+      }
+    },
     "rev_hash": {
       "$ref": "#/definitions/RevHash"
+    },
+    "rls_enabled": {
+      "type": [
+        "boolean",
+        "null"
+      ]
     },
     "rls_matrix": {
       "default": {},
@@ -48,6 +60,12 @@
       "additionalProperties": {
         "$ref": "#/definitions/RlsPermissions"
       }
+    },
+    "table_name": {
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "updated_at": {
       "type": "string",
@@ -113,6 +131,36 @@
         "update": {
           "default": false,
           "type": "boolean"
+        }
+      }
+    },
+    "SqlPolicySummary": {
+      "description": "Summary of a raw SQL RLS policy discovered by static migration replay.\n\nScalar/primitive-array fields precede struct/table fields for TOML safety.",
+      "type": "object",
+      "required": [
+        "commands",
+        "name"
+      ],
+      "properties": {
+        "app_roles": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "commands": {
+          "$ref": "#/definitions/RlsPermissions"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sql_roles": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     }

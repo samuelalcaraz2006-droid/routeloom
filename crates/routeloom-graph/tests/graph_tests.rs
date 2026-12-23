@@ -2,16 +2,20 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use chrono::{TimeZone, Utc};
-use routeloom_graph::{DiagnosticScope, GraphError, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET};
+use routeloom_graph::{
+    CompileOptions, DiagnosticScope, GraphError, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET,
+    DEFAULT_INGESTION_PACK_BUDGET,
+};
 use routeloom_model::{
-    BusinessRule, CanvasLayout, CanvasNodeLayout, Decision, DecisionId, DecisionStatus,
-    DiagnosticCode, DiagnosticSeverity, DomainObject, EdgeKind, EntityId, ErrorCost, Fidelity,
-    ObjectField, ObjectId, Persona, PersonaAccessLevel, PersonaId, Proposal, ProposalId,
-    ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef, RevHash,
-    RlsPermissions, RuleId, RuleSeverity, Scenario, ScenarioId, ScenarioStep, StaleReason,
-    StaleStatus, StateCoverage, Surface, SurfaceEdge, SurfaceId, SurfaceKind, SurfaceStateKey,
-    SurfaceStates, SurfaceStatus, TechComfort, TrackerLink, TrackerLinksFile, TrackerProvider,
-    TrackerTicketStatus, UsageFrequency,
+    BindingConfidence, BindingOrigin, BusinessRule, CanvasLayout, CanvasNodeLayout, CodeBinding,
+    Decision, DecisionId, DecisionStatus, DiagnosticCode, DiagnosticSeverity, DomainObject,
+    EdgeKind, EntityId, ErrorCost, Fidelity, ObjectField, ObjectId, OffAppChannel, Persona,
+    PersonaAccessLevel, PersonaId, Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch,
+    ProposalState, ProposalTargetRef, RelativePath, RevHash, RlsPermissions, RuleId, RuleSeverity,
+    Scenario, ScenarioId, ScenarioStep, StaleReason, StaleStatus, StateCoverage, Surface,
+    SurfaceEdge, SurfaceId, SurfaceKind, SurfaceStateKey, SurfaceStates, SurfaceStatus,
+    TechComfort, TrackerLink, TrackerLinksFile, TrackerProvider, TrackerTicketStatus,
+    UsageFrequency,
 };
 use routeloom_store::RepoStore;
 use tempfile::TempDir;
@@ -54,6 +58,9 @@ fn make_surface(id: &str, title: &str) -> Surface {
         fidelity: Fidelity::LiveMockup,
         status: SurfaceStatus::Existing,
         archetype: None,
+        zone: None,
+        external_entry: false,
+        object_refs: Vec::new(),
         code_binding: None,
         states: SurfaceStates::default(),
         edges: Vec::new(),
@@ -697,6 +704,8 @@ fn build_security_fixture(store: &RepoStore) -> (Decision, Surface, DomainObject
             .unwrap(),
         name: "Quote".to_owned(),
         description: "Devis client".to_owned(),
+        table_name: None,
+        rls_enabled: None,
         created_at: ts(),
         updated_at: ts(),
         rev_hash: "00000000".parse().unwrap(),
@@ -710,6 +719,7 @@ fn build_security_fixture(store: &RepoStore) -> (Decision, Surface, DomainObject
             required: true,
             notes: "Positif".to_owned(),
         }],
+        raw_policies: Vec::new(),
         rls_matrix: BTreeMap::from([
             (
                 guest.id.clone(),
@@ -749,11 +759,14 @@ fn build_security_fixture(store: &RepoStore) -> (Decision, Surface, DomainObject
             .unwrap(),
         name: "Invoice".to_owned(),
         description: "Facture sans RLS".to_owned(),
+        table_name: None,
+        rls_enabled: None,
         created_at: ts(),
         updated_at: ts(),
         rev_hash: "00000000".parse().unwrap(),
         endpoints: Vec::new(),
         fields: Vec::new(),
+        raw_policies: Vec::new(),
         rls_matrix: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
     };
@@ -1015,4 +1028,444 @@ fn assert_rule_object_packs_and_compiler(
             "missing compiled ticket layer `{expected_layer}`"
         );
     }
+}
+
+#[test]
+fn external_entry_and_off_app_skip_orphan_surface_and_na_state_is_not_missing() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = RepoStore::new(dir.path());
+    store.init("demo-saas", "Orphan rules").expect("init");
+
+    let mut isolated = make_surface("surf_01j9srf0000000000000000101", "Isolated Page");
+    let mut entry = make_surface("surf_01j9srf0000000000000000102", "Marketing Landing");
+    entry.external_entry = true;
+    let mut email = make_surface("surf_01j9srf0000000000000000103", "Welcome Email");
+    email.kind = SurfaceKind::OffApp;
+    email.channel = Some(OffAppChannel::Email);
+    email.states = SurfaceStates {
+        normal: StateCoverage::Covered,
+        empty: StateCoverage::Na,
+        loading: StateCoverage::Na,
+        error: StateCoverage::Covered,
+        unauthorized: StateCoverage::Na,
+    };
+
+    for s in [&mut isolated, &mut entry, &mut email] {
+        store.save_surface(s).expect("save surface");
+    }
+
+    let graph = ProductGraph::from_snapshot(store.load_snapshot().expect("snapshot"));
+    let ergo = graph.run_diagnostics(DiagnosticScope::Ergonomics);
+    let orphans: Vec<_> = ergo
+        .items
+        .iter()
+        .filter(|i| i.code == DiagnosticCode::OrphanSurface)
+        .filter_map(|i| i.entity_id.as_ref())
+        .collect();
+
+    assert_eq!(orphans, vec![&EntityId::from(isolated.id)]);
+    assert_eq!(routeloom_graph::missing_states_for(&email), []);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn direct_object_refs_trigger_rls_ui_asymmetry_and_disabled_rls_warns_without_personas() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = RepoStore::new(dir.path());
+    store.init("demo-saas", "Direct refs").expect("init");
+
+    // Disabled RLS warns even when zero personas exist.
+    let mut disabled_obj = DomainObject {
+        id: "obj_01j90bj0000000000000000101"
+            .parse::<ObjectId>()
+            .unwrap(),
+        name: "AuditLog".to_owned(),
+        description: "No SQL RLS".to_owned(),
+        table_name: Some("audit_logs".to_owned()),
+        rls_enabled: Some(false),
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        endpoints: Vec::new(),
+        fields: Vec::new(),
+        raw_policies: Vec::new(),
+        rls_matrix: BTreeMap::new(),
+        validated_refs: BTreeMap::new(),
+    };
+    store.save_object(&mut disabled_obj).expect("save disabled");
+    let g_no_personas = ProductGraph::from_snapshot(store.load_snapshot().expect("snapshot"));
+    let sec_no_personas = g_no_personas.run_diagnostics(DiagnosticScope::Security);
+    assert!(sec_no_personas
+        .items
+        .iter()
+        .any(|i| i.code == DiagnosticCode::ObjectMissingRls
+            && i.entity_id.as_ref() == Some(&EntityId::from(disabled_obj.id.clone()))));
+
+    // Add persona + protected object linked directly via surface.object_refs (no BusinessRule).
+    let mut guest = Persona {
+        id: "pers_01j9prs0000000000000000101"
+            .parse::<PersonaId>()
+            .unwrap(),
+        name: "Guest".to_owned(),
+        role: "guest".to_owned(),
+        plan: "free".to_owned(),
+        context: String::new(),
+        frequency: UsageFrequency::Occasional,
+        tech_comfort: TechComfort::Low,
+        error_cost: ErrorCost::Low,
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_access: BTreeMap::new(),
+        validated_refs: BTreeMap::new(),
+    };
+    let mut blocked_mgr = guest.clone();
+    blocked_mgr.id = "pers_01j9prs0000000000000000102"
+        .parse::<PersonaId>()
+        .unwrap();
+    blocked_mgr.name = "Manager".to_owned();
+    blocked_mgr.role = "manager".to_owned();
+
+    let mut protected_obj = DomainObject {
+        id: "obj_01j90bj0000000000000000102"
+            .parse::<ObjectId>()
+            .unwrap(),
+        name: "Order".to_owned(),
+        description: "Orders".to_owned(),
+        table_name: Some("orders".to_owned()),
+        rls_enabled: Some(true),
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        endpoints: Vec::new(),
+        fields: Vec::new(),
+        raw_policies: Vec::new(),
+        rls_matrix: BTreeMap::from([
+            (guest.id.clone(), RlsPermissions::default()),
+            (
+                blocked_mgr.id.clone(),
+                RlsPermissions {
+                    read: true,
+                    create: false,
+                    update: true,
+                    delete: false,
+                },
+            ),
+        ]),
+        validated_refs: BTreeMap::new(),
+    };
+    store.save_object(&mut protected_obj).expect("save order");
+
+    let mut surf = make_surface("surf_01j9srf0000000000000000104", "Orders Page");
+    surf.object_refs.push(protected_obj.id.clone());
+    store.save_surface(&mut surf).expect("save orders surface");
+
+    blocked_mgr
+        .surface_access
+        .insert(surf.id.clone(), PersonaAccessLevel::Blocked);
+    store.save_persona(&mut guest).expect("save guest");
+    store.save_persona(&mut blocked_mgr).expect("save mgr");
+
+    // Also add a BusinessRule linking the same (surface, object) to verify deduplication.
+    let mut rule = BusinessRule {
+        id: "rm_01j9rm00000000000000000101".parse::<RuleId>().unwrap(),
+        code: "RM-101".to_owned(),
+        title: "Orders rule".to_owned(),
+        statement: "Protected by RLS.".to_owned(),
+        severity: RuleSeverity::Must,
+        object_id: Some(protected_obj.id.clone()),
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_ids: vec![surf.id.clone()],
+        validated_refs: BTreeMap::new(),
+    };
+    store.save_rule(&mut rule).expect("save rule");
+
+    let graph = ProductGraph::from_snapshot(store.load_snapshot().expect("snapshot"));
+    let sec = graph.run_diagnostics(DiagnosticScope::Security);
+    let asymmetries: Vec<_> = sec
+        .items
+        .iter()
+        .filter(|i| i.code == DiagnosticCode::RlsUiAsymmetry)
+        .collect();
+    assert_eq!(asymmetries.len(), 2, "must deduplicate rule + object_refs");
+
+    // Remove the rule -> direct object_refs alone still detects both asymmetries.
+    let _ = fs::remove_file(
+        dir.path()
+            .join(".routeloom/rules/rm_01j9rm00000000000000000101.toml"),
+    );
+    let graph_no_rule = ProductGraph::from_snapshot(store.load_snapshot().expect("snapshot"));
+    let sec_no_rule = graph_no_rule.run_diagnostics(DiagnosticScope::Security);
+    let asymmetries_direct: Vec<_> = sec_no_rule
+        .items
+        .iter()
+        .filter(|i| i.code == DiagnosticCode::RlsUiAsymmetry)
+        .collect();
+    assert_eq!(asymmetries_direct.len(), 2);
+
+    // Exactly one ObjectMissingRls for disabled_obj (no double emission).
+    let missing_rls: Vec<_> = sec_no_rule
+        .items
+        .iter()
+        .filter(|i| i.code == DiagnosticCode::ObjectMissingRls)
+        .collect();
+    assert_eq!(missing_rls.len(), 1);
+}
+
+#[test]
+fn ingestion_pack_shape_and_token_budget_hold_for_large_graphs() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = RepoStore::new(dir.path());
+    store.init("demo-saas", "Ingestion pack").expect("init");
+
+    for idx in 0..35_u32 {
+        let mut s = make_surface(
+            &format!("surf_01j9srf000000000000000{idx:04}"),
+            &format!("Route {idx}"),
+        );
+        s.summary = format!("Discovered route /app/item-{idx}");
+        s.zone = Some(if idx % 2 == 0 {
+            "billing".to_owned()
+        } else {
+            "crm".to_owned()
+        });
+        s.code_binding = Some(CodeBinding {
+            route_pattern: format!("/app/item-{idx}"),
+            entry_file: format!("app/item-{idx}/page.tsx")
+                .parse::<RelativePath>()
+                .unwrap(),
+            fingerprint: "abc".to_owned(),
+            origin: BindingOrigin::ScannerNextjs,
+            confidence: BindingConfidence::Exact,
+        });
+        store.save_surface(&mut s).expect("save surface");
+    }
+
+    for idx in 0..40_u32 {
+        let mut obj = DomainObject {
+            id: format!("obj_01j90bj000000000000000{idx:04}")
+                .parse::<ObjectId>()
+                .unwrap(),
+            name: format!("Entity{idx}"),
+            description: "Table".to_owned(),
+            table_name: Some(format!("entities_{idx}")),
+            rls_enabled: Some(idx % 5 != 0),
+            created_at: ts(),
+            updated_at: ts(),
+            rev_hash: "00000000".parse().unwrap(),
+            endpoints: Vec::new(),
+            fields: Vec::new(),
+            raw_policies: Vec::new(),
+            rls_matrix: BTreeMap::new(),
+            validated_refs: BTreeMap::new(),
+        };
+        store.save_object(&mut obj).expect("save obj");
+    }
+
+    let draft = Proposal {
+        id: "prop_01j9prp0000000000000000201"
+            .parse::<ProposalId>()
+            .unwrap(),
+        author: "mcp:agent".to_owned(),
+        lens: ProposalLens::Explorer,
+        kind: ProposalKind::PersonaDraft,
+        title: "Draft persona".to_owned(),
+        rationale: "Onboarding".to_owned(),
+        state: ProposalState::Pending,
+        rejection_reason: None,
+        created_at: ts(),
+        target_ref: ProposalTargetRef::default(),
+        patch: ProposalPatch::CreatePersona {
+            name: "Admin".to_owned(),
+            role: "admin".to_owned(),
+            plan: "pro".to_owned(),
+            context: "Owner".to_owned(),
+        },
+    };
+    store.save_local_proposal(&draft).expect("save draft");
+
+    let graph = ProductGraph::from_snapshot(store.load_snapshot().expect("snapshot"));
+    let pack = graph.build_ingestion_pack();
+
+    assert_eq!(pack["total_objects"], 40);
+    assert_eq!(pack["objects_missing_rls_count"], 40);
+    assert_eq!(pack["pending_persona_drafts"], 1);
+    assert!(pack["zones"].as_array().expect("zones").len() >= 2);
+    assert!(
+        pack["surfaces_without_intent"]
+            .as_array()
+            .expect("surfaces_without_intent")
+            .len()
+            <= 20
+    );
+    assert!(pack["instructions"]
+        .as_str()
+        .expect("instructions")
+        .contains("propose_change"));
+    let est = pack["estimated_tokens"].as_u64().expect("estimated_tokens");
+    assert!(
+        est > 0 && est <= DEFAULT_INGESTION_PACK_BUDGET as u64,
+        "ingestion pack exceeded budget: {est}"
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn compile_only_gaps_filters_completed_entities_and_groups_milestone_2_by_zone() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = RepoStore::new(dir.path());
+    store.init("demo-saas", "Only gaps").expect("init");
+
+    let mut admin = Persona {
+        id: "pers_01j9prs0000000000000000301"
+            .parse::<PersonaId>()
+            .unwrap(),
+        name: "Admin".to_owned(),
+        role: "admin".to_owned(),
+        plan: "pro".to_owned(),
+        context: String::new(),
+        frequency: UsageFrequency::Daily,
+        tech_comfort: TechComfort::High,
+        error_cost: ErrorCost::Low,
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_access: BTreeMap::new(),
+        validated_refs: BTreeMap::new(),
+    };
+    store.save_persona(&mut admin).expect("save admin");
+
+    let mut done_obj = DomainObject {
+        id: "obj_01j90bj0000000000000000301"
+            .parse::<ObjectId>()
+            .unwrap(),
+        name: "ProtectedObject".to_owned(),
+        description: "Has RLS".to_owned(),
+        table_name: Some("protected_items".to_owned()),
+        rls_enabled: Some(true),
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        endpoints: Vec::new(),
+        fields: Vec::new(),
+        raw_policies: Vec::new(),
+        rls_matrix: BTreeMap::from([(
+            admin.id.clone(),
+            RlsPermissions {
+                read: true,
+                create: true,
+                update: true,
+                delete: true,
+            },
+        )]),
+        validated_refs: BTreeMap::new(),
+    };
+    let mut gap_obj = DomainObject {
+        id: "obj_01j90bj0000000000000000302"
+            .parse::<ObjectId>()
+            .unwrap(),
+        name: "UnprotectedObject".to_owned(),
+        description: "Missing RLS".to_owned(),
+        table_name: Some("open_items".to_owned()),
+        rls_enabled: Some(false),
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        endpoints: Vec::new(),
+        fields: Vec::new(),
+        raw_policies: Vec::new(),
+        rls_matrix: BTreeMap::new(),
+        validated_refs: BTreeMap::new(),
+    };
+    store.save_object(&mut done_obj).expect("save done_obj");
+    store.save_object(&mut gap_obj).expect("save gap_obj");
+
+    let mut complete_surf = make_surface("surf_01j9srf0000000000000000301", "Complete Screen");
+    complete_surf.zone = Some("billing".to_owned());
+    complete_surf.external_entry = true;
+    complete_surf.states = SurfaceStates {
+        normal: StateCoverage::Covered,
+        empty: StateCoverage::Covered,
+        loading: StateCoverage::Covered,
+        error: StateCoverage::Covered,
+        unauthorized: StateCoverage::Na,
+    };
+
+    let mut missing_state_surf = make_surface("surf_01j9srf0000000000000000302", "Billing Gaps");
+    missing_state_surf.zone = Some("billing".to_owned());
+    missing_state_surf.external_entry = true;
+    missing_state_surf.states.normal = StateCoverage::Covered;
+
+    let mut ghost_surf = make_surface("surf_01j9srf0000000000000000303", "Future Screen");
+    ghost_surf.status = SurfaceStatus::Ghost;
+    ghost_surf.external_entry = true;
+
+    for s in [&mut complete_surf, &mut missing_state_surf, &mut ghost_surf] {
+        store.save_surface(s).expect("save surface");
+    }
+
+    let graph = ProductGraph::from_snapshot(store.load_snapshot().expect("snapshot"));
+    let full = graph.compile_product_spec();
+    let gaps = graph.compile_product_spec_with_options(CompileOptions { only_gaps: true });
+
+    assert!(full
+        .tickets
+        .iter()
+        .any(|t| t.title.contains("Complete Screen")));
+    assert!(full
+        .tickets
+        .iter()
+        .any(|t| t.title.contains("ProtectedObject")));
+
+    assert!(!gaps
+        .tickets
+        .iter()
+        .any(|t| t.title.contains("Complete Screen")));
+    assert!(!gaps
+        .tickets
+        .iter()
+        .any(|t| t.title.contains("ProtectedObject")));
+    assert!(gaps
+        .tickets
+        .iter()
+        .any(|t| t.title.contains("Billing Gaps")));
+    assert!(gaps
+        .tickets
+        .iter()
+        .any(|t| t.title.contains("Future Screen")));
+    assert!(gaps
+        .tickets
+        .iter()
+        .any(|t| t.title.contains("UnprotectedObject")));
+
+    let billing_ticket = gaps
+        .tickets
+        .iter()
+        .find(|t| t.title.contains("Billing Gaps"))
+        .expect("billing ticket");
+    assert!(billing_ticket.labels.contains(&"zone:billing".to_owned()));
+
+    let future_ticket = gaps
+        .tickets
+        .iter()
+        .find(|t| t.title.contains("Future Screen"))
+        .expect("future ticket");
+    assert!(!future_ticket.labels.iter().any(|l| l.starts_with("zone:")));
+
+    assert!(gaps.roadmap_markdown.contains("### Zone : Non classé"));
+    assert!(gaps.roadmap_markdown.contains("### Zone : billing"));
+    let idx_unclassified = gaps
+        .roadmap_markdown
+        .find("### Zone : Non classé")
+        .expect("unclassified heading");
+    let idx_billing = gaps
+        .roadmap_markdown
+        .find("### Zone : billing")
+        .expect("billing heading");
+    assert!(
+        idx_unclassified < idx_billing,
+        "zones in Milestone 2 must be sorted alphabetically"
+    );
 }

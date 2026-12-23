@@ -16,6 +16,7 @@ import type {
 } from "../generated";
 import {
   api,
+  type IngestionPack,
   type LinearExportResponse,
   type PreviewProfile,
   type PreviewProfileInput,
@@ -44,6 +45,7 @@ export interface StudioState {
   trackerLinks: TrackerLink[];
   previewProfiles: PreviewProfile[];
   compiledBundle: CompiledBundle | null;
+  compileOnlyGaps: boolean;
   activePreviewProfileId: string | null;
   focusedRuleId: string | null;
   statuses: Record<string, StaleStatus>;
@@ -74,6 +76,7 @@ export interface StudioState {
   setActiveTab: (tab: ActiveTab) => void;
   openWireframeForSurface: (surfaceId: string) => void;
   openRule: (ruleId: string) => void;
+  openObject: (objectId: string) => void;
   clearFocusedRule: () => void;
   setActivePreviewProfileId: (profileId: string | null) => void;
   selectEntity: (id: string | null, openInspector?: boolean) => void;
@@ -88,7 +91,7 @@ export interface StudioState {
   toggleSurfaceExpanded: (id: string) => void;
   setToast: (message: string | null) => void;
 
-  runScan: () => Promise<ScanResponse | null>;
+  runScan: (apply?: boolean) => Promise<ScanResponse | null>;
   updateNodePosition: (id: string, x: number, y: number) => Promise<void>;
   createSurface: (surface: Surface) => Promise<Surface>;
   updateSurface: (surface: Surface) => Promise<Surface>;
@@ -108,7 +111,9 @@ export interface StudioState {
   createTrackerLink: (link: TrackerLink) => Promise<TrackerLink>;
   updateTrackerLink: (link: TrackerLink) => Promise<TrackerLink>;
   deleteTrackerLink: (id: string) => Promise<void>;
-  compileSpec: () => Promise<CompiledBundle | null>;
+  compileSpec: (onlyGaps?: boolean) => Promise<CompiledBundle | null>;
+  fetchCompiledSpec: (onlyGaps?: boolean) => Promise<CompiledBundle | null>;
+  fetchIngestionPack: () => Promise<IngestionPack | null>;
   exportLinearDryRun: () => Promise<LinearExportResponse | null>;
   createPreviewProfile: (profile: PreviewProfileInput) => Promise<PreviewProfile>;
   updatePreviewProfile: (profile: PreviewProfileInput) => Promise<PreviewProfile>;
@@ -121,6 +126,7 @@ export interface StudioState {
   clearBlastRadius: () => void;
   supersedeDecision: (decisionId: string, payload: SupersedePayload) => Promise<void>;
   acceptProposal: (proposalId: string) => Promise<void>;
+  acceptAllPersonaDrafts: () => Promise<number>;
   rejectProposal: (proposalId: string, reason?: string) => Promise<void>;
   stageProposal: (proposalId: string) => Promise<void>;
   copyContextPack: (targetId?: string | null) => Promise<void>;
@@ -157,6 +163,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   trackerLinks: [],
   previewProfiles: [],
   compiledBundle: null,
+  compileOnlyGaps: false,
   activePreviewProfileId: null,
   focusedRuleId: null,
   statuses: {},
@@ -281,6 +288,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set({ selectedId: surfaceId, activeTab: "wireframe", inspectorOpen: false }),
   openRule: (ruleId) =>
     set({ focusedRuleId: ruleId, activeTab: "rules", inspectorOpen: false }),
+  openObject: (objectId) =>
+    set({ focusedRuleId: objectId, activeTab: "rules", inspectorOpen: false }),
   clearFocusedRule: () => set({ focusedRuleId: null }),
   setActivePreviewProfileId: (activePreviewProfileId) => set({ activePreviewProfileId }),
   selectEntity: (selectedId, openInspector = true) =>
@@ -345,12 +354,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     })),
   setToast: (toast) => set({ toast }),
 
-  runScan: async () => {
+  runScan: async (apply = false) => {
     try {
-      const res = await api.runScan();
+      const res = await api.runScan(apply);
+      if (apply) {
+        await Promise.all([get().refreshGraph(), get().refreshProposals()]);
+      }
       set({
         lastScanResult: res,
-        toast: `Scan terminé : ${res.scan.surfaces.length} route(s) détectée(s).`,
+        toast: apply
+          ? `Scan appliqué : ${res.scan.surfaces.length} route(s) synchronisée(s).`
+          : `Scan terminé : ${res.scan.surfaces.length} route(s) détectée(s).`,
       });
       return res;
     } catch (err) {
@@ -510,13 +524,33 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set({ toast: "Lien de traçabilité supprimé." });
   },
 
-  compileSpec: async () => {
+  fetchCompiledSpec: async (onlyGaps) => {
+    const effectiveOnlyGaps = onlyGaps ?? get().compileOnlyGaps;
     try {
-      const bundle = await api.compileSpec();
-      set({ compiledBundle: bundle, error: null });
+      const bundle = await api.fetchCompiledSpec(effectiveOnlyGaps);
+      set({
+        compiledBundle: bundle,
+        compileOnlyGaps: effectiveOnlyGaps,
+        error: null,
+      });
       return bundle;
     } catch (err) {
       set({ error: err instanceof Error ? err.message : "Échec de la compilation" });
+      return null;
+    }
+  },
+
+  compileSpec: async (onlyGaps) => get().fetchCompiledSpec(onlyGaps),
+
+  fetchIngestionPack: async () => {
+    try {
+      const pack = await api.fetchIngestionPack();
+      set({ error: null });
+      return pack;
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : "Échec du chargement du Pack d'ingestion",
+      });
       return null;
     }
   },
@@ -617,6 +651,43 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     await api.acceptProposal(proposalId);
     await Promise.all([get().refreshProposals(), get().refreshGraph()]);
     set({ toast: "Proposition acceptée et intégrée." });
+  },
+
+  acceptAllPersonaDrafts: async () => {
+    const personaDrafts = get().proposals.filter(
+      (p) => p.state === "pending" && p.kind === "persona_draft",
+    );
+    if (personaDrafts.length === 0) {
+      return 0;
+    }
+    let accepted = 0;
+    const errors: string[] = [];
+    for (const draft of personaDrafts) {
+      try {
+        await api.acceptProposal(draft.id);
+        accepted += 1;
+      } catch (err) {
+        errors.push(
+          `${draft.title}: ${err instanceof Error ? err.message : "échec d'acceptation"}`,
+        );
+      }
+    }
+    await Promise.all([get().refreshProposals(), get().refreshGraph()]);
+    if (errors.length > 0) {
+      set({
+        error: `Certains rôles n'ont pas pu être acceptés (${errors.length}) : ${errors[0]}`,
+        toast:
+          accepted > 0
+            ? `${accepted} rôle(s) accepté(s), ${errors.length} erreur(s).`
+            : null,
+      });
+    } else {
+      set({
+        toast: `${accepted} rôle${accepted > 1 ? "s" : ""} détecté${accepted > 1 ? "s" : ""} accepté${accepted > 1 ? "s" : ""}.`,
+        error: null,
+      });
+    }
+    return accepted;
   },
 
   rejectProposal: async (proposalId, reason) => {

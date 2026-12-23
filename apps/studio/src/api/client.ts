@@ -66,6 +66,16 @@ export interface ProposalListItem extends Proposal {
   relative_path: string;
 }
 
+export interface IngestionPack {
+  zones: unknown;
+  objects: unknown;
+  personas: unknown;
+  surfaces_without_intent: unknown;
+  instructions: unknown;
+  estimated_tokens: number;
+  [key: string]: unknown;
+}
+
 export interface ScanResponse {
   scan: {
     scanner_name: string;
@@ -87,6 +97,9 @@ export interface ScanResponse {
     missing_from_code: string[];
     unchanged_count: number;
   };
+  applied?: boolean;
+  sql_scan?: unknown;
+  apply_summary?: Record<string, unknown>;
 }
 
 export interface SupersedePayload {
@@ -125,7 +138,10 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   fetchGraph: () => requestJson<GraphResponse>("/api/graph"),
-  runScan: () => requestJson<ScanResponse>("/api/scan", { method: "POST" }),
+  runScan: (apply?: boolean) =>
+    requestJson<ScanResponse>(apply ? "/api/scan?apply=true" : "/api/scan", {
+      method: "POST",
+    }),
   fetchCheck: (scope = "all") =>
     requestJson<DiagnosticReport>(`/api/check?scope=${encodeURIComponent(scope)}`),
 
@@ -243,7 +259,15 @@ export const api = {
       method: "DELETE",
     }),
 
-  compileSpec: () => requestJson<CompiledBundle>("/api/compile"),
+  compileSpec: (onlyGaps?: boolean) =>
+    requestJson<CompiledBundle>(
+      onlyGaps === undefined
+        ? "/api/compile"
+        : `/api/compile?only_gaps=${onlyGaps ? "true" : "false"}`,
+    ),
+  fetchCompiledSpec: (onlyGaps = false) =>
+    requestJson<CompiledBundle>(`/api/compile?only_gaps=${onlyGaps ? "true" : "false"}`),
+  fetchIngestionPack: () => requestJson<IngestionPack>("/api/packs/ingestion"),
   exportLinearDryRun: () =>
     requestJson<LinearExportResponse>("/api/export/linear", {
       method: "POST",

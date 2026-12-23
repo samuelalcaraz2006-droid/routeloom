@@ -129,6 +129,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/packs/macro", get(routes::get_macro_pack))
         .route("/packs/focused", get(routes::get_focused_pack))
         .route("/packs/entity/{id}", get(routes::get_entity_pack))
+        .route("/packs/ingestion", get(routes::get_ingestion_pack))
         .route(
             "/preview-profiles",
             get(preview_proxy::list_preview_profiles).post(preview_proxy::create_preview_profile),

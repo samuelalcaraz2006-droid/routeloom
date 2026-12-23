@@ -196,6 +196,28 @@ export function SurfaceNode({ data, selected }: NodeProps) {
             </code>
           )}
 
+          {(surface.zone?.trim() ||
+            surface.external_entry ||
+            (surface.kind === "off_app" && surface.channel === "email")) && (
+            <div className="flex flex-wrap items-center gap-1">
+              {surface.zone?.trim() && (
+                <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+                  {surface.zone.trim()}
+                </Chip>
+              )}
+              {surface.external_entry && (
+                <Chip tone="info" dot className="px-1.5 py-0 text-[10px]">
+                  Entrée externe
+                </Chip>
+              )}
+              {surface.kind === "off_app" && surface.channel === "email" && (
+                <Chip tone="brand" className="px-1.5 py-0 text-[10px]">
+                  Email
+                </Chip>
+              )}
+            </div>
+          )}
+
           {mode === "atelier" ? (
             <div className="flex items-center justify-between pt-0.5">
               <div className="flex items-center gap-1.5" aria-label="Couverture des 5 états">

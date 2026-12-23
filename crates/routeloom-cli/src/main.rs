@@ -8,7 +8,8 @@ use routeloom_graph::{DiagnosticScope, DEFAULT_FOCUSED_PACK_BUDGET};
 
 use crate::commands::{
     format_check_sarif, run_check, run_compile, run_dev, run_init, run_mcp, run_pack_entity,
-    run_pack_focused, run_pack_macro, run_proposal_stage, run_scan, CliError, CompileFormat,
+    run_pack_focused, run_pack_ingestion, run_pack_macro, run_proposal_stage, run_scan, CliError,
+    CompileFormat,
 };
 
 #[derive(Debug, Parser)]
@@ -66,6 +67,9 @@ enum Commands {
         /// Export format (`markdown`, `linear-json`, or `all`).
         #[arg(long, value_enum, default_value_t = CompileFormatArg::All)]
         format: CompileFormatArg,
+        /// Omit already-protected objects and already-complete existing surfaces.
+        #[arg(long)]
+        only_gaps: bool,
     },
     /// Emit tiered agent Context Packs (N1 macro, N2 focused, N3 entity).
     Pack {
@@ -186,6 +190,11 @@ enum PackCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Build compact onboarding/ingestion pack summarizing zones, objects, personas, and gaps.
+    Ingestion {
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -215,6 +224,10 @@ fn dispatch_pack(root: &std::path::Path, command: PackCommand) -> Result<ExitCod
         }
         PackCommand::Entity { entity_id, json: _ } => {
             let pack = run_pack_entity(root, &entity_id)?;
+            println!("{}", serde_json::to_string_pretty(&pack)?);
+        }
+        PackCommand::Ingestion { json: _ } => {
+            let pack = run_pack_ingestion(root)?;
             println!("{}", serde_json::to_string_pretty(&pack)?);
         }
     }
@@ -273,8 +286,9 @@ fn dispatch_compile(
     root: &std::path::Path,
     out_dir: Option<&std::path::Path>,
     format: CompileFormatArg,
+    only_gaps: bool,
 ) -> Result<ExitCode, CliError> {
-    let res = run_compile(root, out_dir, format.into())?;
+    let res = run_compile(root, out_dir, format.into(), only_gaps)?;
     if let Some(content) = res.stdout_content {
         print!("{content}");
     } else {
@@ -321,8 +335,15 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
                 );
                 if let Some(summary) = &out.apply_summary {
                     println!(
-                        "Applied: {} created, {} updated, {} unchanged, {} edge(s) wired",
-                        summary.created, summary.updated, summary.unchanged, summary.edges_wired
+                        "Applied: {} surface(s) created, {} updated, {} unchanged, {} edge(s) wired, {} object(s) created, {} object(s) updated, {} role(s) proposed, {} layout node(s) placed",
+                        summary.surfaces_created,
+                        summary.surfaces_updated,
+                        summary.surfaces_unchanged,
+                        summary.edges_wired,
+                        summary.objects_created,
+                        summary.objects_updated,
+                        summary.roles_proposed,
+                        summary.layout_placed
                     );
                 } else if let Some(diff) = &out.diff {
                     println!(
@@ -342,9 +363,11 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
             format,
             json,
         } => dispatch_check(&cli.root, scope, format, json),
-        Commands::Compile { out_dir, format } => {
-            dispatch_compile(&cli.root, out_dir.as_deref(), format)
-        }
+        Commands::Compile {
+            out_dir,
+            format,
+            only_gaps,
+        } => dispatch_compile(&cli.root, out_dir.as_deref(), format, only_gaps),
         Commands::Pack { command } => dispatch_pack(&cli.root, command),
         Commands::Dev {
             port,

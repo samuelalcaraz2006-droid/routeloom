@@ -3,4 +3,4 @@
 /**
  * Semantic kind of relationship between two Surfaces.
  */
-export type EdgeKind = "navigation" | "data_impact" | "ergonomic_proposal";
+export type EdgeKind = "navigation" | "navigation_chrome" | "data_impact" | "ergonomic_proposal";

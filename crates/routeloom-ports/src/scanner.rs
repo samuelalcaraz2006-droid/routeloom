@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use routeloom_model::{
-    BindingConfidence, BindingOrigin, EdgeKind, NextjsScannerConfig, RelativePath, SurfaceKind,
-    SurfaceStates,
+    BindingConfidence, BindingOrigin, EdgeKind, NextjsScannerConfig, OffAppChannel, RelativePath,
+    SurfaceKind, SurfaceStates,
 };
 use serde::{Deserialize, Serialize};
 
@@ -69,6 +69,14 @@ pub struct DiscoveredEdge {
 pub struct DiscoveredSurface {
     pub title: String,
     pub kind: SurfaceKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<OffAppChannel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+    #[serde(default)]
+    pub external_entry: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub object_hints: Vec<String>,
     pub route_pattern: String,
     pub entry_file: RelativePath,
     pub fingerprint: String,

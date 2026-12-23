@@ -104,7 +104,7 @@ async fn v01_exit_criteria_scan_speed_one_file_cascade_embedded_studio_and_mcp_s
         "init + scan exceeded 5s budget: {scan_elapsed:?}"
     );
     let scan_json: Value = serde_json::from_slice(&scan_out.stdout).expect("scan json");
-    assert_eq!(scan_json["apply_summary"]["created"], 13);
+    assert_eq!(scan_json["apply_summary"]["surfaces_created"], 13);
 
     // Create DEC-001 and bind `/quotes` surface to it via validated_refs.
     let store = RepoStore::new(temp.path());

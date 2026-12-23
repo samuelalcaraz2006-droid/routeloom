@@ -1654,6 +1654,7 @@ dependencies = [
  "routeloom-model",
  "routeloom-ports",
  "routeloom-scanner-nextjs",
+ "routeloom-scanner-sql",
  "routeloom-server",
  "routeloom-store",
  "serde",
@@ -1737,6 +1738,23 @@ dependencies = [
  "oxc_span",
  "routeloom-model",
  "routeloom-ports",
+ "serde",
+ "tempfile",
+]
+
+[[package]]
+name = "routeloom-scanner-sql"
+version = "0.1.0"
+dependencies = [
+ "ignore",
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_ast_visit",
+ "oxc_parser",
+ "oxc_span",
+ "routeloom-model",
+ "routeloom-ports",
+ "serde",
  "tempfile",
 ]
 
@@ -1757,6 +1775,7 @@ dependencies = [
  "routeloom-model",
  "routeloom-ports",
  "routeloom-scanner-nextjs",
+ "routeloom-scanner-sql",
  "routeloom-store",
  "rust-embed",
  "serde",

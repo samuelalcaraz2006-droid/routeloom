@@ -48,16 +48,36 @@ impl RlsPermissions {
     }
 }
 
+/// Summary of a raw SQL RLS policy discovered by static migration replay.
+///
+/// Scalar/primitive-array fields precede struct/table fields for TOML safety.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct SqlPolicySummary {
+    pub name: String,
+    #[serde(default)]
+    pub sql_roles: Vec<String>,
+    #[serde(default)]
+    pub app_roles: Vec<String>,
+    pub commands: RlsPermissions,
+}
+
 /// Canonical data entity owned by the product along with its RLS matrix and endpoints.
 ///
-/// Scalar fields and primitive arrays (`endpoints`) precede array-of-tables (`fields`) and map
-/// tables (`rls_matrix`, `validated_refs`) so TOML serialization never triggers `ValueAfterTable`.
+/// Scalar fields and primitive arrays (`endpoints`) precede array-of-tables (`fields`,
+/// `raw_policies`) and map tables (`rls_matrix`, `validated_refs`) so TOML serialization
+/// never triggers `ValueAfterTable`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct DomainObject {
     pub id: ObjectId,
     pub name: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub table_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rls_enabled: Option<bool>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub rev_hash: RevHash,
@@ -65,6 +85,8 @@ pub struct DomainObject {
     pub endpoints: Vec<String>,
     #[serde(default)]
     pub fields: Vec<ObjectField>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub raw_policies: Vec<SqlPolicySummary>,
     #[serde(default)]
     pub rls_matrix: BTreeMap<PersonaId, RlsPermissions>,
     #[serde(default)]

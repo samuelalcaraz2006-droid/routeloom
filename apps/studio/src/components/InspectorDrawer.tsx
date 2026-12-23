@@ -53,6 +53,7 @@ export function InspectorDrawer() {
   const surfaces = useStudioStore((s) => s.surfaces);
   const decisions = useStudioStore((s) => s.decisions);
   const rules = useStudioStore((s) => s.rules);
+  const objects = useStudioStore((s) => s.objects);
   const trackerLinks = useStudioStore((s) => s.trackerLinks);
   const statuses = useStudioStore((s) => s.statuses);
   const setInspectorOpen = useStudioStore((s) => s.setInspectorOpen);
@@ -60,6 +61,7 @@ export function InspectorDrawer() {
   const reconcileSurface = useStudioStore((s) => s.reconcileSurface);
   const openWireframeForSurface = useStudioStore((s) => s.openWireframeForSurface);
   const openRule = useStudioStore((s) => s.openRule);
+  const openObject = useStudioStore((s) => s.openObject);
   const copyContextPack = useStudioStore((s) => s.copyContextPack);
 
   const [selectedDecisionId, setSelectedDecisionId] = useState("");
@@ -89,6 +91,13 @@ export function InspectorDrawer() {
 
   const linkedRules = surface
     ? rules.filter((r) => r.surface_ids.includes(surface.id))
+    : [];
+
+  const linkedObjects = surface
+    ? (surface.object_refs ?? []).map((objId) => ({
+        id: objId,
+        object: objects.find((o) => o.id === objId) ?? null,
+      }))
     : [];
 
   const linkedTickets = surface
@@ -222,6 +231,20 @@ export function InspectorDrawer() {
               >
                 {surface.code_binding?.route_pattern ?? "Non liée au code"}
               </code>
+              {(surface.zone?.trim() || surface.external_entry) && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {surface.zone?.trim() && (
+                    <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+                      Zone : {surface.zone.trim()}
+                    </Chip>
+                  )}
+                  {surface.external_entry && (
+                    <Chip tone="info" dot className="px-1.5 py-0 text-[10px]">
+                      Entrée externe
+                    </Chip>
+                  )}
+                </div>
+              )}
             </div>
 
             {surface.summary && (
@@ -493,6 +516,46 @@ export function InspectorDrawer() {
                       {rule.code}
                     </button>
                   ))}
+                </div>
+              </div>
+            )}
+
+            {linkedObjects.length > 0 && (
+              <div>
+                <p
+                  className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--text-low)" }}
+                >
+                  Objets métier liés ({linkedObjects.length})
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {linkedObjects.map(({ id, object }) =>
+                    object ? (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => openObject(object.id)}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-[7px] border px-2 py-0.5 text-[11px] font-medium transition-colors hover:bg-[var(--brand-tint)]"
+                        style={{
+                          backgroundColor: "var(--surface-s1)",
+                          borderColor: "var(--outline-med)",
+                          color: "var(--text-high)",
+                        }}
+                        title={object.table_name ?? object.description}
+                      >
+                        <span>{object.name}</span>
+                        {object.table_name && (
+                          <code className="font-mono-code text-[10px]" style={{ color: "var(--text-med)" }}>
+                            {object.table_name}
+                          </code>
+                        )}
+                      </button>
+                    ) : (
+                      <Chip key={id} tone="neutral" mono className="px-1.5 py-0.5 text-[10px]">
+                        {id}
+                      </Chip>
+                    ),
+                  )}
                 </div>
               </div>
             )}

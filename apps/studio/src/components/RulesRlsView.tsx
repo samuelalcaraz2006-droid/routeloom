@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Database,
+  Inbox,
   Plus,
   Save,
   Scale,
@@ -53,6 +54,8 @@ export function RulesRlsView() {
   const personas = useStudioStore((s) => s.personas);
   const surfaces = useStudioStore((s) => s.surfaces);
   const diagnostics = useStudioStore((s) => s.diagnostics);
+  const proposals = useStudioStore((s) => s.proposals);
+  const setProposalsOpen = useStudioStore((s) => s.setProposalsOpen);
   const focusedRuleId = useStudioStore((s) => s.focusedRuleId);
   const clearFocusedRule = useStudioStore((s) => s.clearFocusedRule);
   const createRule = useStudioStore((s) => s.createRule);
@@ -119,6 +122,11 @@ export function RulesRlsView() {
     [diagnostics],
   );
 
+  const pendingPersonaDraftCount = useMemo(
+    () => proposals.filter((p) => p.state === "pending" && p.kind === "persona_draft").length,
+    [proposals],
+  );
+
   const warningsByEntityId = useMemo(() => {
     const map: Record<string, number> = {};
     for (const item of securityDiagnostics) {
@@ -171,6 +179,7 @@ export function RulesRlsView() {
       rev_hash: "00000000",
       endpoints: [],
       fields: [],
+      raw_policies: [],
       rls_matrix: {},
       validated_refs: {},
     });
@@ -304,27 +313,59 @@ export function RulesRlsView() {
                 resolvedSelection?.kind === "object" && resolvedSelection.id === obj.id;
               const warnCount = warningsByEntityId[obj.id] ?? 0;
               const rlsCount = Object.keys(obj.rls_matrix).length;
+              const policyCount = obj.raw_policies?.length ?? 0;
               return (
                 <li key={obj.id}>
                   <button
                     type="button"
                     onClick={() => setSelection({ kind: "object", id: obj.id })}
-                    className="flex w-full items-center justify-between gap-2 rounded-[10px] border px-3 py-2 text-left transition-colors"
+                    className="flex w-full items-start justify-between gap-2 rounded-[10px] border px-3 py-2 text-left transition-colors"
                     style={{
                       backgroundColor: isSelected ? "var(--brand-tint)" : "transparent",
                       borderColor: isSelected ? "var(--brand-border)" : "transparent",
                     }}
                   >
-                    <div className="min-w-0">
-                      <div
-                        className="truncate text-xs font-semibold"
-                        style={{ color: "var(--text-high)" }}
-                      >
-                        {obj.name}
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className="truncate text-xs font-semibold"
+                          style={{ color: "var(--text-high)" }}
+                        >
+                          {obj.name}
+                        </span>
+                        {obj.table_name && (
+                          <code
+                            className="font-mono-code truncate rounded-[4px] border px-1 py-0 text-[10px]"
+                            style={{
+                              backgroundColor: "var(--surface-s2)",
+                              borderColor: "var(--outline-low)",
+                              color: "var(--text-med)",
+                            }}
+                          >
+                            {obj.table_name}
+                          </code>
+                        )}
                       </div>
-                      <div className="tabular-nums mt-0.5 text-[11px]" style={{ color: "var(--text-med)" }}>
+                      <div className="tabular-nums text-[11px]" style={{ color: "var(--text-med)" }}>
                         {obj.fields.length} champ{obj.fields.length > 1 ? "s" : ""} · {rlsCount} RLS
+                        {policyCount > 0 && (
+                          <>
+                            {" "}
+                            · {policyCount} polic{policyCount > 1 ? "ies" : "y"} SQL
+                          </>
+                        )}
                       </div>
+                      {obj.rls_enabled !== undefined && (
+                        <div>
+                          <Chip
+                            tone={obj.rls_enabled ? "success" : "danger"}
+                            dot
+                            className="px-1.5 py-0 text-[10px]"
+                          >
+                            {obj.rls_enabled ? "RLS Postgres activée" : "RLS désactivée"}
+                          </Chip>
+                        </div>
+                      )}
                     </div>
                     {warnCount > 0 && (
                       <Chip tone="warning" mono className="tabular-nums px-1.5 py-0 text-[10px]">
@@ -340,6 +381,28 @@ export function RulesRlsView() {
       </aside>
 
       <section className="space-y-6 overflow-y-auto p-6">
+        {pendingPersonaDraftCount > 0 && (
+          <InfoNote
+            tone="info"
+            icon={<Inbox className="h-4 w-4" />}
+            title={
+              <span className="tabular-nums">
+                {pendingPersonaDraftCount} rôle{pendingPersonaDraftCount > 1 ? "s" : ""} détecté
+                {pendingPersonaDraftCount > 1 ? "s" : ""} en attente de validation
+              </span>
+            }
+            action={
+              <Button variant="secondary" size="xs" onClick={() => setProposalsOpen(true)}>
+                <span>Ouvrir les propositions</span>
+              </Button>
+            }
+          >
+            <p className="text-xs" style={{ color: "var(--text-med)" }}>
+              Validez les Personas proposés pour compléter automatiquement la matrice RLS ci-dessous.
+            </p>
+          </InfoNote>
+        )}
+
         <SecurityBanner items={securityDiagnostics} />
 
         {activeRule ? (
@@ -922,6 +985,32 @@ function ObjectEditor({ object, personas, onSave, onDelete }: ObjectEditorProps)
             <h1 className="font-display text-xl font-semibold" style={{ color: "var(--text-high)" }}>
               {draft.name}
             </h1>
+            {draft.table_name && (
+              <Chip tone="neutral" mono>
+                {draft.table_name}
+              </Chip>
+            )}
+            <Chip
+              tone={
+                draft.rls_enabled === true
+                  ? "success"
+                  : draft.rls_enabled === false
+                    ? "danger"
+                    : "neutral"
+              }
+              dot={draft.rls_enabled !== undefined}
+            >
+              {draft.rls_enabled === true
+                ? "RLS Postgres activée"
+                : draft.rls_enabled === false
+                  ? "RLS désactivée"
+                  : "RLS non renseignée"}
+            </Chip>
+            {(draft.raw_policies?.length ?? 0) > 0 && (
+              <Chip tone="info" mono className="tabular-nums">
+                {draft.raw_policies.length} polic{draft.raw_policies.length > 1 ? "ies" : "y"} SQL
+              </Chip>
+            )}
             <Chip tone="neutral" mono className="tabular-nums">
               {draft.fields.length} champ{draft.fields.length > 1 ? "s" : ""}
             </Chip>
@@ -1071,6 +1160,48 @@ function ObjectEditor({ object, personas, onSave, onDelete }: ObjectEditorProps)
           </div>
         )}
       </div>
+
+      {/* SQL RLS Policies Summary (read-only static scan output) */}
+      {(draft.raw_policies?.length ?? 0) > 0 && (
+        <div
+          className="overflow-hidden rounded-[14px] border"
+          style={{ backgroundColor: "var(--surface-s0)", borderColor: "var(--outline-med)" }}
+        >
+          <div className="flex items-center justify-between border-b px-5 py-3.5" style={{ borderColor: "var(--outline-low)" }}>
+            <h2 className="font-display text-sm font-semibold tabular-nums">
+              Policies SQL détectées ({draft.raw_policies.length})
+            </h2>
+            <Chip tone="neutral" className="px-1.5 py-0 text-[10px]">
+              Lecture seule
+            </Chip>
+          </div>
+          <ul className="divide-y" style={{ borderColor: "var(--outline-low)" }}>
+            {draft.raw_policies.map((policy, idx) => (
+              <li key={`${policy.name}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-xs">
+                <div className="min-w-0 space-y-1">
+                  <div className="font-mono-code font-semibold" style={{ color: "var(--text-high)" }}>
+                    {policy.name}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]" style={{ color: "var(--text-med)" }}>
+                    {policy.sql_roles.length > 0 && (
+                      <span>SQL : {policy.sql_roles.join(", ")}</span>
+                    )}
+                    {policy.app_roles.length > 0 && (
+                      <span>· Rôles app : {policy.app_roles.join(", ")}</span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1">
+                  {policy.commands.read && <Chip tone="success" mono className="px-1.5 py-0 text-[10px]">SELECT</Chip>}
+                  {policy.commands.create && <Chip tone="brand" mono className="px-1.5 py-0 text-[10px]">INSERT</Chip>}
+                  {policy.commands.update && <Chip tone="info" mono className="px-1.5 py-0 text-[10px]">UPDATE</Chip>}
+                  {policy.commands.delete && <Chip tone="danger" mono className="px-1.5 py-0 text-[10px]">DELETE</Chip>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* Interactive RLS Matrix */}
       <div

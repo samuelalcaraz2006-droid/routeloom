@@ -17,6 +17,10 @@ pub struct ReadMacroIndexParams {}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ReadIngestionPackParams {}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ReadContextPackParams {
     pub target_id: String,
     #[serde(default)]
@@ -78,6 +82,24 @@ pub fn validate_proposal_patch(patch: &ProposalPatch) -> Result<(), String> {
         } if code.trim().is_empty() || title.trim().is_empty() || statement.trim().is_empty() => {
             Err("decision code, title, and statement cannot be empty".to_owned())
         }
+        ProposalPatch::CreatePersona { name, role, .. }
+            if name.trim().is_empty() || role.trim().is_empty() =>
+        {
+            Err("persona name and role cannot be empty".to_owned())
+        }
+        ProposalPatch::CreateBusinessRule {
+            code,
+            title,
+            statement,
+            ..
+        } if code.trim().is_empty() || title.trim().is_empty() || statement.trim().is_empty() => {
+            Err("business rule code, title, and statement cannot be empty".to_owned())
+        }
+        ProposalPatch::CreateScenario { code, title, .. }
+            if code.trim().is_empty() || title.trim().is_empty() =>
+        {
+            Err("scenario code and title cannot be empty".to_owned())
+        }
         _ => Ok(()),
     }
 }
@@ -90,6 +112,11 @@ pub fn tool_definitions(mode: McpMode) -> Value {
             "name": "read_macro_index",
             "description": "Returns the Level-1 ultra-light macro index pack (<= 2 000 tokens target).",
             "inputSchema": schema_for!(ReadMacroIndexParams),
+        }),
+        json!({
+            "name": "read_ingestion_pack",
+            "description": "Returns a compact onboarding/ingestion pack summarizing zones, objects, personas, and surfaces without intent (<= 3 000 tokens target).",
+            "inputSchema": schema_for!(ReadIngestionPackParams),
         }),
         json!({
             "name": "read_context_pack",

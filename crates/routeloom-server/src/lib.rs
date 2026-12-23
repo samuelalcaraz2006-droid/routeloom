@@ -2,6 +2,7 @@
 
 pub mod daemon_info;
 pub mod error;
+pub mod ingest;
 pub mod preview_profiles;
 pub mod preview_proxy;
 pub mod routes;
@@ -14,6 +15,7 @@ pub use daemon_info::{
     generate_session_token, read_daemon_info, write_daemon_info, DaemonInfo, DaemonInfoGuard,
 };
 pub use error::ServerError;
+pub use ingest::{hydrate_objects_for_persona, run_full_ingestion, IngestionApplySummary};
 pub use preview_profiles::{
     default_data_dir, validate_loopback_upstream, validate_profile_id, PreviewProfile,
     PreviewProfileStore, PreviewSimulationMode, UpsertPreviewProfileInput,

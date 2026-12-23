@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  BookOpen,
   ClipboardCopy,
+  Code2,
   Download,
   ExternalLink,
   FileCode2,
@@ -12,9 +14,11 @@ import {
 } from "lucide-react";
 import type { TrackerTicketStatus } from "../generated";
 import { generateUlidId, useStudioStore } from "../store/useStudioStore";
+import { SpecReadableView } from "./SpecReadableView";
 import { Button, Chip, InfoNote, type Tone } from "./ui";
 
 type SubView = "spec" | "roadmap" | "traceability";
+type SpecDisplayMode = "readable" | "markdown";
 
 const STATUS_OPTIONS: Array<{ value: TrackerTicketStatus; label: string; tone: Tone }> = [
   { value: "todo", label: "À faire", tone: "neutral" },
@@ -52,13 +56,16 @@ function downloadLocalFile(filename: string, content: string, mime: string) {
 
 export function SpecsExportView() {
   const compiledBundle = useStudioStore((s) => s.compiledBundle);
-  const compileSpec = useStudioStore((s) => s.compileSpec);
+  const compileOnlyGaps = useStudioStore((s) => s.compileOnlyGaps);
+  const fetchCompiledSpec = useStudioStore((s) => s.fetchCompiledSpec);
+  const fetchIngestionPack = useStudioStore((s) => s.fetchIngestionPack);
   const exportLinearDryRun = useStudioStore((s) => s.exportLinearDryRun);
   const trackerLinks = useStudioStore((s) => s.trackerLinks);
   const createTrackerLink = useStudioStore((s) => s.createTrackerLink);
   const updateTrackerLink = useStudioStore((s) => s.updateTrackerLink);
   const deleteTrackerLink = useStudioStore((s) => s.deleteTrackerLink);
   const surfaces = useStudioStore((s) => s.surfaces);
+  const personas = useStudioStore((s) => s.personas);
   const decisions = useStudioStore((s) => s.decisions);
   const rules = useStudioStore((s) => s.rules);
   const objects = useStudioStore((s) => s.objects);
@@ -67,7 +74,9 @@ export function SpecsExportView() {
   const setToast = useStudioStore((s) => s.setToast);
 
   const [subView, setSubView] = useState<SubView>("spec");
+  const [specDisplayMode, setSpecDisplayMode] = useState<SpecDisplayMode>("readable");
   const [compiling, setCompiling] = useState(false);
+  const [copyingPack, setCopyingPack] = useState(false);
   const [exporting, setExporting] = useState(false);
 
   const entityOptions = useMemo(
@@ -104,7 +113,7 @@ export function SpecsExportView() {
   useEffect(() => {
     let active = true;
     setCompiling(true);
-    void compileSpec().finally(() => {
+    void fetchCompiledSpec(compileOnlyGaps).finally(() => {
       if (active) {
         setCompiling(false);
       }
@@ -112,17 +121,54 @@ export function SpecsExportView() {
     return () => {
       active = false;
     };
-  }, [compileSpec]);
+    // Initial mount compilation only; toggle & recompile call fetchCompiledSpec explicitly.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function handleToggleOnlyGaps(nextValue: boolean) {
+    setCompiling(true);
+    try {
+      const res = await fetchCompiledSpec(nextValue);
+      if (res) {
+        setToast(
+          nextValue
+            ? `Mode delta actif (${res.tickets.length} ticket${res.tickets.length > 1 ? "s" : ""} restant${res.tickets.length > 1 ? "s" : ""}).`
+            : `Spec complète compilée (${res.tickets.length} ticket${res.tickets.length > 1 ? "s" : ""}).`,
+        );
+      }
+    } finally {
+      setCompiling(false);
+    }
+  }
 
   async function handleRecompile() {
     setCompiling(true);
     try {
-      const res = await compileSpec();
+      const res = await fetchCompiledSpec(compileOnlyGaps);
       if (res) {
         setToast(`Bundle compilé (${res.tickets.length} ticket${res.tickets.length > 1 ? "s" : ""}).`);
       }
     } finally {
       setCompiling(false);
+    }
+  }
+
+  async function handleCopyIngestionPack() {
+    setCopyingPack(true);
+    try {
+      const pack = await fetchIngestionPack();
+      if (!pack) {
+        return;
+      }
+      const text = JSON.stringify(pack, null, 2);
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      }
+      const tokens =
+        typeof pack.estimated_tokens === "number" ? pack.estimated_tokens : 0;
+      setToast(`Pack d'ingestion copié (${tokens} tokens).`);
+    } finally {
+      setCopyingPack(false);
     }
   }
 
@@ -250,6 +296,46 @@ export function SpecsExportView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <label
+            className="inline-flex cursor-pointer items-center gap-2 rounded-[8px] border px-2.5 py-1 text-[11px] font-medium"
+            style={{
+              backgroundColor: compileOnlyGaps ? "var(--brand-tint)" : "var(--surface-s1)",
+              borderColor: compileOnlyGaps ? "var(--brand-border)" : "var(--outline-med)",
+              color: compileOnlyGaps ? "var(--brand-text)" : "var(--text-high)",
+            }}
+          >
+            <input
+              type="checkbox"
+              role="switch"
+              aria-checked={compileOnlyGaps}
+              checked={compileOnlyGaps}
+              disabled={compiling}
+              onChange={(e) => void handleToggleOnlyGaps(e.target.checked)}
+            />
+            <span>Delta uniquement (travail restant)</span>
+            {compiledBundle && (
+              <Chip
+                tone={compileOnlyGaps ? "brand" : "neutral"}
+                mono
+                className="tabular-nums px-1.5 py-0 text-[10px]"
+              >
+                {compiledBundle.tickets.length}
+              </Chip>
+            )}
+          </label>
+          <Button
+            variant="secondary"
+            size="xs"
+            disabled={copyingPack}
+            onClick={() => void handleCopyIngestionPack()}
+          >
+            <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              {copyingPack
+                ? "Copie..."
+                : "Copier Pack d'ingestion (Agent/MCP)"}
+            </span>
+          </Button>
           <Button
             variant="secondary"
             size="xs"
@@ -304,37 +390,74 @@ export function SpecsExportView() {
           <div className="mx-auto max-w-5xl space-y-4">
             {compiledBundle ? (
               <>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="font-display text-lg font-semibold" style={{ color: "var(--text-high)" }}>
-                    {compiledBundle.project_name}
-                  </h1>
-                  <Chip tone="brand" mono className="tabular-nums">
-                    {compiledBundle.tickets.length} ticket
-                    {compiledBundle.tickets.length > 1 ? "s" : ""}
-                  </Chip>
-                  <Chip
-                    tone={
-                      compiledBundle.diagnostic_summary.error_count > 0
-                        ? "danger"
-                        : compiledBundle.diagnostic_summary.warning_count > 0
-                          ? "warning"
-                          : "success"
-                    }
-                    mono
-                    className="tabular-nums"
-                  >
-                    {compiledBundle.diagnostic_summary.error_count} err ·{" "}
-                    {compiledBundle.diagnostic_summary.warning_count} warn
-                  </Chip>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h1 className="font-display text-lg font-semibold" style={{ color: "var(--text-high)" }}>
+                      {compiledBundle.project_name}
+                    </h1>
+                    <Chip tone="brand" mono className="tabular-nums">
+                      {compiledBundle.tickets.length} ticket
+                      {compiledBundle.tickets.length > 1 ? "s" : ""}
+                    </Chip>
+                    <Chip
+                      tone={
+                        compiledBundle.diagnostic_summary.error_count > 0
+                          ? "danger"
+                          : compiledBundle.diagnostic_summary.warning_count > 0
+                            ? "warning"
+                            : "success"
+                      }
+                      mono
+                      className="tabular-nums"
+                    >
+                      {compiledBundle.diagnostic_summary.error_count} err ·{" "}
+                      {compiledBundle.diagnostic_summary.warning_count} warn
+                    </Chip>
+                  </div>
+
+                  <div className="at-switcher" role="group" aria-label="Mode d'affichage SPEC.md">
+                    <button
+                      type="button"
+                      aria-pressed={specDisplayMode === "readable"}
+                      onClick={() => setSpecDisplayMode("readable")}
+                      className="at-switcher-item"
+                    >
+                      <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Vue lisible</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={specDisplayMode === "markdown"}
+                      onClick={() => setSpecDisplayMode("markdown")}
+                      className="at-switcher-item"
+                    >
+                      <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Markdown brut</span>
+                    </button>
+                  </div>
                 </div>
-                <div className="at-card overflow-hidden rounded-[14px]">
-                  <pre
-                    className="font-mono-code overflow-x-auto p-5 text-xs leading-relaxed whitespace-pre-wrap"
-                    style={{ color: "var(--text-high)" }}
-                  >
-                    {compiledBundle.spec_markdown}
-                  </pre>
-                </div>
+
+                {specDisplayMode === "readable" ? (
+                  <SpecReadableView
+                    bundle={compiledBundle}
+                    personas={personas}
+                    objects={objects}
+                    rules={rules}
+                    decisions={decisions}
+                    surfaces={surfaces}
+                    scenarios={scenarios}
+                    onlyGaps={compileOnlyGaps}
+                  />
+                ) : (
+                  <div className="at-card overflow-hidden rounded-[14px]">
+                    <pre
+                      className="font-mono-code overflow-x-auto p-5 text-xs leading-relaxed whitespace-pre-wrap"
+                      style={{ color: "var(--text-high)" }}
+                    >
+                      {compiledBundle.spec_markdown}
+                    </pre>
+                  </div>
+                )}
               </>
             ) : (
               <InfoNote tone="info" title={compiling ? "Compilation en cours..." : "Aucun bundle compilé"}>

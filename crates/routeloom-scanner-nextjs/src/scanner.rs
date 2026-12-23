@@ -11,11 +11,14 @@ use routeloom_ports::{
     ScannerCapabilities, ScannerPort,
 };
 
-use crate::ast::analyze_source;
+use crate::ast::{analyze_source, is_chrome_file, FileAstSignals};
+use crate::backend::{scan_api_endpoints, scan_email_surfaces, DiscoveredApiEndpoint};
+use crate::middleware::{scan_middleware, MiddlewareAuthInfo};
 use crate::resolver::ConfinedResolver;
 use crate::routes::{
-    classify_convention_file, compute_inherited_states, dir_to_route_pattern,
-    route_pattern_to_title, ConventionKind,
+    classify_convention_file, compute_inherited_states, dir_to_route_pattern, extract_zone,
+    is_auth_route, is_external_entry_route, is_static_public_route, route_pattern_to_title,
+    ConventionKind,
 };
 use crate::security::{
     confine_existing_path, confine_relative_root, is_denied_path, read_confined_file,
@@ -27,6 +30,7 @@ pub struct NextjsScanner;
 
 struct DiscoveredTree {
     pages: Vec<(PathBuf, PathBuf, String)>,
+    layouts: BTreeMap<PathBuf, PathBuf>,
     loading_dirs: BTreeSet<PathBuf>,
     error_dirs: BTreeSet<PathBuf>,
     not_found_dirs: BTreeSet<PathBuf>,
@@ -39,6 +43,7 @@ impl DiscoveredTree {
     fn new() -> Self {
         Self {
             pages: Vec::new(),
+            layouts: BTreeMap::new(),
             loading_dirs: BTreeSet::new(),
             error_dirs: BTreeSet::new(),
             not_found_dirs: BTreeSet::new(),
@@ -49,9 +54,30 @@ impl DiscoveredTree {
     }
 }
 
+struct CachedFile {
+    rel_path: Option<RelativePath>,
+    signals: FileAstSignals,
+}
+
 struct ScanCounters {
     scanned_files: usize,
     skipped_files: usize,
+}
+
+struct RawEdge {
+    target_route: String,
+    kind: EdgeKind,
+    trigger: Option<String>,
+    source_file: RelativePath,
+    confidence: BindingConfidence,
+}
+
+struct PageAnalysisContext<'a> {
+    canonical_root: &'a Path,
+    options: &'a ScanOptions,
+    tree: &'a DiscoveredTree,
+    known_routes: &'a BTreeSet<String>,
+    api_endpoints: &'a [DiscoveredApiEndpoint],
 }
 
 impl ScannerPort for NextjsScanner {
@@ -72,10 +98,15 @@ impl ScannerPort for NextjsScanner {
         }
 
         let mut resolvers: BTreeMap<PathBuf, ConfinedResolver> = BTreeMap::new();
+        let mut middleware_by_app_root: BTreeMap<PathBuf, Option<MiddlewareAuthInfo>> =
+            BTreeMap::new();
+        let mut file_cache: BTreeMap<PathBuf, Option<CachedFile>> = BTreeMap::new();
+
         let mut tree = discover_conventions(&canonical_root, options);
         tree.pages
             .sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.1.cmp(&b.1)));
         let known_routes: BTreeSet<String> = tree.pages.iter().map(|(_, _, r)| r.clone()).collect();
+        let api_endpoints = scan_api_endpoints(&canonical_root, options).unwrap_or_default();
 
         let mut counters = ScanCounters {
             scanned_files: 0,
@@ -84,16 +115,30 @@ impl ScannerPort for NextjsScanner {
         let mut warnings = std::mem::take(&mut tree.warnings);
         let mut surfaces_by_route: BTreeMap<String, DiscoveredSurface> = BTreeMap::new();
 
+        let ctx = PageAnalysisContext {
+            canonical_root: &canonical_root,
+            options,
+            tree: &tree,
+            known_routes: &known_routes,
+            api_endpoints: &api_endpoints,
+        };
+
         for (app_root, page_path, route_pattern) in &tree.pages {
             let resolver = resolvers.entry(app_root.clone()).or_insert_with(|| {
                 ConfinedResolver::for_app_root(canonical_root.clone(), app_root)
             });
+            let middleware = middleware_by_app_root
+                .entry(app_root.clone())
+                .or_insert_with(|| {
+                    scan_middleware(&canonical_root, app_root, options.max_file_bytes)
+                })
+                .as_ref();
+
             if let Some(surface) = analyze_page(
-                &canonical_root,
+                &ctx,
                 resolver,
-                options,
-                &tree,
-                &known_routes,
+                middleware,
+                &mut file_cache,
                 app_root,
                 page_path,
                 route_pattern,
@@ -104,6 +149,15 @@ impl ScannerPort for NextjsScanner {
                     .entry(route_pattern.clone())
                     .or_insert(surface);
             }
+        }
+
+        for email_surface in scan_email_surfaces(&canonical_root, options, &known_routes) {
+            if email_surface.edges.is_empty() {
+                continue;
+            }
+            surfaces_by_route
+                .entry(email_surface.route_pattern.clone())
+                .or_insert(email_surface);
         }
 
         warnings.sort();
@@ -117,6 +171,26 @@ impl ScannerPort for NextjsScanner {
             skipped_files: counters.skipped_files,
         })
     }
+}
+
+pub(crate) fn discover_app_roots(canonical_root: &Path, options: &ScanOptions) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    let mut found_root = false;
+
+    for app_root_rel in &options.app_roots {
+        if let Ok(path) = confine_relative_root(canonical_root, app_root_rel) {
+            if path.is_dir() {
+                found_root = true;
+                roots.push(path);
+            }
+        }
+    }
+
+    if !found_root {
+        roots = discover_monorepo_app_roots(canonical_root, options);
+    }
+
+    roots
 }
 
 fn discover_conventions(canonical_root: &Path, options: &ScanOptions) -> DiscoveredTree {
@@ -267,6 +341,11 @@ fn walk_app_root(
                 tree.pages
                     .push((app_root.to_path_buf(), path.to_path_buf(), route));
             }
+            ConventionKind::Layout => {
+                tree.layouts
+                    .entry(parent.to_path_buf())
+                    .or_insert_with(|| path.to_path_buf());
+            }
             ConventionKind::Loading => {
                 tree.loading_dirs.insert(parent.to_path_buf());
             }
@@ -283,24 +362,64 @@ fn walk_app_root(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn analyze_page(
+fn load_cached_file<'a>(
     canonical_root: &Path,
-    resolver: &ConfinedResolver,
     options: &ScanOptions,
-    tree: &DiscoveredTree,
-    known_routes: &BTreeSet<String>,
+    file_path: &Path,
+    cache: &'a mut BTreeMap<PathBuf, Option<CachedFile>>,
+    counters: &mut ScanCounters,
+    warnings: &mut Vec<ScanWarning>,
+) -> Option<&'a CachedFile> {
+    if !cache.contains_key(file_path) {
+        let rel = file_path.strip_prefix(canonical_root).unwrap_or(file_path);
+        let rel_str = to_posix_string(rel);
+        let loaded = match read_confined_file(canonical_root, file_path, options.max_file_bytes) {
+            Ok((canonical_file, source)) => {
+                counters.scanned_files += 1;
+                let signals = analyze_source(
+                    &canonical_file,
+                    &source,
+                    &options.link_components,
+                    &options.overlay_components,
+                );
+                Some(CachedFile {
+                    rel_path: rel_str.parse::<RelativePath>().ok(),
+                    signals,
+                })
+            }
+            Err(reason) => {
+                counters.skipped_files += 1;
+                warnings.push(ScanWarning {
+                    path: Some(rel_str),
+                    message: reason,
+                });
+                None
+            }
+        };
+        cache.insert(file_path.to_path_buf(), loaded);
+    }
+    cache.get(file_path).and_then(Option::as_ref)
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn analyze_page(
+    ctx: &PageAnalysisContext<'_>,
+    resolver: &ConfinedResolver,
+    middleware: Option<&MiddlewareAuthInfo>,
+    file_cache: &mut BTreeMap<PathBuf, Option<CachedFile>>,
     app_root: &Path,
     page_path: &Path,
     route_pattern: &str,
     counters: &mut ScanCounters,
     warnings: &mut Vec<ScanWarning>,
 ) -> Option<DiscoveredSurface> {
-    let page_rel = page_path.strip_prefix(canonical_root).unwrap_or(page_path);
+    let page_rel = page_path
+        .strip_prefix(ctx.canonical_root)
+        .unwrap_or(page_path);
     let page_rel_str = to_posix_string(page_rel);
 
     let (canonical_page, source) =
-        match read_confined_file(canonical_root, page_path, options.max_file_bytes) {
+        match read_confined_file(ctx.canonical_root, page_path, ctx.options.max_file_bytes) {
             Ok(res) => res,
             Err(reason) => {
                 counters.skipped_files += 1;
@@ -317,8 +436,8 @@ fn analyze_page(
     let signals = analyze_source(
         &canonical_page,
         &source,
-        &options.link_components,
-        &options.overlay_components,
+        &ctx.options.link_components,
+        &ctx.options.overlay_components,
     );
     if signals.parse_error_count > 0 {
         warnings.push(ScanWarning {
@@ -340,50 +459,197 @@ fn analyze_page(
 
     let mut overlays = signals.overlays;
     let mut auth_hint = signals.has_auth_guard_hint;
-    let mut raw_edges: Vec<(String, Option<String>, RelativePath, BindingConfidence)> = signals
+    let mut loading_hint = signals.has_loading_hint;
+    let mut empty_hint = signals.has_empty_hint;
+    let mut error_boundary_hint = signals.has_error_boundary_hint;
+    let mut data_or_form_hint = signals.has_data_or_form_hint;
+    let mut table_refs = signals.table_refs;
+    let mut api_calls = signals.api_calls;
+
+    let mut raw_edges: Vec<RawEdge> = signals
         .links
         .into_iter()
-        .map(|link| {
-            (
-                link.target_route,
-                link.trigger,
-                entry_file.clone(),
-                link.confidence,
-            )
+        .map(|link| RawEdge {
+            target_route: link.target_route,
+            kind: EdgeKind::Navigation,
+            trigger: link.trigger,
+            source_file: entry_file.clone(),
+            confidence: link.confidence,
         })
         .collect();
 
-    resolve_one_hop_imports(
-        canonical_root,
-        resolver,
-        options,
-        &canonical_page,
-        &signals.local_imports,
-        &mut overlays,
-        &mut auth_hint,
-        &mut raw_edges,
-        counters,
-        warnings,
-    );
+    // Resolve depth-1 and depth-2 local imports (depth-2 gathers table_refs/api_calls/auth_hint
+    // including `'use server'` action modules).
+    let mut visited_imports = BTreeSet::new();
+    visited_imports.insert(canonical_page.clone());
+    let mut depth1_targets = Vec::new();
 
+    for specifier in &signals.local_imports {
+        let Some(target_file) = resolver.resolve_local(&canonical_page, specifier) else {
+            continue;
+        };
+        if !visited_imports.insert(target_file.clone()) {
+            continue;
+        }
+        depth1_targets.push(target_file);
+    }
+
+    let mut depth2_targets = Vec::new();
+    for imp_path in &depth1_targets {
+        let Some(cached) = load_cached_file(
+            ctx.canonical_root,
+            ctx.options,
+            imp_path,
+            file_cache,
+            counters,
+            warnings,
+        ) else {
+            continue;
+        };
+        let imp_rel = imp_path
+            .strip_prefix(ctx.canonical_root)
+            .unwrap_or(imp_path);
+        let edge_kind = if is_chrome_file(imp_rel) {
+            EdgeKind::NavigationChrome
+        } else {
+            EdgeKind::Navigation
+        };
+
+        overlays.extend(cached.signals.overlays.iter().cloned());
+        auth_hint |= cached.signals.has_auth_guard_hint;
+        loading_hint |= cached.signals.has_loading_hint;
+        empty_hint |= cached.signals.has_empty_hint;
+        error_boundary_hint |= cached.signals.has_error_boundary_hint;
+        data_or_form_hint |= cached.signals.has_data_or_form_hint;
+        table_refs.extend(cached.signals.table_refs.iter().cloned());
+        api_calls.extend(cached.signals.api_calls.iter().cloned());
+
+        if let Some(source_file) = &cached.rel_path {
+            for link in &cached.signals.links {
+                raw_edges.push(RawEdge {
+                    target_route: link.target_route.clone(),
+                    kind: edge_kind,
+                    trigger: link.trigger.clone(),
+                    source_file: source_file.clone(),
+                    confidence: link.confidence,
+                });
+            }
+        }
+
+        for spec in &cached.signals.local_imports {
+            if let Some(d2_file) = resolver.resolve_local(imp_path, spec) {
+                if visited_imports.insert(d2_file.clone()) {
+                    depth2_targets.push(d2_file);
+                }
+            }
+        }
+    }
+
+    for d2_path in &depth2_targets {
+        let Some(cached) = load_cached_file(
+            ctx.canonical_root,
+            ctx.options,
+            d2_path,
+            file_cache,
+            counters,
+            warnings,
+        ) else {
+            continue;
+        };
+        table_refs.extend(cached.signals.table_refs.iter().cloned());
+        api_calls.extend(cached.signals.api_calls.iter().cloned());
+        if cached.signals.is_use_server {
+            auth_hint |= cached.signals.has_auth_guard_hint;
+        }
+    }
+
+    // Track nearest ancestor layout links as NavigationChrome.
     let page_dir = canonical_page.parent().unwrap_or(app_root);
+    if let Some(layout_path) = find_nearest_layout(app_root, page_dir, &ctx.tree.layouts) {
+        collect_layout_chrome_edges(
+            ctx.canonical_root,
+            ctx.options,
+            resolver,
+            file_cache,
+            layout_path,
+            &mut raw_edges,
+            &mut error_boundary_hint,
+            counters,
+            warnings,
+        );
+    }
+
+    // Enrich object_hints with tables from matched API endpoints.
+    for api_call in &api_calls {
+        for endpoint in ctx.api_endpoints {
+            if api_path_matches(api_call, &endpoint.path) {
+                table_refs.extend(endpoint.tables.iter().cloned());
+            }
+        }
+    }
+
+    let zone = extract_zone(app_root, page_dir, route_pattern);
+    let external_entry = is_external_entry_route(route_pattern);
+    let static_public = is_static_public_route(zone.as_deref(), route_pattern);
+    let auth_route = is_auth_route(zone.as_deref(), route_pattern);
+    let middleware_protects = middleware.is_some_and(|mw| mw.protects_route(route_pattern));
+
     let (mut states, has_not_found) = compute_inherited_states(
         app_root,
         page_dir,
-        &tree.loading_dirs,
-        &tree.error_dirs,
-        &tree.not_found_dirs,
-        &tree.unauthorized_dirs,
+        &ctx.tree.loading_dirs,
+        &ctx.tree.error_dirs,
+        &ctx.tree.not_found_dirs,
+        &ctx.tree.unauthorized_dirs,
     );
-    if auth_hint && states.unauthorized == StateCoverage::Missing {
-        states.unauthorized = StateCoverage::Draft;
+
+    states.normal = StateCoverage::Covered;
+
+    if states.loading != StateCoverage::Covered {
+        if loading_hint {
+            states.loading = StateCoverage::Covered;
+        } else if static_public && !data_or_form_hint {
+            states.loading = StateCoverage::Na;
+        } else {
+            states.loading = StateCoverage::Missing;
+        }
     }
 
-    let edges = build_discovered_edges(raw_edges, known_routes);
+    if states.error != StateCoverage::Covered {
+        states.error = if error_boundary_hint {
+            StateCoverage::Covered
+        } else {
+            StateCoverage::Missing
+        };
+    }
+
+    if states.unauthorized != StateCoverage::Covered {
+        if auth_hint || middleware_protects {
+            states.unauthorized = StateCoverage::Covered;
+        } else if static_public || auth_route || external_entry {
+            states.unauthorized = StateCoverage::Na;
+        } else {
+            states.unauthorized = StateCoverage::Missing;
+        }
+    }
+
+    states.empty = if empty_hint {
+        StateCoverage::Covered
+    } else if static_public || auth_route {
+        StateCoverage::Na
+    } else {
+        StateCoverage::Missing
+    };
+
+    let edges = build_discovered_edges(raw_edges, ctx.known_routes);
 
     Some(DiscoveredSurface {
         title: route_pattern_to_title(route_pattern),
         kind: SurfaceKind::Page,
+        channel: None,
+        zone,
+        external_entry,
+        object_hints: table_refs.into_iter().collect(),
         route_pattern: route_pattern.to_owned(),
         entry_file,
         fingerprint,
@@ -396,89 +662,132 @@ fn analyze_page(
     })
 }
 
-fn build_discovered_edges(
-    raw_edges: Vec<(String, Option<String>, RelativePath, BindingConfidence)>,
-    known_routes: &BTreeSet<String>,
-) -> Vec<DiscoveredEdge> {
-    let mut edge_set = BTreeSet::new();
-    for (target_raw, trigger, source_file, confidence) in raw_edges {
-        let (mapped_target, mapped_conf) =
-            match_route_pattern(&target_raw, known_routes, confidence);
-        edge_set.insert(DiscoveredEdge {
-            target_route: mapped_target,
-            kind: EdgeKind::Navigation,
-            trigger,
-            source_file,
-            confidence: mapped_conf,
-        });
+fn find_nearest_layout<'a>(
+    app_root: &Path,
+    page_dir: &Path,
+    layouts: &'a BTreeMap<PathBuf, PathBuf>,
+) -> Option<&'a PathBuf> {
+    let mut current = Some(page_dir);
+    while let Some(dir) = current {
+        if let Some(layout_path) = layouts.get(dir) {
+            return Some(layout_path);
+        }
+        if dir == app_root {
+            break;
+        }
+        current = dir.parent();
     }
-    edge_set.into_iter().collect()
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
-fn resolve_one_hop_imports(
+fn collect_layout_chrome_edges(
     canonical_root: &Path,
-    resolver: &ConfinedResolver,
     options: &ScanOptions,
-    canonical_page: &Path,
-    local_imports: &[String],
-    overlays: &mut BTreeSet<String>,
-    auth_hint: &mut bool,
-    raw_edges: &mut Vec<(String, Option<String>, RelativePath, BindingConfidence)>,
+    resolver: &ConfinedResolver,
+    file_cache: &mut BTreeMap<PathBuf, Option<CachedFile>>,
+    layout_path: &Path,
+    raw_edges: &mut Vec<RawEdge>,
+    error_boundary_hint: &mut bool,
     counters: &mut ScanCounters,
     warnings: &mut Vec<ScanWarning>,
 ) {
-    let mut visited_imports = BTreeSet::new();
-    visited_imports.insert(canonical_page.to_path_buf());
+    let Some(layout_cached) = load_cached_file(
+        canonical_root,
+        options,
+        layout_path,
+        file_cache,
+        counters,
+        warnings,
+    ) else {
+        return;
+    };
+    *error_boundary_hint |= layout_cached.signals.has_error_boundary_hint;
+    let layout_links = layout_cached.signals.links.clone();
+    let layout_rel = layout_cached.rel_path.clone();
+    let layout_imports = layout_cached.signals.local_imports.clone();
 
-    for specifier in local_imports {
-        let Some(target_file) = resolver.resolve_local(canonical_page, specifier) else {
+    if let Some(source_file) = layout_rel {
+        for link in layout_links {
+            raw_edges.push(RawEdge {
+                target_route: link.target_route,
+                kind: EdgeKind::NavigationChrome,
+                trigger: link.trigger,
+                source_file: source_file.clone(),
+                confidence: link.confidence,
+            });
+        }
+    }
+
+    let mut visited = BTreeSet::new();
+    visited.insert(layout_path.to_path_buf());
+    for spec in layout_imports {
+        let Some(imp_path) = resolver.resolve_local(layout_path, &spec) else {
             continue;
         };
-        if !visited_imports.insert(target_file.clone()) {
+        if !visited.insert(imp_path.clone()) {
             continue;
         }
-        let imp_rel = target_file
-            .strip_prefix(canonical_root)
-            .unwrap_or(&target_file);
-        let imp_rel_str = to_posix_string(imp_rel);
-        let (_, imp_src) =
-            match read_confined_file(canonical_root, &target_file, options.max_file_bytes) {
-                Ok(res) => res,
-                Err(reason) => {
-                    counters.skipped_files += 1;
-                    warnings.push(ScanWarning {
-                        path: Some(imp_rel_str),
-                        message: reason,
-                    });
-                    continue;
-                }
-            };
-        counters.scanned_files += 1;
-
-        let imp_signals = analyze_source(
-            &target_file,
-            &imp_src,
-            &options.link_components,
-            &options.overlay_components,
-        );
-        overlays.extend(imp_signals.overlays);
-        *auth_hint |= imp_signals.has_auth_guard_hint;
-
-        if let Ok(imp_rel_path) = imp_rel_str.parse::<RelativePath>() {
-            for link in imp_signals.links {
-                raw_edges.push((
-                    link.target_route,
-                    link.trigger,
-                    imp_rel_path.clone(),
-                    link.confidence,
-                ));
+        let Some(imp_cached) = load_cached_file(
+            canonical_root,
+            options,
+            &imp_path,
+            file_cache,
+            counters,
+            warnings,
+        ) else {
+            continue;
+        };
+        *error_boundary_hint |= imp_cached.signals.has_error_boundary_hint;
+        if let Some(source_file) = &imp_cached.rel_path {
+            for link in &imp_cached.signals.links {
+                raw_edges.push(RawEdge {
+                    target_route: link.target_route.clone(),
+                    kind: EdgeKind::NavigationChrome,
+                    trigger: link.trigger.clone(),
+                    source_file: source_file.clone(),
+                    confidence: link.confidence,
+                });
             }
         }
     }
 }
 
-fn match_route_pattern(
+fn build_discovered_edges(
+    raw_edges: Vec<RawEdge>,
+    known_routes: &BTreeSet<String>,
+) -> Vec<DiscoveredEdge> {
+    let mut by_target: BTreeMap<String, DiscoveredEdge> = BTreeMap::new();
+    for raw in raw_edges {
+        let (mapped_target, mapped_conf) =
+            match_route_pattern(&raw.target_route, known_routes, raw.confidence);
+        let candidate = DiscoveredEdge {
+            target_route: mapped_target.clone(),
+            kind: raw.kind,
+            trigger: raw.trigger,
+            source_file: raw.source_file,
+            confidence: mapped_conf,
+        };
+        match by_target.get(&mapped_target) {
+            None => {
+                by_target.insert(mapped_target, candidate);
+            }
+            Some(existing) => {
+                // `Navigation` wins over `NavigationChrome`; within same kind prefer `Exact`.
+                let nav_wins = existing.kind == EdgeKind::NavigationChrome
+                    && candidate.kind == EdgeKind::Navigation;
+                let same_kind_better =
+                    existing.kind == candidate.kind && candidate.confidence < existing.confidence;
+                if nav_wins || same_kind_better {
+                    by_target.insert(mapped_target, candidate);
+                }
+            }
+        }
+    }
+    by_target.into_values().collect()
+}
+
+pub(crate) fn match_route_pattern(
     raw_target: &str,
     known_routes: &BTreeSet<String>,
     base_confidence: BindingConfidence,
@@ -505,6 +814,21 @@ fn match_route_pattern(
     (raw_target.to_owned(), base_confidence)
 }
 
-fn to_posix_string(path: &Path) -> String {
+fn api_path_matches(raw_call: &str, endpoint_path: &str) -> bool {
+    if raw_call == endpoint_path {
+        return true;
+    }
+    let call_segs: Vec<&str> = raw_call.split('/').filter(|s| !s.is_empty()).collect();
+    let end_segs: Vec<&str> = endpoint_path.split('/').filter(|s| !s.is_empty()).collect();
+    if call_segs.len() != end_segs.len() {
+        return false;
+    }
+    end_segs
+        .iter()
+        .zip(call_segs.iter())
+        .all(|(e, c)| e == c || (e.starts_with('[') && e.ends_with(']')) || *c == "[*]")
+}
+
+pub(crate) fn to_posix_string(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }

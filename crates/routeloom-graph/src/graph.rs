@@ -10,8 +10,8 @@ use routeloom_model::{
     DiagnosticCode, DiagnosticItem, DiagnosticReport, DiagnosticSeverity, DomainObject, EdgeKind,
     EntityId, EntityStatusSummary, ImpactedNode, ObjectId, Persona, PersonaAccessLevel, PersonaId,
     ProposalId, RevHash, RuleId, Scenario, ScenarioId, StaleDetail, StaleReason, StaleStatus,
-    StateCoverage, Surface, SurfaceId, SurfaceStateKey, SurfaceStatus, TrackerLinksFile,
-    TrackerTicketStatus,
+    StateCoverage, Surface, SurfaceId, SurfaceKind, SurfaceStateKey, SurfaceStatus,
+    TrackerLinksFile, TrackerTicketStatus,
 };
 use routeloom_store::{CorruptFileError, LoadedProposal, RepoSnapshot};
 
@@ -674,20 +674,28 @@ impl ProductGraph {
     fn collect_security_diagnostics(&self, items: &mut Vec<DiagnosticItem>) {
         self.collect_rls_ui_asymmetries(items);
 
-        if !self.snapshot.personas.is_empty() {
-            for object in self.snapshot.objects.values() {
-                if object.rls_matrix.is_empty() {
-                    items.push(DiagnosticItem {
-                        code: DiagnosticCode::ObjectMissingRls,
-                        severity: DiagnosticSeverity::Warning,
-                        entity_id: Some(EntityId::from(object.id.clone())),
-                        message: format!(
-                            "Domain object `{}` defines no RLS permissions while {} persona(s) exist",
-                            object.name,
-                            self.snapshot.personas.len()
-                        ),
-                    });
-                }
+        for object in self.snapshot.objects.values() {
+            if object.rls_enabled == Some(false) {
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::ObjectMissingRls,
+                    severity: DiagnosticSeverity::Warning,
+                    entity_id: Some(EntityId::from(object.id.clone())),
+                    message: format!(
+                        "Domain object `{}` has SQL Row-Level Security explicitly disabled",
+                        object.name
+                    ),
+                });
+            } else if !self.snapshot.personas.is_empty() && object.rls_matrix.is_empty() {
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::ObjectMissingRls,
+                    severity: DiagnosticSeverity::Warning,
+                    entity_id: Some(EntityId::from(object.id.clone())),
+                    message: format!(
+                        "Domain object `{}` defines no RLS permissions while {} persona(s) exist",
+                        object.name,
+                        self.snapshot.personas.len()
+                    ),
+                });
             }
         }
 
@@ -738,6 +746,7 @@ impl ProductGraph {
                 continue;
             }
 
+            let context_label = format!("via {}", rule.code);
             for surface_id in &rule.surface_ids {
                 let Some(surface) = self.surface(surface_id) else {
                     continue;
@@ -745,45 +754,77 @@ impl ProductGraph {
                 if surface.status == SurfaceStatus::Deprecated {
                     continue;
                 }
+                self.push_rls_ui_asymmetries_for(
+                    surface,
+                    object,
+                    &context_label,
+                    &mut seen_pairs,
+                    items,
+                );
+            }
+        }
 
-                for persona in self.snapshot.personas.values() {
-                    if !seen_pairs.insert((
-                        surface.id.clone(),
-                        object.id.clone(),
-                        persona.id.clone(),
-                    )) {
-                        continue;
-                    }
-                    let ui_access = persona.access_for(surface_id);
-                    let rls = object
-                        .rls_matrix
-                        .get(&persona.id)
-                        .copied()
-                        .unwrap_or_default();
-
-                    if ui_access == PersonaAccessLevel::Allowed && !rls.has_any() {
-                        items.push(DiagnosticItem {
-                            code: DiagnosticCode::RlsUiAsymmetry,
-                            severity: DiagnosticSeverity::Warning,
-                            entity_id: Some(EntityId::from(surface.id.clone())),
-                            message: format!(
-                                "RLS/UI asymmetry on `{}` via {}: persona `{}` is allowed in UI but has no RLS rights on `{}`",
-                                surface.title, rule.code, persona.name, object.name
-                            ),
-                        });
-                    } else if ui_access == PersonaAccessLevel::Blocked && rls.can_mutate_existing()
-                    {
-                        items.push(DiagnosticItem {
-                            code: DiagnosticCode::RlsUiAsymmetry,
-                            severity: DiagnosticSeverity::Warning,
-                            entity_id: Some(EntityId::from(surface.id.clone())),
-                            message: format!(
-                                "RLS/UI asymmetry on `{}` via {}: persona `{}` is blocked in UI but holds update/delete RLS rights on `{}`",
-                                surface.title, rule.code, persona.name, object.name
-                            ),
-                        });
-                    }
+        for surface in self.snapshot.surfaces.values() {
+            if surface.status == SurfaceStatus::Deprecated {
+                continue;
+            }
+            for object_id in &surface.object_refs {
+                let Some(object) = self.object(object_id) else {
+                    continue;
+                };
+                if object.rls_matrix.is_empty() {
+                    continue;
                 }
+                self.push_rls_ui_asymmetries_for(
+                    surface,
+                    object,
+                    "via direct object_refs",
+                    &mut seen_pairs,
+                    items,
+                );
+            }
+        }
+    }
+
+    fn push_rls_ui_asymmetries_for(
+        &self,
+        surface: &Surface,
+        object: &DomainObject,
+        context_label: &str,
+        seen_pairs: &mut BTreeSet<(SurfaceId, ObjectId, PersonaId)>,
+        items: &mut Vec<DiagnosticItem>,
+    ) {
+        for persona in self.snapshot.personas.values() {
+            if !seen_pairs.insert((surface.id.clone(), object.id.clone(), persona.id.clone())) {
+                continue;
+            }
+            let ui_access = persona.access_for(&surface.id);
+            let rls = object
+                .rls_matrix
+                .get(&persona.id)
+                .copied()
+                .unwrap_or_default();
+
+            if ui_access == PersonaAccessLevel::Allowed && !rls.has_any() {
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::RlsUiAsymmetry,
+                    severity: DiagnosticSeverity::Warning,
+                    entity_id: Some(EntityId::from(surface.id.clone())),
+                    message: format!(
+                        "RLS/UI asymmetry on `{}` {context_label}: persona `{}` is allowed in UI but has no RLS rights on `{}`",
+                        surface.title, persona.name, object.name
+                    ),
+                });
+            } else if ui_access == PersonaAccessLevel::Blocked && rls.can_mutate_existing() {
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::RlsUiAsymmetry,
+                    severity: DiagnosticSeverity::Warning,
+                    entity_id: Some(EntityId::from(surface.id.clone())),
+                    message: format!(
+                        "RLS/UI asymmetry on `{}` {context_label}: persona `{}` is blocked in UI but holds update/delete RLS rights on `{}`",
+                        surface.title, persona.name, object.name
+                    ),
+                });
             }
         }
     }
@@ -821,7 +862,11 @@ impl ProductGraph {
                         message: format!("Surface `{}` has no outgoing links", surface.title),
                     });
                 }
-                if surface.edges.is_empty() && !incoming_surfaces.contains(&surface.id) {
+                if surface.edges.is_empty()
+                    && !incoming_surfaces.contains(&surface.id)
+                    && !surface.external_entry
+                    && surface.kind != SurfaceKind::OffApp
+                {
                     items.push(DiagnosticItem {
                         code: DiagnosticCode::OrphanSurface,
                         severity: DiagnosticSeverity::Warning,

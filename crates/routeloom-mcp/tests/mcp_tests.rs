@@ -25,7 +25,7 @@ fn parse_resp(raw: Option<String>) -> Value {
 async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     let dir = init_fixture_repo();
 
-    // ReadOnly mode exposes 5 tools and blocks propose_change.
+    // ReadOnly mode exposes 6 tools and blocks propose_change.
     let mut ro = McpServer::new(dir.path(), McpMode::ReadOnly);
     let list_ro = parse_resp(
         ro.handle_line(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string())
@@ -33,7 +33,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     );
     assert_eq!(
         list_ro["result"]["tools"].as_array().expect("tools").len(),
-        5
+        6
     );
 
     let blocked = parse_resp(
@@ -59,7 +59,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     );
     assert_eq!(blocked["error"]["code"], -32602);
 
-    // Propose mode exposes 6 tools and rejects oversized / unknown fields / invalid off_app patch.
+    // Propose mode exposes 7 tools and rejects oversized / unknown fields / invalid off_app patch.
     let mut rw = McpServer::new(dir.path(), McpMode::Propose).with_rate_limit(3);
     let propose_tools = parse_resp(
         rw.handle_line(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string())
@@ -70,7 +70,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
             .as_array()
             .expect("tools")
             .len(),
-        6
+        7
     );
 
     let unknown = parse_resp(
@@ -247,4 +247,126 @@ async fn mcp_bridge_relays_to_live_daemon_and_emits_sse_proposal_added() {
     );
 
     running.shutdown().await.expect("shutdown");
+}
+
+async fn call_propose(
+    mcp: &mut McpServer,
+    id: u64,
+    lens: &str,
+    kind: &str,
+    title: &str,
+    patch: Value,
+) -> Value {
+    parse_resp(
+        mcp.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": {
+                    "name": "propose_change",
+                    "arguments": {
+                        "lens": lens,
+                        "kind": kind,
+                        "title": title,
+                        "rationale": "Draft validation test",
+                        "patch": patch
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    )
+}
+
+#[tokio::test]
+async fn mcp_read_ingestion_pack_and_draft_patch_validation() {
+    let dir = init_fixture_repo();
+    let mut mcp = McpServer::new(dir.path(), McpMode::Propose);
+
+    let pack_resp = parse_resp(
+        mcp.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "read_ingestion_pack",
+                    "arguments": {}
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    );
+    assert_eq!(pack_resp["result"]["isError"], false);
+    assert!(pack_resp["result"]["structuredContent"]["estimated_tokens"]
+        .as_u64()
+        .is_some());
+    assert!(pack_resp["result"]["structuredContent"]["zones"].is_array());
+
+    // Invalid CreatePersona, CreateBusinessRule, and CreateScenario patches are rejected.
+    for (id, lens, kind, title, patch) in [
+        (
+            2,
+            "explorer",
+            "persona_draft",
+            "Bad persona",
+            json!({ "op": "create_persona", "name": "Admin", "role": "   " }),
+        ),
+        (
+            3,
+            "security",
+            "rule_draft",
+            "Bad rule",
+            json!({ "op": "create_business_rule", "code": "RM-001", "title": "Rule", "statement": "" }),
+        ),
+        (
+            4,
+            "simulator",
+            "scenario_draft",
+            "Bad scenario",
+            json!({ "op": "create_scenario", "code": "", "title": "Checkout" }),
+        ),
+    ] {
+        let err_resp = call_propose(&mut mcp, id, lens, kind, title, patch).await;
+        assert_eq!(
+            err_resp["error"]["code"], -32602,
+            "expected -32602 for invalid {kind}"
+        );
+    }
+
+    // Valid CreatePersona, CreateBusinessRule, and CreateScenario succeed.
+    for (id, kind, title, patch) in [
+        (
+            5,
+            "persona_draft",
+            "Owner persona",
+            json!({ "op": "create_persona", "name": "Owner", "role": "owner" }),
+        ),
+        (
+            6,
+            "rule_draft",
+            "Billing rule",
+            json!({
+                "op": "create_business_rule",
+                "code": "RM-010",
+                "title": "Billing lock",
+                "statement": "Only owners can cancel plans."
+            }),
+        ),
+        (
+            7,
+            "scenario_draft",
+            "Upgrade flow",
+            json!({ "op": "create_scenario", "code": "SC-010", "title": "Upgrade to Pro" }),
+        ),
+    ] {
+        let ok_resp = call_propose(&mut mcp, id, "explorer", kind, title, patch).await;
+        assert_eq!(
+            ok_resp["result"]["isError"], false,
+            "expected ok for {kind}"
+        );
+    }
 }

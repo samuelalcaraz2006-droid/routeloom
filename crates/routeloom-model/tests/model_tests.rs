@@ -7,10 +7,11 @@ use routeloom_model::{
     DiagnosticReport, DomainObject, EdgeKind, EntityId, ErrorCost, Fidelity, GeneratedTicket,
     Manifest, ObjectField, ObjectId, OffAppChannel, Persona, PersonaAccessLevel, PersonaId,
     Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState,
-    ProposalTargetRef, RelativePath, RevHash, RlsPermissions, RuleId, RuleSeverity, Scenario,
-    ScenarioId, ScenarioStep, StateCoverage, Surface, SurfaceArchetype, SurfaceEdge, SurfaceId,
-    SurfaceKind, SurfaceStateKey, SurfaceStates, SurfaceStatus, TechComfort, TrackerLink,
-    TrackerLinksFile, TrackerProvider, TrackerTicketStatus, UsageFrequency,
+    ProposalTargetRef, ReadingPriority, RelativePath, RevHash, RlsPermissions, RuleId,
+    RuleSeverity, Scenario, ScenarioId, ScenarioStep, SqlPolicySummary, StateCoverage, Surface,
+    SurfaceArchetype, SurfaceEdge, SurfaceId, SurfaceKind, SurfaceStateKey, SurfaceStates,
+    SurfaceStatus, TechComfort, TrackerLink, TrackerLinksFile, TrackerProvider,
+    TrackerTicketStatus, UsageFrequency, WireframeBlock, WireframeSpec,
 };
 
 fn sample_decision() -> Decision {
@@ -47,6 +48,9 @@ fn sample_surface(target_id: SurfaceId) -> Surface {
         fidelity: Fidelity::LiveMockup,
         status: SurfaceStatus::Existing,
         archetype: Some(SurfaceArchetype::BulkList),
+        zone: Some("quotes".to_owned()),
+        external_entry: true,
+        object_refs: vec![ObjectId::try_from("obj_01j90bj0000000000000000001".to_owned()).unwrap()],
         code_binding: Some(CodeBinding {
             route_pattern: "/quotes".to_owned(),
             entry_file: RelativePath::try_from("src/app/(app)/quotes/page.tsx".to_owned()).unwrap(),
@@ -190,7 +194,18 @@ fn toml_roundtrip_is_deterministic_for_all_core_documents() {
     assert_eq!(dec, d_parsed);
     d_parsed.validate().unwrap();
 
-    let surf = sample_surface(SurfaceId::generate());
+    let mut surf = sample_surface(SurfaceId::generate());
+    surf.wireframe = Some(WireframeSpec {
+        blocks: vec![WireframeBlock {
+            block_type: "table".to_owned(),
+            label: "Quotes table".to_owned(),
+            intent: "Browse quotes".to_owned(),
+            priority: ReadingPriority::P1,
+            constraint: None,
+        }],
+    });
+    surf.validated_refs
+        .insert(EntityId::from(dec.id.clone()), dec.rev_hash.clone());
     let s_toml = toml::to_string_pretty(&surf).unwrap();
     let s_parsed: Surface = toml::from_str(&s_toml).unwrap();
     assert_eq!(surf, s_parsed);
@@ -222,6 +237,66 @@ fn toml_roundtrip_is_deterministic_for_all_core_documents() {
     let p_toml = toml::to_string_pretty(&prop).unwrap();
     let p_parsed: Proposal = toml::from_str(&p_toml).unwrap();
     assert_eq!(prop, p_parsed);
+}
+
+#[test]
+fn v06_proposal_patches_roundtrip_toml_without_value_after_table() {
+    let surf_id = SurfaceId::generate();
+    for (kind, patch) in [
+        (
+            ProposalKind::PersonaDraft,
+            ProposalPatch::CreatePersona {
+                name: "Manager".to_owned(),
+                role: "manager".to_owned(),
+                plan: "pro".to_owned(),
+                context: "Detected in SQL".to_owned(),
+            },
+        ),
+        (
+            ProposalKind::RuleDraft,
+            ProposalPatch::CreateBusinessRule {
+                code: "RM-010".to_owned(),
+                title: "Positive total".to_owned(),
+                statement: "Total must be > 0.".to_owned(),
+                severity: RuleSeverity::Must,
+                object_id: Some(ObjectId::generate()),
+                surface_ids: vec![surf_id.clone()],
+            },
+        ),
+        (
+            ProposalKind::ScenarioDraft,
+            ProposalPatch::CreateScenario {
+                code: "SC-010".to_owned(),
+                title: "Create quote".to_owned(),
+                goal: "Issue a quote".to_owned(),
+                persona_id: Some(PersonaId::generate()),
+                steps: vec![ScenarioStep {
+                    surface_id: surf_id,
+                    state: SurfaceStateKey::Normal,
+                    action: "Open quotes".to_owned(),
+                    expected_outcome: "List rendered".to_owned(),
+                    friction_note: None,
+                }],
+            },
+        ),
+    ] {
+        let v06_prop = Proposal {
+            id: ProposalId::generate(),
+            author: "scanner-sql".to_owned(),
+            lens: ProposalLens::Security,
+            kind,
+            title: "Draft".to_owned(),
+            rationale: "Test TOML safety".to_owned(),
+            state: ProposalState::Pending,
+            rejection_reason: None,
+            created_at: Utc.with_ymd_and_hms(2026, 12, 23, 12, 5, 0).unwrap(),
+            target_ref: ProposalTargetRef::default(),
+            patch,
+        };
+        let raw = toml::to_string_pretty(&v06_prop).unwrap();
+        let parsed: Proposal = toml::from_str(&raw).unwrap();
+        assert_eq!(v06_prop, parsed);
+    }
 }
 
 #[test]
@@ -387,6 +462,8 @@ fn rule_object_tracker_and_bundle_validate_hash_and_roundtrip() {
         id: obj_id.clone(),
         name: " Quote ".to_owned(),
         description: " Devis client ".to_owned(),
+        table_name: Some("quotes".to_owned()),
+        rls_enabled: Some(true),
         created_at: ts,
         updated_at: ts,
         rev_hash: RevHash::try_from("00000000".to_owned()).unwrap(),
@@ -399,6 +476,17 @@ fn rule_object_tracker_and_bundle_validate_hash_and_roundtrip() {
             field_type: " i64 ".to_owned(),
             required: true,
             notes: " Montant TTC ".to_owned(),
+        }],
+        raw_policies: vec![SqlPolicySummary {
+            name: "quotes_member_read".to_owned(),
+            sql_roles: vec!["authenticated".to_owned()],
+            app_roles: vec!["member".to_owned()],
+            commands: RlsPermissions {
+                read: true,
+                create: false,
+                update: false,
+                delete: false,
+            },
         }],
         rls_matrix: BTreeMap::from([(
             pers_id,

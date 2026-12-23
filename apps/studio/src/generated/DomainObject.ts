@@ -5,11 +5,13 @@ import type { ObjectId } from "./ObjectId";
 import type { PersonaId } from "./PersonaId";
 import type { RevHash } from "./RevHash";
 import type { RlsPermissions } from "./RlsPermissions";
+import type { SqlPolicySummary } from "./SqlPolicySummary";
 
 /**
  * Canonical data entity owned by the product along with its RLS matrix and endpoints.
  *
- * Scalar fields and primitive arrays (`endpoints`) precede array-of-tables (`fields`) and map
- * tables (`rls_matrix`, `validated_refs`) so TOML serialization never triggers `ValueAfterTable`.
+ * Scalar fields and primitive arrays (`endpoints`) precede array-of-tables (`fields`,
+ * `raw_policies`) and map tables (`rls_matrix`, `validated_refs`) so TOML serialization
+ * never triggers `ValueAfterTable`.
  */
-export type DomainObject = { id: ObjectId, name: string, description: string, created_at: string, updated_at: string, rev_hash: RevHash, endpoints: Array<string>, fields: Array<ObjectField>, rls_matrix: { [key in PersonaId]?: RlsPermissions }, validated_refs: { [key in EntityId]?: RevHash }, };
+export type DomainObject = { id: ObjectId, name: string, description: string, table_name?: string, rls_enabled?: boolean, created_at: string, updated_at: string, rev_hash: RevHash, endpoints: Array<string>, fields: Array<ObjectField>, raw_policies: Array<SqlPolicySummary>, rls_matrix: { [key in PersonaId]?: RlsPermissions }, validated_refs: { [key in EntityId]?: RevHash }, };

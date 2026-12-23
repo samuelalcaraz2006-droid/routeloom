@@ -23,6 +23,11 @@
     },
     "scanners": {
       "default": {
+        "backend": {
+          "enabled": true,
+          "scan_api_routes": true,
+          "scan_emails": true
+        },
         "nextjs": {
           "app_roots": [
             "app",
@@ -42,6 +47,15 @@
             "Dialog",
             "Sheet",
             "Drawer"
+          ]
+        },
+        "sql": {
+          "enabled": true,
+          "migration_dirs": [
+            "supabase/migrations",
+            "migrations",
+            "db/migrations",
+            "drizzle"
           ]
         }
       },
@@ -93,6 +107,24 @@
               "$ref": "#/definitions/McpDefaultMode"
             }
           ]
+        }
+      }
+    },
+    "BackendScannerConfig": {
+      "description": "Static backend (API routes, Server Actions) and email template scanner configuration.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "scan_api_routes": {
+          "default": true,
+          "type": "boolean"
+        },
+        "scan_emails": {
+          "default": true,
+          "type": "boolean"
         }
       }
     },
@@ -184,6 +216,18 @@
       "description": "Enabled scanner adapter configurations.",
       "type": "object",
       "properties": {
+        "backend": {
+          "default": {
+            "enabled": true,
+            "scan_api_routes": true,
+            "scan_emails": true
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/BackendScannerConfig"
+            }
+          ]
+        },
         "nextjs": {
           "default": {
             "app_roots": [
@@ -211,6 +255,22 @@
               "$ref": "#/definitions/NextjsScannerConfig"
             }
           ]
+        },
+        "sql": {
+          "default": {
+            "enabled": true,
+            "migration_dirs": [
+              "supabase/migrations",
+              "migrations",
+              "db/migrations",
+              "drizzle"
+            ]
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/SqlScannerConfig"
+            }
+          ]
         }
       }
     },
@@ -235,6 +295,28 @@
               "$ref": "#/definitions/NetworkPolicy"
             }
           ]
+        }
+      }
+    },
+    "SqlScannerConfig": {
+      "description": "Static SQL / migrations scanner configuration (Postgres / Supabase).",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "migration_dirs": {
+          "default": [
+            "supabase/migrations",
+            "migrations",
+            "db/migrations",
+            "drizzle"
+          ],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

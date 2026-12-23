@@ -53,6 +53,9 @@
         "$ref": "#/definitions/SurfaceEdge"
       }
     },
+    "external_entry": {
+      "type": "boolean"
+    },
     "fidelity": {
       "default": "intention",
       "allOf": [
@@ -66,6 +69,12 @@
     },
     "kind": {
       "$ref": "#/definitions/SurfaceKind"
+    },
+    "object_refs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ObjectId"
+      }
     },
     "rev_hash": {
       "$ref": "#/definitions/RevHash"
@@ -119,6 +128,12 @@
           "type": "null"
         }
       ]
+    },
+    "zone": {
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "definitions": {
@@ -136,6 +151,7 @@
       "type": "string",
       "enum": [
         "scanner-nextjs",
+        "scanner-email",
         "manual"
       ]
     },
@@ -172,6 +188,7 @@
       "type": "string",
       "enum": [
         "navigation",
+        "navigation_chrome",
         "data_impact",
         "ergonomic_proposal"
       ]
@@ -185,6 +202,10 @@
         "live_mockup",
         "shipped"
       ]
+    },
+    "ObjectId": {
+      "description": "Immutable identifier for a `DomainObject` (`obj_<ulid>`).",
+      "type": "string"
     },
     "OffAppChannel": {
       "description": "Communication channel required for `off_app` surfaces.",

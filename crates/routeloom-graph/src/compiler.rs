@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use chrono::Utc;
@@ -9,15 +10,30 @@ use routeloom_model::{
 
 use crate::graph::{missing_states_for, DiagnosticScope, ProductGraph};
 
+/// Options controlling offline specification and backlog compilation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CompileOptions {
+    /// When `true`, omit already-protected objects and already-complete existing surfaces.
+    pub only_gaps: bool,
+}
+
 impl ProductGraph {
     /// Compiles the current semantic graph offline into a deterministic specification,
     /// 4-milestone roadmap, and layered ticket backlog (`front` / `back` / `tests` / `product`).
     #[must_use]
     pub fn compile_product_spec(&self) -> CompiledBundle {
+        self.compile_product_spec_with_options(CompileOptions::default())
+    }
+
+    /// Compiles the current semantic graph offline with explicit [`CompileOptions`].
+    #[must_use]
+    pub fn compile_product_spec_with_options(&self, opts: CompileOptions) -> CompiledBundle {
         let project_name = self.snapshot().manifest.project.name.clone();
         let diagnostic_summary = self.run_diagnostics(DiagnosticScope::All);
-        let tickets = self.compile_tickets(&diagnostic_summary);
-        let spec_markdown = self.compile_spec_markdown(&project_name, &diagnostic_summary);
+        let flagged_entities = entities_with_warnings_or_errors(&diagnostic_summary);
+        let tickets = self.compile_tickets(&diagnostic_summary, opts, &flagged_entities);
+        let spec_markdown =
+            self.compile_spec_markdown(&project_name, &diagnostic_summary, opts, &flagged_entities);
         let roadmap_markdown = self.compile_roadmap_markdown(&project_name, &tickets);
 
         CompiledBundle {
@@ -30,7 +46,13 @@ impl ProductGraph {
         }
     }
 
-    fn compile_spec_markdown(&self, project_name: &str, report: &DiagnosticReport) -> String {
+    fn compile_spec_markdown(
+        &self,
+        project_name: &str,
+        report: &DiagnosticReport,
+        opts: CompileOptions,
+        flagged_entities: &BTreeSet<EntityId>,
+    ) -> String {
         let mut out = String::new();
         let _ = writeln!(out, "# Spécification Produit — {project_name}\n");
         let desc = self.snapshot().manifest.project.description.trim();
@@ -65,10 +87,10 @@ impl ProductGraph {
         );
 
         self.write_personas_section(&mut out);
-        self.write_objects_section(&mut out);
+        self.write_objects_section(&mut out, opts);
         self.write_rules_section(&mut out);
         self.write_decisions_section(&mut out);
-        self.write_surfaces_section(&mut out);
+        self.write_surfaces_section(&mut out, opts, flagged_entities);
         self.write_scenarios_section(&mut out);
         write_diagnostics_section(&mut out, report);
         out
@@ -95,13 +117,17 @@ impl ProductGraph {
         out.push('\n');
     }
 
-    fn write_objects_section(&self, out: &mut String) {
+    fn write_objects_section(&self, out: &mut String, opts: CompileOptions) {
         let _ = writeln!(out, "## 2. Objets métier & Matrice RLS\n");
-        if self.objects().is_empty() {
+        let mut objects: Vec<&DomainObject> = self
+            .objects()
+            .values()
+            .filter(|o| should_include_object(o, opts))
+            .collect();
+        if objects.is_empty() {
             let _ = writeln!(out, "_Aucun objet métier défini._\n");
             return;
         }
-        let mut objects: Vec<&DomainObject> = self.objects().values().collect();
         objects.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
         for object in objects {
             let _ = writeln!(out, "### {} (`{}`)\n", object.name, object.id);
@@ -201,12 +227,17 @@ impl ProductGraph {
         }
     }
 
-    fn write_surfaces_section(&self, out: &mut String) {
+    fn write_surfaces_section(
+        &self,
+        out: &mut String,
+        opts: CompileOptions,
+        flagged_entities: &BTreeSet<EntityId>,
+    ) {
         let _ = writeln!(out, "## 5. Surfaces & Couverture d'états\n");
         let mut surfaces: Vec<&Surface> = self
             .surfaces()
             .values()
-            .filter(|s| s.status != SurfaceStatus::Deprecated)
+            .filter(|s| should_include_surface(s, opts, flagged_entities))
             .collect();
         if surfaces.is_empty() {
             let _ = writeln!(out, "_Aucune surface active._\n");
@@ -281,20 +312,34 @@ impl ProductGraph {
         }
     }
 
-    fn compile_tickets(&self, report: &DiagnosticReport) -> Vec<GeneratedTicket> {
+    fn compile_tickets(
+        &self,
+        report: &DiagnosticReport,
+        opts: CompileOptions,
+        flagged_entities: &BTreeSet<EntityId>,
+    ) -> Vec<GeneratedTicket> {
         let mut tickets = Vec::new();
         let mut seq = 1_usize;
 
-        self.push_backend_tickets(&mut tickets, &mut seq);
-        self.push_frontend_tickets(&mut tickets, &mut seq);
+        self.push_backend_tickets(&mut tickets, &mut seq, opts);
+        self.push_frontend_tickets(&mut tickets, &mut seq, opts, flagged_entities);
         self.push_test_tickets(report, &mut tickets, &mut seq);
         self.push_product_tickets(report, &mut tickets, &mut seq);
 
         tickets
     }
 
-    fn push_backend_tickets(&self, tickets: &mut Vec<GeneratedTicket>, seq: &mut usize) {
-        let mut objects: Vec<&DomainObject> = self.objects().values().collect();
+    fn push_backend_tickets(
+        &self,
+        tickets: &mut Vec<GeneratedTicket>,
+        seq: &mut usize,
+        opts: CompileOptions,
+    ) {
+        let mut objects: Vec<&DomainObject> = self
+            .objects()
+            .values()
+            .filter(|o| should_include_object(o, opts))
+            .collect();
         objects.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
 
         for object in objects {
@@ -369,11 +414,17 @@ impl ProductGraph {
         }
     }
 
-    fn push_frontend_tickets(&self, tickets: &mut Vec<GeneratedTicket>, seq: &mut usize) {
+    fn push_frontend_tickets(
+        &self,
+        tickets: &mut Vec<GeneratedTicket>,
+        seq: &mut usize,
+        opts: CompileOptions,
+        flagged_entities: &BTreeSet<EntityId>,
+    ) {
         let mut surfaces: Vec<&Surface> = self
             .surfaces()
             .values()
-            .filter(|s| s.status != SurfaceStatus::Deprecated)
+            .filter(|s| should_include_surface(s, opts, flagged_entities))
             .collect();
         surfaces.sort_by(|a, b| a.title.cmp(&b.title).then_with(|| a.id.cmp(&b.id)));
 
@@ -401,6 +452,15 @@ impl ProductGraph {
                 surface.fidelity,
                 missing.len()
             );
+            let mut labels = vec!["front".to_owned(), "surface".to_owned()];
+            if let Some(zone) = surface
+                .zone
+                .as_deref()
+                .map(str::trim)
+                .filter(|z| !z.is_empty())
+            {
+                labels.push(format!("zone:{zone}"));
+            }
             tickets.push(GeneratedTicket {
                 code: next_code(seq),
                 title: format!("Surface : {}", surface.title),
@@ -408,7 +468,7 @@ impl ProductGraph {
                 layer: "front".to_owned(),
                 priority: priority.to_owned(),
                 entity_ids,
-                labels: vec!["front".to_owned(), "surface".to_owned()],
+                labels,
             });
         }
     }
@@ -569,23 +629,86 @@ impl ProductGraph {
         for (title, layer, subtitle) in milestones {
             let _ = writeln!(out, "## {title}\n");
             let _ = writeln!(out, "_{subtitle}_\n");
-            let mut count = 0_usize;
-            for ticket in tickets.iter().filter(|t| t.layer == layer) {
-                count += 1;
-                let _ = writeln!(
-                    out,
-                    "- **[{}]** (`{}` · `{}`) {}",
-                    ticket.code, ticket.layer, ticket.priority, ticket.title
-                );
-            }
-            if count == 0 {
+            let layer_tickets: Vec<&GeneratedTicket> =
+                tickets.iter().filter(|t| t.layer == layer).collect();
+            if layer_tickets.is_empty() {
                 let _ = writeln!(out, "_Aucun ticket planifié pour ce jalon._");
+            } else if layer == "front" {
+                let mut by_zone: BTreeMap<&str, Vec<&GeneratedTicket>> = BTreeMap::new();
+                for ticket in layer_tickets {
+                    let zone = ticket
+                        .labels
+                        .iter()
+                        .find_map(|label| label.strip_prefix("zone:"))
+                        .filter(|z| !z.is_empty())
+                        .unwrap_or("Non classé");
+                    by_zone.entry(zone).or_default().push(ticket);
+                }
+                for (zone, zone_tickets) in by_zone {
+                    let _ = writeln!(out, "### Zone : {zone}\n");
+                    for ticket in zone_tickets {
+                        let _ = writeln!(
+                            out,
+                            "- **[{}]** (`{}` · `{}`) {}",
+                            ticket.code, ticket.layer, ticket.priority, ticket.title
+                        );
+                    }
+                    out.push('\n');
+                }
+                continue;
+            } else {
+                for ticket in layer_tickets {
+                    let _ = writeln!(
+                        out,
+                        "- **[{}]** (`{}` · `{}`) {}",
+                        ticket.code, ticket.layer, ticket.priority, ticket.title
+                    );
+                }
             }
             out.push('\n');
         }
 
         out
     }
+}
+
+fn entities_with_warnings_or_errors(report: &DiagnosticReport) -> BTreeSet<EntityId> {
+    report
+        .items
+        .iter()
+        .filter(|item| {
+            matches!(
+                item.severity,
+                DiagnosticSeverity::Warning | DiagnosticSeverity::Error
+            )
+        })
+        .filter_map(|item| item.entity_id.clone())
+        .collect()
+}
+
+fn should_include_object(object: &DomainObject, opts: CompileOptions) -> bool {
+    if !opts.only_gaps {
+        return true;
+    }
+    object.rls_matrix.is_empty() || object.rls_enabled == Some(false)
+}
+
+fn should_include_surface(
+    surface: &Surface,
+    opts: CompileOptions,
+    flagged_entities: &BTreeSet<EntityId>,
+) -> bool {
+    if surface.status == SurfaceStatus::Deprecated {
+        return false;
+    }
+    if !opts.only_gaps {
+        return true;
+    }
+    if surface.status != SurfaceStatus::Existing {
+        return true;
+    }
+    !missing_states_for(surface).is_empty()
+        || flagged_entities.contains(&EntityId::from(surface.id.clone()))
 }
 
 fn write_diagnostics_section(out: &mut String, report: &DiagnosticReport) {

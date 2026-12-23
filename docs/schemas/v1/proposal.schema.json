@@ -72,6 +72,7 @@
       "type": "string",
       "enum": [
         "navigation",
+        "navigation_chrome",
         "data_impact",
         "ergonomic_proposal"
       ]
@@ -86,6 +87,10 @@
         "shipped"
       ]
     },
+    "ObjectId": {
+      "description": "Immutable identifier for a `DomainObject` (`obj_<ulid>`).",
+      "type": "string"
+    },
     "OffAppChannel": {
       "description": "Communication channel required for `off_app` surfaces.",
       "type": "string",
@@ -96,19 +101,26 @@
         "billing"
       ]
     },
+    "PersonaId": {
+      "description": "Immutable identifier for a Persona (`pers_<ulid>`).",
+      "type": "string"
+    },
     "ProposalId": {
       "description": "Immutable identifier for an AI Proposal (`prop_<ulid>`).",
       "type": "string"
     },
     "ProposalKind": {
-      "description": "Category of quarantined AI proposal.",
+      "description": "Category of quarantined AI or scanner proposal.",
       "type": "string",
       "enum": [
         "finding",
         "ghost_surface",
         "decision_draft",
         "edge_proposal",
-        "reconcile_suggestion"
+        "reconcile_suggestion",
+        "persona_draft",
+        "rule_draft",
+        "scenario_draft"
       ]
     },
     "ProposalLens": {
@@ -351,6 +363,130 @@
               "$ref": "#/definitions/SurfaceId"
             }
           }
+        },
+        {
+          "type": "object",
+          "required": [
+            "name",
+            "op",
+            "role"
+          ],
+          "properties": {
+            "context": {
+              "default": "",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "create_persona"
+              ]
+            },
+            "plan": {
+              "default": "",
+              "type": "string"
+            },
+            "role": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "code",
+            "op",
+            "statement",
+            "title"
+          ],
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "object_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ObjectId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "create_business_rule"
+              ]
+            },
+            "severity": {
+              "default": "must",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/RuleSeverity"
+                }
+              ]
+            },
+            "statement": {
+              "type": "string"
+            },
+            "surface_ids": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/SurfaceId"
+              }
+            },
+            "title": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "code",
+            "op",
+            "title"
+          ],
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "goal": {
+              "default": "",
+              "type": "string"
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "create_scenario"
+              ]
+            },
+            "persona_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/PersonaId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "steps": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/ScenarioStep"
+              }
+            },
+            "title": {
+              "type": "string"
+            }
+          }
         }
       ]
     },
@@ -386,6 +522,49 @@
               "type": "null"
             }
           ]
+        }
+      }
+    },
+    "RuleSeverity": {
+      "description": "Normative enforcement strength of a `BusinessRule` (`RM-XXX`).",
+      "type": "string",
+      "enum": [
+        "must",
+        "should",
+        "info"
+      ]
+    },
+    "ScenarioStep": {
+      "description": "Ordered step in a human-paced usage Scenario / Walkthrough.",
+      "type": "object",
+      "required": [
+        "action",
+        "surface_id"
+      ],
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "expected_outcome": {
+          "default": "",
+          "type": "string"
+        },
+        "friction_note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "default": "normal",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SurfaceStateKey"
+            }
+          ]
+        },
+        "surface_id": {
+          "$ref": "#/definitions/SurfaceId"
         }
       }
     },

@@ -1,16 +1,23 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use routeloom_model::{
     BusinessRule, ContextItem, ContextPriority, DecisionStatus, DomainObject, EntityId,
     FocusedContextPack, MacroDecisionEntry, MacroIndexPack, MacroObjectEntry, MacroPersonaEntry,
-    MacroRuleEntry, MacroScenarioEntry, MacroSurfaceEntry, Persona, ProposalId, ProposalState,
-    Scenario, StaleStatus, SurfaceStatus,
+    MacroRuleEntry, MacroScenarioEntry, MacroSurfaceEntry, Persona, ProposalId, ProposalKind,
+    ProposalState, Scenario, StaleStatus, SurfaceStatus,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::error::GraphError;
 use crate::graph::{missing_states_for, ProductGraph};
+
+/// Default token budget for compact onboarding/ingestion packs.
+pub const DEFAULT_INGESTION_PACK_BUDGET: usize = 3_000;
+
+const MAX_INGESTION_SAMPLE_ROUTES: usize = 5;
+const MAX_INGESTION_OBJECTS: usize = 25;
+const MAX_INGESTION_SURFACES_WITHOUT_INTENT: usize = 20;
 
 /// Default token budget for Level-2 focused context packs (`ADR-0011`).
 pub const DEFAULT_FOCUSED_PACK_BUDGET: usize = 3_000;
@@ -39,6 +46,39 @@ fn estimate_json_tokens(value: &serde_json::Value) -> Result<usize, GraphError> 
     let serialized =
         serde_json::to_string(value).map_err(|err| GraphError::Serialization(err.to_string()))?;
     Ok(estimate_tokens(&serialized))
+}
+
+fn estimate_value_tokens(value: &serde_json::Value) -> usize {
+    serde_json::to_string(value).map_or(0, |s| estimate_tokens(&s))
+}
+
+fn trim_ingestion_pack_to_budget(
+    pack: &mut serde_json::Value,
+    zones: &mut Vec<serde_json::Value>,
+    objects: &mut Vec<serde_json::Value>,
+    surfaces_without_intent: &mut Vec<serde_json::Value>,
+) {
+    let mut est = estimate_value_tokens(pack);
+    while est > DEFAULT_INGESTION_PACK_BUDGET && !surfaces_without_intent.is_empty() {
+        surfaces_without_intent.pop();
+        pack["surfaces_without_intent"] = json!(*surfaces_without_intent);
+        est = estimate_value_tokens(pack);
+    }
+    while est > DEFAULT_INGESTION_PACK_BUDGET && !objects.is_empty() {
+        objects.pop();
+        pack["objects"] = json!(*objects);
+        est = estimate_value_tokens(pack);
+    }
+    while est > DEFAULT_INGESTION_PACK_BUDGET && !zones.is_empty() {
+        zones.pop();
+        pack["zones"] = json!(*zones);
+        est = estimate_value_tokens(pack);
+    }
+    pack["estimated_tokens"] = json!(est);
+    let final_est = estimate_value_tokens(pack);
+    if final_est != est {
+        pack["estimated_tokens"] = json!(final_est);
+    }
 }
 
 impl ProductGraph {
@@ -154,6 +194,153 @@ impl ProductGraph {
         };
         pack.estimated_tokens = serde_json::to_string(&pack).map_or(0, |s| estimate_tokens(&s));
         pack
+    }
+
+    /// Builds a compact onboarding/ingestion pack targeting `<= 3 000` tokens.
+    #[must_use]
+    pub fn build_ingestion_pack(&self) -> serde_json::Value {
+        let (mut zones, mut surfaces_without_intent) = self.collect_ingestion_zones_and_intent();
+        let (mut objects, total_objects, objects_missing_rls_count) =
+            self.collect_ingestion_objects();
+
+        let personas: Vec<serde_json::Value> = self
+            .personas()
+            .values()
+            .map(|p| json!({ "id": p.id, "name": p.name, "role": p.role }))
+            .collect();
+
+        let pending_persona_drafts = self
+            .proposals()
+            .values()
+            .filter(|loaded| {
+                loaded.proposal.state == ProposalState::Pending
+                    && loaded.proposal.kind == ProposalKind::PersonaDraft
+            })
+            .count();
+
+        let instructions = "Use `propose_change` to enrich this graph without modifying official files: \
+            `persona_draft` with `op: create_persona` (`CreatePersona`), \
+            `rule_draft` with `op: create_business_rule` (`CreateBusinessRule`), \
+            `scenario_draft` with `op: create_scenario` (`CreateScenario`), \
+            or `op: update_surface` (`UpdateSurface`) to replace auto-discovered route summaries with product intent.";
+
+        let mut pack = json!({
+            "zones": zones,
+            "objects": objects,
+            "total_objects": total_objects,
+            "objects_missing_rls_count": objects_missing_rls_count,
+            "personas": personas,
+            "pending_persona_drafts": pending_persona_drafts,
+            "surfaces_without_intent": surfaces_without_intent,
+            "instructions": instructions,
+            "estimated_tokens": 0,
+        });
+
+        trim_ingestion_pack_to_budget(
+            &mut pack,
+            &mut zones,
+            &mut objects,
+            &mut surfaces_without_intent,
+        );
+        pack
+    }
+
+    fn collect_ingestion_zones_and_intent(
+        &self,
+    ) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+        let mut zones_map: BTreeMap<&str, (usize, usize, Vec<String>)> = BTreeMap::new();
+        let mut surfaces_without_intent: Vec<serde_json::Value> = Vec::new();
+
+        for surface in self
+            .surfaces()
+            .values()
+            .filter(|s| s.status != SurfaceStatus::Deprecated)
+        {
+            let zone_key = surface
+                .zone
+                .as_deref()
+                .map(str::trim)
+                .filter(|z| !z.is_empty())
+                .unwrap_or("Non classé");
+            let entry = zones_map
+                .entry(zone_key)
+                .or_insert_with(|| (0, 0, Vec::new()));
+            entry.0 += 1;
+            entry.1 += missing_states_for(surface).len();
+            let route = surface
+                .code_binding
+                .as_ref()
+                .map(|b| b.route_pattern.as_str());
+            if let Some(route_pat) = route {
+                if entry.2.len() < MAX_INGESTION_SAMPLE_ROUTES
+                    && !entry.2.iter().any(|r| r == route_pat)
+                {
+                    entry.2.push(route_pat.to_owned());
+                }
+            }
+
+            if surface.summary.starts_with("Discovered route")
+                && surfaces_without_intent.len() < MAX_INGESTION_SURFACES_WITHOUT_INTENT
+            {
+                surfaces_without_intent.push(json!({
+                    "id": surface.id,
+                    "title": surface.title,
+                    "route_pattern": route,
+                    "zone": surface.zone,
+                }));
+            }
+        }
+
+        let zones = zones_map
+            .into_iter()
+            .map(
+                |(zone, (surface_count, missing_state_count, sample_routes))| {
+                    json!({
+                        "zone": zone,
+                        "surface_count": surface_count,
+                        "missing_state_count": missing_state_count,
+                        "sample_routes": sample_routes,
+                    })
+                },
+            )
+            .collect();
+        (zones, surfaces_without_intent)
+    }
+
+    fn collect_ingestion_objects(&self) -> (Vec<serde_json::Value>, usize, usize) {
+        let total_objects = self.objects().len();
+        let mut sorted_objects: Vec<&DomainObject> = self.objects().values().collect();
+        let objects_missing_rls_count = sorted_objects
+            .iter()
+            .filter(|o| o.rls_enabled == Some(false) || o.rls_matrix.is_empty())
+            .count();
+        sorted_objects.sort_by(|a, b| {
+            let a_priority =
+                u8::from(a.rls_enabled != Some(false)) + u8::from(!a.rls_matrix.is_empty());
+            let b_priority =
+                u8::from(b.rls_enabled != Some(false)) + u8::from(!b.rls_matrix.is_empty());
+            a_priority
+                .cmp(&b_priority)
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+
+        let objects = sorted_objects
+            .into_iter()
+            .take(MAX_INGESTION_OBJECTS)
+            .map(|obj| {
+                json!({
+                    "id": obj.id,
+                    "name": obj.name,
+                    "table_name": obj.table_name,
+                    "rls_enabled": obj.rls_enabled,
+                    "field_count": obj.fields.len(),
+                    "policy_count": obj.raw_policies.len(),
+                    "has_rls_matrix": !obj.rls_matrix.is_empty(),
+                })
+            })
+            .collect();
+        (objects, total_objects, objects_missing_rls_count)
     }
 
     /// Builds a Level-2 focused context pack scoped around `target_id`.

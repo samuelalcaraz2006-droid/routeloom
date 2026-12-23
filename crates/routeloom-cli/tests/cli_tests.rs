@@ -83,7 +83,7 @@ fn vertical_slice_init_scan_apply_idempotent_check_and_packs() {
     // 3. Apply scan persists 13 surfaces and wires real navigation edges.
     let applied = run_json(temp.path(), &["scan", "--apply", "--json"]);
     assert_eq!(applied["applied"], true);
-    assert_eq!(applied["apply_summary"]["created"], 13);
+    assert_eq!(applied["apply_summary"]["surfaces_created"], 13);
     assert!(
         applied["apply_summary"]["edges_wired"]
             .as_u64()
@@ -97,9 +97,10 @@ fn vertical_slice_init_scan_apply_idempotent_check_and_packs() {
 
     // 4. Second `--apply` is completely idempotent (0 created, 0 updated, 0 duplicates).
     let second = run_json(temp.path(), &["scan", "--apply", "--json"]);
-    assert_eq!(second["apply_summary"]["created"], 0);
-    assert_eq!(second["apply_summary"]["updated"], 0);
+    assert_eq!(second["apply_summary"]["surfaces_created"], 0);
+    assert_eq!(second["apply_summary"]["surfaces_updated"], 0);
     assert_eq!(second["apply_summary"]["edges_wired"], 0);
+    assert_eq!(second["apply_summary"]["layout_placed"], 0);
     assert_eq!(
         count_toml_files(&temp.path().join(".routeloom/surfaces")),
         13
@@ -196,7 +197,7 @@ fn cli_mcp_stdio_and_proposal_stage_work_end_to_end() {
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "routeloom-mcp");
     assert_eq!(
         lines[1]["result"]["tools"].as_array().expect("tools").len(),
-        5
+        6
     );
 
     // Emit a proposal in Propose mode, then stage it via `routeloom proposal stage --all`.
@@ -239,6 +240,9 @@ fn seed_security_cli_fixture(root: &Path) {
         fidelity: Fidelity::LiveMockup,
         status: SurfaceStatus::Existing,
         archetype: None,
+        zone: None,
+        external_entry: false,
+        object_refs: Vec::new(),
         code_binding: None,
         states: SurfaceStates::default(),
         edges: Vec::new(),
@@ -275,6 +279,8 @@ fn seed_security_cli_fixture(root: &Path) {
             .unwrap(),
         name: "Quote".to_owned(),
         description: "Devis".to_owned(),
+        table_name: None,
+        rls_enabled: None,
         created_at: ts,
         updated_at: ts,
         rev_hash: "00000000".parse::<RevHash>().unwrap(),
@@ -285,6 +291,7 @@ fn seed_security_cli_fixture(root: &Path) {
             required: true,
             notes: String::new(),
         }],
+        raw_policies: Vec::new(),
         rls_matrix: BTreeMap::from([(
             guest.id,
             RlsPermissions {
@@ -382,4 +389,20 @@ fn cli_check_security_sarif_and_compile_out_dir_and_stdout() {
     let md_text = String::from_utf8(md_stdout.stdout).expect("utf8 markdown");
     assert!(md_text.contains("Spécification Produit"));
     assert!(md_text.contains("Backlog de tickets"));
+
+    // 5. `pack ingestion` emits compact onboarding JSON within budget.
+    let ingestion = run_json(temp.path(), &["pack", "ingestion", "--json"]);
+    assert!(ingestion["estimated_tokens"].as_u64().expect("tokens") <= 3000);
+    assert_eq!(ingestion["total_objects"], 1);
+
+    // 6. `compile --only-gaps --format linear-json` succeeds and omits already-protected objects.
+    let gaps_json = run_json(
+        temp.path(),
+        &["compile", "--only-gaps", "--format", "linear-json"],
+    );
+    assert_eq!(gaps_json["project"], "demo-saas");
+    assert!(
+        gaps_json["issues"].as_array().expect("issues").len()
+            <= linear_json["issues"].as_array().expect("issues").len()
+    );
 }

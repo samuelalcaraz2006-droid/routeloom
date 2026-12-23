@@ -9,6 +9,7 @@ import { ProposalsDrawer } from "../components/ProposalsDrawer";
 import { RulesRlsView } from "../components/RulesRlsView";
 import { ScenariosView } from "../components/ScenariosView";
 import { SpecsExportView } from "../components/SpecsExportView";
+import { parseMarkdownSections } from "../components/SpecReadableView";
 import { SurfaceNode } from "../components/SurfaceNode";
 import { ThemeToggle } from "../components/ui";
 import { WelcomeView } from "../components/WelcomeView";
@@ -32,6 +33,8 @@ const SAMPLE_SURFACE: Surface = {
   kind: "page",
   fidelity: "live_mockup",
   status: "existing",
+  external_entry: false,
+  object_refs: [],
   code_binding: {
     route_pattern: "/quotes",
     entry_file: "src/app/(app)/quotes/page.tsx",
@@ -65,6 +68,7 @@ describe("RouteLoom Studio components", () => {
       trackerLinks: [],
       previewProfiles: [],
       compiledBundle: null,
+      compileOnlyGaps: false,
       activePreviewProfileId: null,
       focusedRuleId: null,
       statuses: {},
@@ -620,6 +624,7 @@ describe("RouteLoom Studio components", () => {
       fields: [
         { name: "total_cents", field_type: "integer", required: true, notes: "Montant HT" },
       ],
+      raw_policies: [],
       rls_matrix: {
         [persona.id]: { read: true, create: true, update: false, delete: false },
       },
@@ -703,11 +708,20 @@ describe("RouteLoom Studio components", () => {
       created_at: "2026-12-23T12:00:00Z",
       updated_at: "2026-12-23T12:00:00Z",
     };
-    const compileSpec = vi.fn().mockResolvedValue(bundle);
+    const fetchCompiledSpec = vi.fn().mockResolvedValue(bundle);
+    const fetchIngestionPack = vi.fn().mockResolvedValue({
+      zones: ["app"],
+      objects: [],
+      personas: [],
+      surfaces_without_intent: [],
+      instructions: "Annoter les surfaces",
+      estimated_tokens: 420,
+    });
 
     useStudioStore.setState({
       surfaces: [SAMPLE_SURFACE],
       compiledBundle: bundle,
+      compileOnlyGaps: false,
       trackerLinks: [trackerLink],
       statuses: {
         [SAMPLE_SURFACE.id]: {
@@ -722,14 +736,31 @@ describe("RouteLoom Studio components", () => {
           ],
         },
       },
-      compileSpec,
+      fetchCompiledSpec,
+      fetchIngestionPack,
     });
 
     render(<SpecsExportView />);
     await waitFor(() => {
-      expect(compileSpec).toHaveBeenCalledTimes(1);
+      expect(fetchCompiledSpec).toHaveBeenCalledWith(false);
     });
+    expect(screen.getByTestId("spec-readable-view")).toBeInTheDocument();
+    expect(screen.getByText(/Surfaces & Couverture d'états/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Markdown brut/i }));
     expect(screen.getByText(/# Demo SaaS — SPEC/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("switch", { name: /Delta uniquement/i }));
+    await waitFor(() => {
+      expect(fetchCompiledSpec).toHaveBeenCalledWith(true);
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Copier Pack d'ingestion/i }),
+    );
+    await waitFor(() => {
+      expect(fetchIngestionPack).toHaveBeenCalledTimes(1);
+    });
 
     fireEvent.click(screen.getByRole("button", { name: /Roadmap & Backlog/i }));
     expect(screen.getByText("TCK-001")).toBeInTheDocument();
@@ -778,5 +809,334 @@ describe("RouteLoom Studio components", () => {
     await waitFor(() => {
       expect(simulatePreviewProfile).toHaveBeenCalledWith("admin-pro", "error_500");
     });
+  });
+
+  it("renders zone, external entry, and email chips on SurfaceNode", () => {
+    const emailSurface: Surface = {
+      ...SAMPLE_SURFACE,
+      id: "surf_01j9srf0000000000000000099",
+      title: "Confirmation commande",
+      kind: "off_app",
+      channel: "email",
+      zone: "off-app/email",
+      external_entry: true,
+    };
+
+    render(
+      <ReactFlowProvider>
+        <SurfaceNode
+          id={emailSurface.id}
+          type="surface"
+          data={{
+            surface: emailSurface,
+            isStale: false,
+            isImpacted: false,
+            isExpanded: false,
+            onToggleExpand: vi.fn(),
+            onSelect: vi.fn(),
+          }}
+          selected={false}
+          dragging={false}
+          zIndex={1}
+          selectable
+          deletable
+          draggable
+          isConnectable
+          positionAbsoluteX={0}
+          positionAbsoluteY={0}
+        />
+      </ReactFlowProvider>,
+    );
+
+    expect(screen.getByText("off-app/email")).toBeInTheDocument();
+    expect(screen.getByText("Entrée externe")).toBeInTheDocument();
+    expect(screen.getByText("Email")).toBeInTheDocument();
+  });
+
+  it("filters CanvasView by zone pills and defaults chrome edge toggle ON above 25 edges", () => {
+    const appSurface: Surface = {
+      ...SAMPLE_SURFACE,
+      id: "surf_01j9srf0000000000000000010",
+      title: "Tableau de bord",
+      zone: "app",
+      edges: Array.from({ length: 26 }, (_, i) => ({
+        target_id: "surf_01j9srf0000000000000000011",
+        kind: "navigation_chrome" as const,
+        trigger: `nav-${i}`,
+      })),
+    };
+    const siteSurface: Surface = {
+      ...SAMPLE_SURFACE,
+      id: "surf_01j9srf0000000000000000011",
+      title: "Tarifs",
+      zone: "site",
+      edges: [],
+    };
+    const unclassifiedSurface: Surface = {
+      ...SAMPLE_SURFACE,
+      id: "surf_01j9srf0000000000000000012",
+      title: "Page libre",
+      zone: undefined,
+      edges: [],
+    };
+
+    useStudioStore.setState({
+      surfaces: [appSurface, siteSurface, unclassifiedSurface],
+      layout: { nodes: {} },
+    });
+
+    render(<CanvasView />);
+
+    const chromeToggle = screen.getByRole("button", { name: /Masquer nav globale/i });
+    expect(chromeToggle).toHaveAttribute("aria-pressed", "true");
+    expect(chromeToggle).toHaveTextContent("26 masqués");
+
+    fireEvent.click(chromeToggle);
+    expect(chromeToggle).toHaveAttribute("aria-pressed", "false");
+
+    const sitePill = screen.getByRole("button", { name: /^site\s*1$/i });
+    fireEvent.click(sitePill);
+    expect(sitePill).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("1/3 surfaces")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /non-classé\s*1/i })).toBeInTheDocument();
+  });
+
+  it("renders SQL table metadata, RLS status badges, and pending persona_draft banner in RulesRlsView", () => {
+    const setProposalsOpen = vi.fn();
+    const sqlObject: DomainObject = {
+      id: "obj_01j9obj0000000000000000010",
+      name: "Commandes",
+      description: "Orders table",
+      table_name: "public.orders",
+      rls_enabled: true,
+      created_at: "2026-12-23T12:00:00Z",
+      updated_at: "2026-12-23T12:00:00Z",
+      rev_hash: "12345678",
+      endpoints: ["GET /api/orders"],
+      fields: [],
+      raw_policies: [
+        {
+          name: "orders_read_member",
+          sql_roles: ["authenticated"],
+          app_roles: ["member"],
+          commands: { read: true, create: false, update: false, delete: false },
+        },
+        {
+          name: "orders_write_admin",
+          sql_roles: ["authenticated"],
+          app_roles: ["admin"],
+          commands: { read: true, create: true, update: true, delete: true },
+        },
+      ],
+      rls_matrix: {},
+      validated_refs: {},
+    };
+    const unprotectedObject: DomainObject = {
+      ...sqlObject,
+      id: "obj_01j9obj0000000000000000011",
+      name: "Factures",
+      table_name: "public.invoices",
+      rls_enabled: false,
+      raw_policies: [],
+    };
+
+    useStudioStore.setState({
+      objects: [sqlObject, unprotectedObject],
+      setProposalsOpen,
+      proposals: [
+        {
+          id: "prop_01j9prp0000000000000000010",
+          author: "scanner-sql",
+          lens: "security",
+          kind: "persona_draft",
+          title: "Rôle détecté : admin",
+          rationale: "Issu des policies SQL",
+          state: "pending",
+          created_at: "2026-12-23T12:00:00Z",
+          target_ref: {},
+          patch: {
+            op: "create_persona",
+            name: "Admin",
+            role: "admin",
+            plan: "",
+            context: "Détecté via SQL",
+          },
+          origin: "local",
+          relative_path: "local/proposals/prop_10.toml",
+        },
+      ],
+    });
+
+    render(<RulesRlsView />);
+
+    expect(screen.getAllByText("public.orders").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("RLS Postgres activée").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("RLS désactivée")).toBeInTheDocument();
+    expect(screen.getAllByText(/2 policies SQL/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("orders_read_member")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Ouvrir les propositions/i }));
+    expect(setProposalsOpen).toHaveBeenCalledWith(true);
+  });
+
+  it("renders persona_draft, rule_draft, scenario_draft patches and bulk accept button in ProposalsDrawer", async () => {
+    const acceptAllPersonaDrafts = vi.fn().mockResolvedValue(2);
+
+    useStudioStore.setState({
+      proposalsOpen: true,
+      acceptAllPersonaDrafts,
+      proposals: [
+        {
+          id: "prop_01j9prp0000000000000000101",
+          author: "scanner-sql",
+          lens: "security",
+          kind: "persona_draft",
+          title: "Rôle Admin",
+          rationale: "Détecté dans les migrations",
+          state: "pending",
+          created_at: "2026-12-23T12:00:00Z",
+          target_ref: {},
+          patch: {
+            op: "create_persona",
+            name: "Admin",
+            role: "admin",
+            plan: "pro",
+            context: "Accès complet",
+          },
+          origin: "local",
+          relative_path: "local/proposals/p1.toml",
+        },
+        {
+          id: "prop_01j9prp0000000000000000102",
+          author: "scanner-sql",
+          lens: "security",
+          kind: "persona_draft",
+          title: "Rôle Membre",
+          rationale: "Détecté dans les migrations",
+          state: "pending",
+          created_at: "2026-12-23T12:00:00Z",
+          target_ref: {},
+          patch: {
+            op: "create_persona",
+            name: "Membre",
+            role: "member",
+            plan: "team",
+            context: "Lecture et édition",
+          },
+          origin: "local",
+          relative_path: "local/proposals/p2.toml",
+        },
+        {
+          id: "prop_01j9prp0000000000000000103",
+          author: "mcp:agent",
+          lens: "security",
+          kind: "rule_draft",
+          title: "Règle suppression",
+          rationale: "Invariant de sécurité",
+          state: "pending",
+          created_at: "2026-12-23T12:00:00Z",
+          target_ref: {},
+          patch: {
+            op: "create_business_rule",
+            code: "RM-042",
+            title: "Suppression réservée admin",
+            statement: "Seul admin peut supprimer une commande.",
+            severity: "must",
+            surface_ids: [SAMPLE_SURFACE.id],
+          },
+          origin: "local",
+          relative_path: "local/proposals/p3.toml",
+        },
+        {
+          id: "prop_01j9prp0000000000000000104",
+          author: "mcp:agent",
+          lens: "ergonomics",
+          kind: "scenario_draft",
+          title: "Parcours commande",
+          rationale: "Couvrir le flux principal",
+          state: "pending",
+          created_at: "2026-12-23T12:00:00Z",
+          target_ref: {},
+          patch: {
+            op: "create_scenario",
+            code: "SC-010",
+            title: "Création de commande",
+            goal: "Valider le tunnel",
+            steps: [
+              {
+                surface_id: SAMPLE_SURFACE.id,
+                state: "normal",
+                action: "Ouvrir la liste",
+                expected_outcome: "Voir les commandes",
+              },
+            ],
+          },
+          origin: "local",
+          relative_path: "local/proposals/p4.toml",
+        },
+      ],
+    });
+
+    render(<ProposalsDrawer />);
+
+    expect(screen.getByText("RM-042")).toBeInTheDocument();
+    expect(screen.getByText("SC-010")).toBeInTheDocument();
+    expect(screen.getAllByText("Nouveau persona", { exact: true })).toHaveLength(2);
+
+    const bulkBtn = screen.getByRole("button", { name: /Tout accepter \(rôles détectés/i });
+    fireEvent.click(bulkBtn);
+    await waitFor(() => {
+      expect(acceptAllPersonaDrafts).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("shows zone, external_entry badge, and clickable linked DomainObjects in InspectorDrawer", () => {
+    const openObject = vi.fn();
+    const orderObj: DomainObject = {
+      id: "obj_01j9obj0000000000000000020",
+      name: "Commandes",
+      description: "Orders",
+      table_name: "public.orders",
+      rls_enabled: true,
+      created_at: "2026-12-23T12:00:00Z",
+      updated_at: "2026-12-23T12:00:00Z",
+      rev_hash: "abcd1234",
+      endpoints: [],
+      fields: [],
+      raw_policies: [],
+      rls_matrix: {},
+      validated_refs: {},
+    };
+    const surf: Surface = {
+      ...SAMPLE_SURFACE,
+      zone: "public",
+      external_entry: true,
+      object_refs: [orderObj.id],
+    };
+
+    useStudioStore.setState({
+      surfaces: [surf],
+      objects: [orderObj],
+      selectedId: surf.id,
+      inspectorOpen: true,
+      openObject,
+    });
+
+    render(<InspectorDrawer />);
+    expect(screen.getByText(/Zone : public/i)).toBeInTheDocument();
+    expect(screen.getByText("Entrée externe")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Commandes/i }));
+    expect(openObject).toHaveBeenCalledWith(orderObj.id);
+  });
+
+  it("parses SPEC.md sections cleanly without unsafe HTML", () => {
+    const parsed = parseMarkdownSections(
+      "# Demo — SPEC\n\n## Surfaces\n- `GET /orders` **active**\n\n## Diagnostics\n- Aucune erreur",
+    );
+    expect(parsed.docTitle).toBe("Demo — SPEC");
+    expect(parsed.sections).toHaveLength(2);
+    expect(parsed.sections[0].title).toBe("Surfaces");
+    expect(parsed.sections[1].title).toBe("Diagnostics");
   });
 });

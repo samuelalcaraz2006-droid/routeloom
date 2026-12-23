@@ -61,6 +61,9 @@ fn make_surface(id: &str, title: &str, dec_ref: Option<&Decision>) -> Surface {
         fidelity: Fidelity::LiveMockup,
         status: SurfaceStatus::Existing,
         archetype: None,
+        zone: None,
+        external_entry: false,
+        object_refs: Vec::new(),
         code_binding: Some(CodeBinding {
             route_pattern: "/quotes".to_owned(),
             entry_file: "src/app/quotes/page.tsx"
@@ -511,6 +514,8 @@ fn saves_loads_deletes_rules_objects_and_tracker_links_with_v01_backcompat() {
         id: ObjectId::generate(),
         name: "Quote".to_owned(),
         description: "Devis commercial".to_owned(),
+        table_name: Some("quotes".to_owned()),
+        rls_enabled: Some(true),
         created_at: sample_time(),
         updated_at: sample_time(),
         rev_hash: "00000000".parse().unwrap(),
@@ -521,6 +526,7 @@ fn saves_loads_deletes_rules_objects_and_tracker_links_with_v01_backcompat() {
             required: true,
             notes: "Montant TTC".to_owned(),
         }],
+        raw_policies: Vec::new(),
         rls_matrix: BTreeMap::from([(
             pers_id,
             RlsPermissions {

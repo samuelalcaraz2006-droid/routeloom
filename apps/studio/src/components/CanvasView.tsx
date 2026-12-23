@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Eye,
+  EyeOff,
   Play,
   Plus,
   ScanSearch,
@@ -25,6 +26,13 @@ import { SurfaceNode } from "./SurfaceNode";
 import { Button, Chip, InfoNote } from "./ui";
 
 const NODE_TYPES = { surface: SurfaceNode };
+const UNCLASSIFIED_ZONE = "non-classé";
+const CHROME_AUTO_HIDE_THRESHOLD = 25;
+
+function surfaceZoneKey(zone?: string): string {
+  const trimmed = zone?.trim();
+  return trimmed ? trimmed : UNCLASSIFIED_ZONE;
+}
 
 function WalkthroughViewportFocus({ surfaceId }: { surfaceId: string | null }) {
   const { fitView } = useReactFlow();
@@ -77,6 +85,8 @@ export function CanvasView() {
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
   const [kind, setKind] = useState<SurfaceKind>("page");
+  const [selectedZone, setSelectedZone] = useState<string>("all");
+  const [chromeOverride, setChromeOverride] = useState<boolean | null>(null);
 
   const activePersona = useMemo(
     () => personas.find((p) => p.id === activePersonaId) ?? null,
@@ -162,11 +172,101 @@ export function CanvasView() {
     return set;
   }, [activeScenario, walkthroughStepIndex]);
 
+  const zoneCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of surfaces) {
+      const key = surfaceZoneKey(s.zone);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).sort(([a], [b]) => {
+      if (a === UNCLASSIFIED_ZONE) return 1;
+      if (b === UNCLASSIFIED_ZONE) return -1;
+      return a.localeCompare(b, "fr");
+    });
+  }, [surfaces]);
+
+  const effectiveZone =
+    selectedZone === "all" || zoneCounts.some(([z]) => z === selectedZone)
+      ? selectedZone
+      : "all";
+
+  const visibleSurfaces = useMemo(() => {
+    if (effectiveZone === "all") {
+      return surfaces;
+    }
+    return surfaces.filter((s) => surfaceZoneKey(s.zone) === effectiveZone);
+  }, [surfaces, effectiveZone]);
+
+  const visibleSurfaceIds = useMemo(
+    () => new Set(visibleSurfaces.map((s) => s.id)),
+    [visibleSurfaces],
+  );
+
+  const totalChromeEdges = useMemo(() => {
+    let count = 0;
+    for (const surface of surfaces) {
+      for (const edge of surface.edges) {
+        if (edge.kind === "navigation_chrome") {
+          count += 1;
+        }
+      }
+    }
+    return count;
+  }, [surfaces]);
+
+  const visibleChromeEdges = useMemo(() => {
+    let count = 0;
+    for (const surface of visibleSurfaces) {
+      for (const edge of surface.edges) {
+        if (edge.kind === "navigation_chrome" && visibleSurfaceIds.has(edge.target_id)) {
+          count += 1;
+        }
+      }
+    }
+    return count;
+  }, [visibleSurfaces, visibleSurfaceIds]);
+
+  const hideChromeEdges = chromeOverride ?? totalChromeEdges > CHROME_AUTO_HIDE_THRESHOLD;
+
+  const fallbackPositions = useMemo(() => {
+    const grouped = new Map<string, typeof visibleSurfaces>();
+    for (const surface of visibleSurfaces) {
+      const key = surfaceZoneKey(surface.zone);
+      const list = grouped.get(key) ?? [];
+      list.push(surface);
+      grouped.set(key, list);
+    }
+    const sortedZones = Array.from(grouped.keys()).sort((a, b) => {
+      if (a === UNCLASSIFIED_ZONE) return 1;
+      if (b === UNCLASSIFIED_ZONE) return -1;
+      return a.localeCompare(b, "fr");
+    });
+    const positions = new Map<string, { x: number; y: number }>();
+    const cols = 4;
+    let cursorY = 60;
+    for (const zone of sortedZones) {
+      const list = grouped.get(zone) ?? [];
+      for (let i = 0; i < list.length; i += 1) {
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        positions.set(list[i].id, {
+          x: col * 340 + 60,
+          y: cursorY + row * 210,
+        });
+      }
+      const rows = Math.max(1, Math.ceil(list.length / cols));
+      cursorY += rows * 210 + 90;
+    }
+    return positions;
+  }, [visibleSurfaces]);
+
   const nodes: Node[] = useMemo(() => {
-    return surfaces.map((surface, index) => {
+    return visibleSurfaces.map((surface, index) => {
       const pos = layout.nodes[surface.id];
-      const col = index % 4;
-      const row = Math.floor(index / 4);
+      const fallback = fallbackPositions.get(surface.id) ?? {
+        x: (index % 4) * 340 + 60,
+        y: Math.floor(index / 4) * 210 + 60,
+      };
       const stale = statuses[surface.id]?.state === "stale";
       const personaAccess: PersonaAccessLevel | null = activePersona
         ? activePersona.surface_access[surface.id] ?? "allowed"
@@ -190,8 +290,8 @@ export function CanvasView() {
         type: "surface",
         selected: selectedId === surface.id,
         position: {
-          x: pos ? pos.x : col * 360 + 60,
-          y: pos ? pos.y : row * 220 + 60,
+          x: pos ? pos.x : fallback.x,
+          y: pos ? pos.y : fallback.y,
         },
         data: {
           surface,
@@ -207,7 +307,8 @@ export function CanvasView() {
       };
     });
   }, [
-    surfaces,
+    visibleSurfaces,
+    fallbackPositions,
     layout,
     statuses,
     selectedId,
@@ -225,9 +326,16 @@ export function CanvasView() {
   const edges: Edge[] = useMemo(() => {
     const result: Edge[] = [];
     let matchedActiveTransition = false;
-    for (const surface of surfaces) {
+    for (const surface of visibleSurfaces) {
       for (let i = 0; i < surface.edges.length; i += 1) {
         const edge = surface.edges[i];
+        if (!visibleSurfaceIds.has(edge.target_id)) {
+          continue;
+        }
+        const isChrome = edge.kind === "navigation_chrome";
+        if (isChrome && hideChromeEdges) {
+          continue;
+        }
         const sourceHandle = `state:${edge.from_state ?? "normal"}`;
         const isActiveTransition = Boolean(
           prevStep &&
@@ -246,7 +354,14 @@ export function CanvasView() {
           label: edge.trigger,
           style: isActiveTransition
             ? { stroke: "var(--p-brand-500)", strokeWidth: 2.5 }
-            : { stroke: "var(--outline-high)", strokeWidth: 1.5 },
+            : isChrome
+              ? {
+                  stroke: "var(--outline-med)",
+                  strokeWidth: 1,
+                  strokeDasharray: "4 4",
+                  opacity: 0.6,
+                }
+              : { stroke: "var(--outline-high)", strokeWidth: 1.5 },
           labelStyle: { fontSize: 10, fill: "var(--text-med)" },
           labelBgStyle: { fill: "var(--surface-s0)", fillOpacity: 0.94 },
           labelBgPadding: [6, 3],
@@ -259,7 +374,9 @@ export function CanvasView() {
       prevStep &&
       activeStep &&
       prevStep.surface_id !== activeStep.surface_id &&
-      !matchedActiveTransition
+      !matchedActiveTransition &&
+      visibleSurfaceIds.has(prevStep.surface_id) &&
+      visibleSurfaceIds.has(activeStep.surface_id)
     ) {
       result.push({
         id: `walkthrough-missing-${prevStep.surface_id}->${activeStep.surface_id}`,
@@ -280,7 +397,7 @@ export function CanvasView() {
     }
 
     return result;
-  }, [surfaces, prevStep, activeStep]);
+  }, [visibleSurfaces, visibleSurfaceIds, hideChromeEdges, prevStep, activeStep]);
 
   const debounceRef = useRef<number | null>(null);
   function handleNodesChange(changes: NodeChange[]) {
@@ -311,6 +428,8 @@ export function CanvasView() {
       channel: kind === "off_app" ? "email" : undefined,
       fidelity: "intention",
       status: "ghost",
+      external_entry: false,
+      object_refs: [],
       states: {
         normal: "draft",
         empty: "missing",
@@ -333,18 +452,100 @@ export function CanvasView() {
   const firstScenarioWithSteps = scenarios.find((s) => s.steps.length > 0) ?? null;
 
   return (
-    <div className="relative h-full w-full" style={{ backgroundColor: "var(--surface-s1)" }}>
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        nodeTypes={NODE_TYPES}
-        onNodesChange={handleNodesChange}
-        fitView
-        fitViewOptions={{ padding: 0.22 }}
-        minZoom={0.25}
-        maxZoom={2}
-        proOptions={{ hideAttribution: true }}
+    <div className="flex h-full w-full flex-col" style={{ backgroundColor: "var(--surface-s1)" }}>
+      {/* Zone filter pills & chrome edges toggle */}
+      <div
+        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2"
+        style={{
+          backgroundColor: "var(--surface-s0)",
+          borderColor: "var(--outline-low)",
+        }}
       >
+        <div
+          role="group"
+          aria-label="Filtrer par zone"
+          className="flex min-w-0 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          <button
+            type="button"
+            aria-pressed={effectiveZone === "all"}
+            onClick={() => setSelectedZone("all")}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-[8px] border px-2.5 py-1 text-[11px] font-medium transition-colors"
+            style={{
+              backgroundColor:
+                effectiveZone === "all" ? "var(--brand-tint)" : "var(--surface-s1)",
+              borderColor:
+                effectiveZone === "all" ? "var(--brand-border)" : "var(--outline-low)",
+              color: effectiveZone === "all" ? "var(--brand-text)" : "var(--text-med)",
+            }}
+          >
+            <span>Toutes</span>
+            <span className="tabular-nums font-mono-code text-[10px] opacity-80">
+              {surfaces.length}
+            </span>
+          </button>
+          {zoneCounts.map(([zone, count]) => {
+            const active = effectiveZone === zone;
+            return (
+              <button
+                key={zone}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setSelectedZone(zone)}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-[8px] border px-2.5 py-1 text-[11px] font-medium transition-colors"
+                style={{
+                  backgroundColor: active ? "var(--brand-tint)" : "var(--surface-s1)",
+                  borderColor: active ? "var(--brand-border)" : "var(--outline-low)",
+                  color: active ? "var(--brand-text)" : "var(--text-med)",
+                }}
+              >
+                <span>{zone}</span>
+                <span className="tabular-nums font-mono-code text-[10px] opacity-80">
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <Button
+          variant={hideChromeEdges ? "secondary" : "ghost"}
+          size="xs"
+          aria-pressed={hideChromeEdges}
+          onClick={() => setChromeOverride(!hideChromeEdges)}
+          className="shrink-0"
+          title="Masquer ou afficher les liens issus des layouts, navbars et sidebars"
+        >
+          {hideChromeEdges ? (
+            <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+          ) : (
+            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
+          <span>Masquer nav globale</span>
+          {visibleChromeEdges > 0 && (
+            <Chip
+              tone={hideChromeEdges ? "brand" : "neutral"}
+              mono
+              className="tabular-nums px-1.5 py-0 text-[10px]"
+            >
+              {hideChromeEdges ? `${visibleChromeEdges} masqué${visibleChromeEdges > 1 ? "s" : ""}` : visibleChromeEdges}
+            </Chip>
+          )}
+        </Button>
+      </div>
+
+      <div className="relative min-h-0 flex-1">
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={NODE_TYPES}
+          onNodesChange={handleNodesChange}
+          fitView
+          fitViewOptions={{ padding: 0.22 }}
+          minZoom={0.25}
+          maxZoom={2}
+          proOptions={{ hideAttribution: true }}
+        >
         <Background
           variant={BackgroundVariant.Dots}
           gap={22}
@@ -607,10 +808,13 @@ export function CanvasView() {
             className="tabular-nums px-2 text-xs font-medium"
             style={{ color: "var(--text-med)" }}
           >
-            {surfaces.length} surface{surfaces.length > 1 ? "s" : ""}
+            {effectiveZone === "all"
+              ? `${surfaces.length} surface${surfaces.length > 1 ? "s" : ""}`
+              : `${visibleSurfaces.length}/${surfaces.length} surface${surfaces.length > 1 ? "s" : ""}`}
           </span>
         </div>
       )}
+      </div>
 
       <dialog ref={dialogRef} aria-labelledby="new-surface-title">
         <form onSubmit={(e) => void handleCreateGhost(e)} className="flex flex-col gap-5 p-6">
