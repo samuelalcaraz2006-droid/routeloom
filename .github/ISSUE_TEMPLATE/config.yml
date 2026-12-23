@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Signaler une faille de sécurité (privé)
+    url: https://docs.github.com/en/code-security/security-advisories
+    about: Ne créez jamais d'issue publique pour une vulnérabilité. Consultez SECURITY.md.
