@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::sync::Arc;
 
@@ -310,6 +310,27 @@ pub async fn post_reconcile_surface(
                 if let Some(dec) = guard.decision(&dec_id) {
                     if dec.status == DecisionStatus::Active {
                         refreshed.insert(target_id.clone(), dec.rev_hash.clone());
+                    } else if dec.status == DecisionStatus::Superseded {
+                        // Follow `superseded_by` chain safely (cycle-guarded) to the active replacement.
+                        let mut visited = BTreeSet::new();
+                        let mut cursor = dec;
+                        visited.insert(cursor.id.clone());
+                        while cursor.status == DecisionStatus::Superseded {
+                            let Some(next_id) = &cursor.superseded_by else {
+                                break;
+                            };
+                            if !visited.insert(next_id.clone()) {
+                                break;
+                            }
+                            let Some(next_dec) = guard.decision(next_id) else {
+                                break;
+                            };
+                            cursor = next_dec;
+                        }
+                        if cursor.status == DecisionStatus::Active {
+                            refreshed
+                                .insert(EntityId::from(cursor.id.clone()), cursor.rev_hash.clone());
+                        }
                     }
                     continue;
                 }
@@ -764,6 +785,27 @@ fn reconcile_surface_refs(
                 if let Some(dec) = guard.decision(&dec_id) {
                     if dec.status == DecisionStatus::Active {
                         refreshed.insert(target_id.clone(), dec.rev_hash.clone());
+                    } else if dec.status == DecisionStatus::Superseded {
+                        // Follow `superseded_by` chain safely (cycle-guarded) to the active replacement.
+                        let mut visited = BTreeSet::new();
+                        let mut cursor = dec;
+                        visited.insert(cursor.id.clone());
+                        while cursor.status == DecisionStatus::Superseded {
+                            let Some(next_id) = &cursor.superseded_by else {
+                                break;
+                            };
+                            if !visited.insert(next_id.clone()) {
+                                break;
+                            }
+                            let Some(next_dec) = guard.decision(next_id) else {
+                                break;
+                            };
+                            cursor = next_dec;
+                        }
+                        if cursor.status == DecisionStatus::Active {
+                            refreshed
+                                .insert(EntityId::from(cursor.id.clone()), cursor.rev_hash.clone());
+                        }
                     }
                     continue;
                 }

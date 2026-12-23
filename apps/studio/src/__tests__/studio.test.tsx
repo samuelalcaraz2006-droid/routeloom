@@ -2,11 +2,12 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandPalette } from "../components/CommandPalette";
+import { InspectorDrawer } from "../components/InspectorDrawer";
 import { ProposalsDrawer } from "../components/ProposalsDrawer";
 import { SurfaceNode } from "../components/SurfaceNode";
 import { ThemeToggle } from "../components/ui";
 import { WelcomeView } from "../components/WelcomeView";
-import type { Surface } from "../generated";
+import type { Decision, Surface } from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
 
 const SAMPLE_SURFACE: Surface = {
@@ -199,5 +200,53 @@ describe("RouteLoom Studio components", () => {
 
     fireEvent.click(toggle);
     expect(document.documentElement.dataset.theme).toBeUndefined();
+  });
+
+  it("links an active Decision to a Surface and renders inline code in InspectorDrawer", async () => {
+    const decision: Decision = {
+      id: "dec_01j9dec0000000000000000009",
+      code: "DEC-009",
+      title: "Devis en tiroir",
+      status: "active",
+      statement: "Ouvrir le détail dans un tiroir latéral.",
+      rationale: "",
+      alternatives_rejected: [],
+      depends_on: [],
+      origin: "human",
+      reviewed_by: "human",
+      created_at: "2026-12-23T12:00:00Z",
+      updated_at: "2026-12-23T12:00:00Z",
+      rev_hash: "feedface",
+      validated_refs: {},
+    };
+    const surfaceWithBackticks: Surface = {
+      ...SAMPLE_SURFACE,
+      summary: "Discovered route `/quotes`",
+      validated_refs: {},
+    };
+    const updateSurface = vi.fn().mockResolvedValue(surfaceWithBackticks);
+
+    useStudioStore.setState({
+      decisions: [decision],
+      surfaces: [surfaceWithBackticks],
+      selectedId: surfaceWithBackticks.id,
+      inspectorOpen: true,
+      updateSurface,
+    });
+
+    const { container } = render(<InspectorDrawer />);
+    const inlineCode = Array.from(container.querySelectorAll("p code")).find(
+      (el) => el.textContent === "/quotes",
+    );
+    expect(inlineCode).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Lier$/i }));
+    await waitFor(() => {
+      expect(updateSurface).toHaveBeenCalledWith(
+        expect.objectContaining({
+          validated_refs: { [decision.id]: decision.rev_hash },
+        }),
+      );
+    });
   });
 });

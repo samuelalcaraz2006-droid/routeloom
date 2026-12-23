@@ -159,6 +159,7 @@ export function CanvasView() {
         nodeTypes={NODE_TYPES}
         onNodesChange={handleNodesChange}
         fitView
+        fitViewOptions={{ padding: 0.22 }}
         minZoom={0.25}
         maxZoom={2}
         proOptions={{ hideAttribution: true }}

@@ -6,6 +6,19 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce pr
 
 ## [Unreleased]
 
+## [0.1.0-rc.2] - 2026-12-23
+
+### Added
+
+- **Refonte Studio « Atomize 3.4 » (`apps/studio`)** : architecture CSS 3 couches ([`tokens.css`](./apps/studio/src/tokens.css), [`styles.css`](./apps/studio/src/styles.css)) avec modes Clair/Sombre/Système (`ThemeToggle`), primitives UI réutilisables (`Button`, `Chip`, `InfoNote`, `FeatureIcon`, `Kbd`), polices SIL OFL-1.1 auto-hébergées hors-ligne (`Open Sauce Two`, `Radio Canada Big Variable`, `JetBrains Mono Variable`), directive CSP `font-src 'self'` et `assetsInlineLimit: 0`.
+- **Auto-détection monorepo Next.js (`routeloom-scanner-nextjs`)** : découverte sécurisée des sous-apps `apps/*/src/app`, `apps/*/app`, `packages/*/src/app` et `packages/*/app` lorsque la racine ne contient pas d'App Router direct, avec `ConfinedResolver::for_app_root` remontant au `tsconfig.json` local pour résoudre les alias `@/*`.
+- **Rattachement Décision ↔ Surface dans l'Inspecteur (`apps/studio`)** : section *Décisions rattachées* permettant de lier/délier des Décisions actives à une Surface depuis `InspectorDrawer`, plus rendu propre des extraits `` `code` `` inline dans l'intention d'une Surface.
+
+### Fixed
+
+- **Migration `superseded_by` lors de la réconciliation (`routeloom-server`)** : `POST /api/surfaces/{id}/reconcile` suit désormais la chaîne `superseded_by` (protégée contre les boucles) pour migrer `validated_refs` vers la Décision active de remplacement au lieu de perdre le lien normatif.
+- **Lisibilité du Canvas (`apps/studio`)** : grille par défaut élargie à `360×220` et `fitViewOptions={{ padding: 0.22 }}` pour aérer les libellés d'arêtes et préserver la marge au-dessus de la barre flottante.
+
 ## [0.1.0-rc.1] - 2026-12-23
 
 ### Added
