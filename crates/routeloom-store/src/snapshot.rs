@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
 use routeloom_model::{
-    CanvasLayout, Decision, DecisionId, Manifest, Persona, PersonaId, Proposal, ProposalId,
-    Scenario, ScenarioId, Surface, SurfaceId,
+    BusinessRule, CanvasLayout, Decision, DecisionId, DomainObject, Manifest, ObjectId, Persona,
+    PersonaId, Proposal, ProposalId, RuleId, Scenario, ScenarioId, Surface, SurfaceId,
+    TrackerLinksFile,
 };
 
 /// Non-fatal TOML parsing or integrity error collected during resilient snapshot loading.
@@ -39,6 +40,9 @@ pub struct RepoSnapshot {
     pub surfaces: BTreeMap<SurfaceId, Surface>,
     pub personas: BTreeMap<PersonaId, Persona>,
     pub scenarios: BTreeMap<ScenarioId, Scenario>,
+    pub rules: BTreeMap<RuleId, BusinessRule>,
+    pub objects: BTreeMap<ObjectId, DomainObject>,
+    pub tracker_links: TrackerLinksFile,
     pub layout: CanvasLayout,
     pub proposals: BTreeMap<ProposalId, LoadedProposal>,
     pub parse_errors: Vec<CorruptFileError>,

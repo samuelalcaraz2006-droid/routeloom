@@ -2,13 +2,15 @@ use std::collections::BTreeMap;
 
 use chrono::{TimeZone, Utc};
 use routeloom_model::{
-    all_json_schemas, BindingConfidence, BindingOrigin, CanvasLayout, CanvasNodeLayout,
-    CodeBinding, Decision, DecisionId, DecisionStatus, EdgeKind, EntityId, ErrorCost, Fidelity,
-    Manifest, OffAppChannel, Persona, PersonaAccessLevel, PersonaId, Proposal, ProposalId,
-    ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef, RelativePath,
-    RevHash, Scenario, ScenarioId, ScenarioStep, StateCoverage, Surface, SurfaceArchetype,
-    SurfaceEdge, SurfaceId, SurfaceKind, SurfaceStateKey, SurfaceStates, SurfaceStatus,
-    TechComfort, UsageFrequency,
+    all_json_schemas, BindingConfidence, BindingOrigin, BusinessRule, CanvasLayout,
+    CanvasNodeLayout, CodeBinding, CompiledBundle, Decision, DecisionId, DecisionStatus,
+    DiagnosticReport, DomainObject, EdgeKind, EntityId, ErrorCost, Fidelity, GeneratedTicket,
+    Manifest, ObjectField, ObjectId, OffAppChannel, Persona, PersonaAccessLevel, PersonaId,
+    Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState,
+    ProposalTargetRef, RelativePath, RevHash, RlsPermissions, RuleId, RuleSeverity, Scenario,
+    ScenarioId, ScenarioStep, StateCoverage, Surface, SurfaceArchetype, SurfaceEdge, SurfaceId,
+    SurfaceKind, SurfaceStateKey, SurfaceStates, SurfaceStatus, TechComfort, TrackerLink,
+    TrackerLinksFile, TrackerProvider, TrackerTicketStatus, UsageFrequency,
 };
 
 fn sample_decision() -> Decision {
@@ -225,7 +227,7 @@ fn toml_roundtrip_is_deterministic_for_all_core_documents() {
 #[test]
 fn generates_all_json_schemas() {
     let schemas = all_json_schemas();
-    assert_eq!(schemas.len(), 12);
+    assert_eq!(schemas.len(), 16);
     for (name, schema) in schemas {
         let json = serde_json::to_string(&schema).unwrap();
         assert!(!json.is_empty(), "empty schema for {name}");
@@ -325,4 +327,150 @@ fn persona_and_scenario_ids_validate_hash_and_toml_roundtrip() {
     let mut empty_code = scen.clone();
     empty_code.code = String::new();
     assert!(empty_code.validate().is_err());
+}
+
+#[test]
+fn rule_object_tracker_and_bundle_validate_hash_and_roundtrip() {
+    let ts = Utc.with_ymd_and_hms(2026, 12, 23, 12, 0, 0).unwrap();
+    let rule_id = RuleId::generate();
+    assert!(rule_id.as_str().starts_with("rm_"));
+    assert_eq!(EntityId::from(rule_id.clone()).prefix(), "rm");
+
+    let obj_id = ObjectId::generate();
+    assert!(obj_id.as_str().starts_with("obj_"));
+    assert_eq!(EntityId::from(obj_id.clone()).prefix(), "obj");
+
+    let pers_id = PersonaId::generate();
+    let surf_a = SurfaceId::try_from("surf_01j9srf0000000000000000001".to_owned()).unwrap();
+    let surf_b = SurfaceId::try_from("surf_01j9srf0000000000000000002".to_owned()).unwrap();
+
+    let mut rule = BusinessRule {
+        id: rule_id.clone(),
+        code: " RM-001 ".to_owned(),
+        title: " Montant positif ".to_owned(),
+        statement: " Le montant d'un devis doit être strictement positif. ".to_owned(),
+        severity: RuleSeverity::Must,
+        object_id: Some(obj_id.clone()),
+        created_at: ts,
+        updated_at: ts,
+        rev_hash: RevHash::try_from("00000000".to_owned()).unwrap(),
+        surface_ids: vec![surf_b.clone(), surf_a.clone(), surf_a.clone()],
+        validated_refs: BTreeMap::from([(
+            EntityId::from(obj_id.clone()),
+            RevHash::try_from("abcdef12".to_owned()).unwrap(),
+        )]),
+    };
+    let hash_before_norm = rule.compute_semantic_hash().unwrap();
+    rule.normalize();
+    assert_eq!(rule.code, "RM-001");
+    assert_eq!(rule.surface_ids, vec![surf_a.clone(), surf_b.clone()]);
+    rule.refresh_rev_hash().unwrap();
+    rule.validate().unwrap();
+    // Order-independent hash on surface_ids (before trim changed title/statement).
+    let mut reversed_surfaces = rule.clone();
+    reversed_surfaces.surface_ids.reverse();
+    assert_eq!(
+        rule.rev_hash,
+        reversed_surfaces.compute_semantic_hash().unwrap()
+    );
+    assert_ne!(hash_before_norm, rule.rev_hash);
+
+    let rule_toml = toml::to_string_pretty(&rule).unwrap();
+    let rule_parsed: BusinessRule = toml::from_str(&rule_toml).unwrap();
+    assert_eq!(rule, rule_parsed);
+
+    let mut invalid_rule = rule.clone();
+    invalid_rule.statement = "   ".to_owned();
+    assert!(invalid_rule.validate().is_err());
+
+    let mut obj = DomainObject {
+        id: obj_id.clone(),
+        name: " Quote ".to_owned(),
+        description: " Devis client ".to_owned(),
+        created_at: ts,
+        updated_at: ts,
+        rev_hash: RevHash::try_from("00000000".to_owned()).unwrap(),
+        endpoints: vec![
+            " POST /api/quotes ".to_owned(),
+            " GET /api/quotes ".to_owned(),
+        ],
+        fields: vec![ObjectField {
+            name: " amount_cents ".to_owned(),
+            field_type: " i64 ".to_owned(),
+            required: true,
+            notes: " Montant TTC ".to_owned(),
+        }],
+        rls_matrix: BTreeMap::from([(
+            pers_id,
+            RlsPermissions {
+                read: true,
+                create: true,
+                update: true,
+                delete: false,
+            },
+        )]),
+        validated_refs: BTreeMap::from([(EntityId::from(rule_id.clone()), rule.rev_hash.clone())]),
+    };
+    obj.normalize();
+    assert_eq!(obj.name, "Quote");
+    assert_eq!(
+        obj.endpoints,
+        vec!["GET /api/quotes".to_owned(), "POST /api/quotes".to_owned()]
+    );
+    obj.refresh_rev_hash().unwrap();
+    obj.validate().unwrap();
+
+    // Non-empty fields, endpoints, rls_matrix, validated_refs MUST serialize cleanly to TOML.
+    let obj_toml = toml::to_string_pretty(&obj).unwrap();
+    let obj_parsed: DomainObject = toml::from_str(&obj_toml).unwrap();
+    assert_eq!(obj, obj_parsed);
+
+    let mut invalid_obj = obj.clone();
+    invalid_obj.name = "  ".to_owned();
+    assert!(invalid_obj.validate().is_err());
+}
+
+#[test]
+fn tracker_links_and_compiled_bundle_roundtrip() {
+    let ts = Utc.with_ymd_and_hms(2026, 12, 23, 12, 0, 0).unwrap();
+    let rule_id = RuleId::generate();
+    let obj_id = ObjectId::generate();
+
+    let links = TrackerLinksFile {
+        links: vec![TrackerLink {
+            id: "trk_1".to_owned(),
+            entity_id: EntityId::from(rule_id.clone()),
+            provider: TrackerProvider::Linear,
+            ticket_key: "ENG-42".to_owned(),
+            title: "Enforce RM-001".to_owned(),
+            url: Some("https://linear.app/team/issue/ENG-42".to_owned()),
+            layer: "back".to_owned(),
+            status: TrackerTicketStatus::InProgress,
+            created_at: ts,
+            updated_at: ts,
+        }],
+    };
+    let links_toml = toml::to_string_pretty(&links).unwrap();
+    let links_parsed: TrackerLinksFile = toml::from_str(&links_toml).unwrap();
+    assert_eq!(links, links_parsed);
+
+    let bundle = CompiledBundle {
+        project_name: "demo-saas".to_owned(),
+        generated_at: ts,
+        spec_markdown: "# Spec\n".to_owned(),
+        roadmap_markdown: "# Roadmap\n".to_owned(),
+        tickets: vec![GeneratedTicket {
+            code: "RL-001".to_owned(),
+            title: "Implémenter RM-001".to_owned(),
+            description: "Vérifier montant > 0".to_owned(),
+            layer: "back".to_owned(),
+            priority: "urgent".to_owned(),
+            entity_ids: vec![EntityId::from(rule_id), EntityId::from(obj_id)],
+            labels: vec!["back".to_owned(), "business-rule".to_owned()],
+        }],
+        diagnostic_summary: DiagnosticReport::default(),
+    };
+    let bundle_json = serde_json::to_string(&bundle).unwrap();
+    let bundle_parsed: CompiledBundle = serde_json::from_str(&bundle_json).unwrap();
+    assert_eq!(bundle, bundle_parsed);
 }

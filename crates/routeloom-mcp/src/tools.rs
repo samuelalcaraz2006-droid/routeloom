@@ -98,7 +98,7 @@ pub fn tool_definitions(mode: McpMode) -> Value {
         }),
         json!({
             "name": "read_entity",
-            "description": "Returns the Level-3 complete unit fiche for a Decision, Surface, Persona, Scenario, or Proposal.",
+            "description": "Returns the Level-3 complete unit fiche for a Decision, Surface, Persona, Scenario, BusinessRule, DomainObject, or Proposal.",
             "inputSchema": schema_for!(ReadEntityParams),
         }),
         json!({

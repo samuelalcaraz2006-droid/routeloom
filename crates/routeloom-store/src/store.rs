@@ -3,8 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use routeloom_model::{
-    CanvasLayout, Decision, DecisionId, Manifest, Persona, PersonaId, Proposal, ProposalId,
-    ProposalState, Scenario, ScenarioId, Surface, SurfaceId, SCHEMA_VERSION,
+    BusinessRule, CanvasLayout, Decision, DecisionId, DomainObject, Manifest, ObjectId, Persona,
+    PersonaId, Proposal, ProposalId, ProposalState, RuleId, Scenario, ScenarioId, Surface,
+    SurfaceId, TrackerLinksFile, SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 use walkdir::WalkDir;
@@ -18,6 +19,7 @@ use crate::snapshot::{CorruptFileError, LoadedProposal, ProposalOrigin, RepoSnap
 const ROUTELOOM_DIR: &str = ".routeloom";
 const MANIFEST_REL: &str = "manifest.toml";
 const LAYOUT_REL: &str = "canvas/layout.toml";
+const TRACKER_LINKS_REL: &str = "tracker/links.toml";
 const LOCK_REL: &str = "local/repo.lock";
 const GITIGNORE_CONTENT: &str = "local/\n";
 
@@ -79,6 +81,9 @@ impl RepoStore {
             "surfaces",
             "personas",
             "scenarios",
+            "rules",
+            "objects",
+            "tracker",
             "canvas",
             "staged-proposals",
             "local/proposals",
@@ -130,6 +135,9 @@ impl RepoStore {
         let surfaces = self.load_surfaces(&mut parse_errors);
         let personas = self.load_personas(&mut parse_errors);
         let scenarios = self.load_scenarios(&mut parse_errors);
+        let rules = self.load_rules(&mut parse_errors);
+        let objects = self.load_objects(&mut parse_errors);
+        let tracker_links = self.load_tracker_links(&mut parse_errors);
         let layout = self.load_layout(&mut parse_errors);
         let proposals = self.load_proposals(&mut parse_errors);
 
@@ -139,6 +147,9 @@ impl RepoStore {
             surfaces,
             personas,
             scenarios,
+            rules,
+            objects,
+            tracker_links,
             layout,
             proposals,
             parse_errors,
@@ -206,6 +217,43 @@ impl RepoStore {
         let _lock = self.lock()?;
         let path = ensure_within_root(&self.routeloom_dir, Path::new(&rel))?;
         let content = to_canonical_toml(scenario, &rel)?;
+        write_atomic(&path, &content)?;
+        Ok(path)
+    }
+
+    /// Normalizes, refreshes `rev_hash`, validates, and atomically writes a single `BusinessRule` file.
+    pub fn save_rule(&self, rule: &mut BusinessRule) -> Result<PathBuf, StoreError> {
+        rule.normalize();
+        rule.refresh_rev_hash()?;
+        rule.validate()?;
+
+        let rel = format!("rules/{}.toml", rule.id.as_str());
+        let _lock = self.lock()?;
+        let path = ensure_within_root(&self.routeloom_dir, Path::new(&rel))?;
+        let content = to_canonical_toml(rule, &rel)?;
+        write_atomic(&path, &content)?;
+        Ok(path)
+    }
+
+    /// Normalizes, refreshes `rev_hash`, validates, and atomically writes a single `DomainObject` file.
+    pub fn save_object(&self, object: &mut DomainObject) -> Result<PathBuf, StoreError> {
+        object.normalize();
+        object.refresh_rev_hash()?;
+        object.validate()?;
+
+        let rel = format!("objects/{}.toml", object.id.as_str());
+        let _lock = self.lock()?;
+        let path = ensure_within_root(&self.routeloom_dir, Path::new(&rel))?;
+        let content = to_canonical_toml(object, &rel)?;
+        write_atomic(&path, &content)?;
+        Ok(path)
+    }
+
+    /// Atomically writes `.routeloom/tracker/links.toml` under `RepoLock`.
+    pub fn save_tracker_links(&self, links: &TrackerLinksFile) -> Result<PathBuf, StoreError> {
+        let _lock = self.lock()?;
+        let path = ensure_within_root(&self.routeloom_dir, Path::new(TRACKER_LINKS_REL))?;
+        let content = to_canonical_toml(links, TRACKER_LINKS_REL)?;
         write_atomic(&path, &content)?;
         Ok(path)
     }
@@ -280,6 +328,18 @@ impl RepoStore {
     /// Deletes a single Scenario file if present.
     pub fn delete_scenario(&self, id: &ScenarioId) -> Result<bool, StoreError> {
         let rel = format!("scenarios/{}.toml", id.as_str());
+        self.delete_relative(&rel)
+    }
+
+    /// Deletes a single `BusinessRule` file if present.
+    pub fn delete_rule(&self, id: &RuleId) -> Result<bool, StoreError> {
+        let rel = format!("rules/{}.toml", id.as_str());
+        self.delete_relative(&rel)
+    }
+
+    /// Deletes a single `DomainObject` file if present.
+    pub fn delete_object(&self, id: &ObjectId) -> Result<bool, StoreError> {
+        let rel = format!("objects/{}.toml", id.as_str());
         self.delete_relative(&rel)
     }
 
@@ -428,6 +488,95 @@ impl RepoStore {
             }
         }
         map
+    }
+
+    fn load_rules(
+        &self,
+        parse_errors: &mut Vec<CorruptFileError>,
+    ) -> BTreeMap<RuleId, BusinessRule> {
+        let mut map = BTreeMap::new();
+        for (rel, path) in self.list_toml_files("rules", parse_errors) {
+            match read_toml_strict::<BusinessRule>(&path, &rel) {
+                Ok(mut rule) => {
+                    rule.normalize();
+                    let expected_stem = rule.id.as_str();
+                    if !file_stem_matches(&rel, expected_stem) {
+                        parse_errors.push(CorruptFileError {
+                            relative_path: rel,
+                            line: None,
+                            column: None,
+                            message: format!("filename does not match rule id `{expected_stem}`"),
+                        });
+                    } else if let Err(err) = rule.validate() {
+                        parse_errors.push(CorruptFileError {
+                            relative_path: rel,
+                            line: None,
+                            column: None,
+                            message: err.to_string(),
+                        });
+                    } else {
+                        map.insert(rule.id.clone(), rule);
+                    }
+                }
+                Err(err) => parse_errors.push(to_corrupt_error(err, &rel)),
+            }
+        }
+        map
+    }
+
+    fn load_objects(
+        &self,
+        parse_errors: &mut Vec<CorruptFileError>,
+    ) -> BTreeMap<ObjectId, DomainObject> {
+        let mut map = BTreeMap::new();
+        for (rel, path) in self.list_toml_files("objects", parse_errors) {
+            match read_toml_strict::<DomainObject>(&path, &rel) {
+                Ok(mut object) => {
+                    object.normalize();
+                    let expected_stem = object.id.as_str();
+                    if !file_stem_matches(&rel, expected_stem) {
+                        parse_errors.push(CorruptFileError {
+                            relative_path: rel,
+                            line: None,
+                            column: None,
+                            message: format!("filename does not match object id `{expected_stem}`"),
+                        });
+                    } else if let Err(err) = object.validate() {
+                        parse_errors.push(CorruptFileError {
+                            relative_path: rel,
+                            line: None,
+                            column: None,
+                            message: err.to_string(),
+                        });
+                    } else {
+                        map.insert(object.id.clone(), object);
+                    }
+                }
+                Err(err) => parse_errors.push(to_corrupt_error(err, &rel)),
+            }
+        }
+        map
+    }
+
+    fn load_tracker_links(&self, parse_errors: &mut Vec<CorruptFileError>) -> TrackerLinksFile {
+        let links_path = self.routeloom_dir.join(TRACKER_LINKS_REL);
+        if !links_path.exists() {
+            return TrackerLinksFile::default();
+        }
+        let safe = match ensure_within_root(&self.routeloom_dir, Path::new(TRACKER_LINKS_REL)) {
+            Ok(p) => p,
+            Err(err) => {
+                parse_errors.push(to_corrupt_error(err, TRACKER_LINKS_REL));
+                return TrackerLinksFile::default();
+            }
+        };
+        match read_toml_strict::<TrackerLinksFile>(&safe, TRACKER_LINKS_REL) {
+            Ok(links) => links,
+            Err(err) => {
+                parse_errors.push(to_corrupt_error(err, TRACKER_LINKS_REL));
+                TrackerLinksFile::default()
+            }
+        }
     }
 
     fn load_layout(&self, parse_errors: &mut Vec<CorruptFileError>) -> CanvasLayout {

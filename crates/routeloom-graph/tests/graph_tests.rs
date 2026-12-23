@@ -4,12 +4,14 @@ use std::fs;
 use chrono::{TimeZone, Utc};
 use routeloom_graph::{DiagnosticScope, GraphError, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET};
 use routeloom_model::{
-    CanvasLayout, CanvasNodeLayout, Decision, DecisionId, DecisionStatus, DiagnosticCode,
-    DiagnosticSeverity, EdgeKind, EntityId, ErrorCost, Fidelity, Persona, PersonaAccessLevel,
-    PersonaId, Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState,
-    ProposalTargetRef, RevHash, Scenario, ScenarioId, ScenarioStep, StaleReason, StaleStatus,
-    StateCoverage, Surface, SurfaceEdge, SurfaceId, SurfaceKind, SurfaceStateKey, SurfaceStates,
-    SurfaceStatus, TechComfort, UsageFrequency,
+    BusinessRule, CanvasLayout, CanvasNodeLayout, Decision, DecisionId, DecisionStatus,
+    DiagnosticCode, DiagnosticSeverity, DomainObject, EdgeKind, EntityId, ErrorCost, Fidelity,
+    ObjectField, ObjectId, Persona, PersonaAccessLevel, PersonaId, Proposal, ProposalId,
+    ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef, RevHash,
+    RlsPermissions, RuleId, RuleSeverity, Scenario, ScenarioId, ScenarioStep, StaleReason,
+    StaleStatus, StateCoverage, Surface, SurfaceEdge, SurfaceId, SurfaceKind, SurfaceStateKey,
+    SurfaceStates, SurfaceStatus, TechComfort, TrackerLink, TrackerLinksFile, TrackerProvider,
+    TrackerTicketStatus, UsageFrequency,
 };
 use routeloom_store::RepoStore;
 use tempfile::TempDir;
@@ -614,4 +616,403 @@ fn assert_blast_radius_and_packs(
         .items
         .iter()
         .any(|item| item.provenance == "store:scenario"));
+}
+
+#[allow(clippy::too_many_lines)]
+fn build_security_fixture(store: &RepoStore) -> (Decision, Surface, DomainObject, BusinessRule) {
+    let mut dec = make_decision("dec_01j9dec0000000000000000077", "DEC-077", "Strict RLS");
+    store.save_decision(&mut dec).expect("save dec");
+
+    let mut quotes_surf = make_surface("surf_01j9srf0000000000000000077", "Quotes Editor");
+    quotes_surf.validated_refs.insert(
+        EntityId::from(dec.id.clone()),
+        "deadbeef".parse::<RevHash>().unwrap(), // intentionally stale!
+    );
+    store.save_surface(&mut quotes_surf).expect("save surface");
+
+    let mut guest = Persona {
+        id: "pers_01j9prs0000000000000000071"
+            .parse::<PersonaId>()
+            .unwrap(),
+        name: "Invité".to_owned(),
+        role: "guest".to_owned(),
+        plan: "free".to_owned(),
+        context: String::new(),
+        frequency: UsageFrequency::Occasional,
+        tech_comfort: TechComfort::Low,
+        error_cost: ErrorCost::Low,
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        // Allowed by default on quotes_surf, but has ZERO RLS rights below -> asymmetry (a)
+        surface_access: BTreeMap::new(),
+        validated_refs: BTreeMap::new(),
+    };
+    store.save_persona(&mut guest).expect("save guest");
+
+    let mut blocked_editor = Persona {
+        id: "pers_01j9prs0000000000000000072"
+            .parse::<PersonaId>()
+            .unwrap(),
+        name: "Auditeur".to_owned(),
+        role: "auditor".to_owned(),
+        plan: "pro".to_owned(),
+        context: String::new(),
+        frequency: UsageFrequency::Weekly,
+        tech_comfort: TechComfort::High,
+        error_cost: ErrorCost::High,
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        // Blocked in UI, yet holds update=true in RLS below -> asymmetry (b)
+        surface_access: BTreeMap::from([(quotes_surf.id.clone(), PersonaAccessLevel::Blocked)]),
+        validated_refs: BTreeMap::new(),
+    };
+    store
+        .save_persona(&mut blocked_editor)
+        .expect("save auditor");
+
+    let mut admin = Persona {
+        id: "pers_01j9prs0000000000000000073"
+            .parse::<PersonaId>()
+            .unwrap(),
+        name: "Admin".to_owned(),
+        role: "admin".to_owned(),
+        plan: "pro".to_owned(),
+        context: String::new(),
+        frequency: UsageFrequency::Daily,
+        tech_comfort: TechComfort::High,
+        error_cost: ErrorCost::High,
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_access: BTreeMap::from([(quotes_surf.id.clone(), PersonaAccessLevel::Allowed)]),
+        validated_refs: BTreeMap::new(),
+    };
+    store.save_persona(&mut admin).expect("save admin");
+
+    let mut quote_obj = DomainObject {
+        id: "obj_01j90bj0000000000000000071"
+            .parse::<ObjectId>()
+            .unwrap(),
+        name: "Quote".to_owned(),
+        description: "Devis client".to_owned(),
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        endpoints: vec![
+            "GET /api/quotes".to_owned(),
+            "PATCH /api/quotes/:id".to_owned(),
+        ],
+        fields: vec![ObjectField {
+            name: "amount_cents".to_owned(),
+            field_type: "i64".to_owned(),
+            required: true,
+            notes: "Positif".to_owned(),
+        }],
+        rls_matrix: BTreeMap::from([
+            (
+                guest.id.clone(),
+                RlsPermissions {
+                    read: false,
+                    create: false,
+                    update: false,
+                    delete: false,
+                },
+            ),
+            (
+                blocked_editor.id.clone(),
+                RlsPermissions {
+                    read: true,
+                    create: false,
+                    update: true,
+                    delete: false,
+                },
+            ),
+            (
+                admin.id.clone(),
+                RlsPermissions {
+                    read: true,
+                    create: true,
+                    update: true,
+                    delete: true,
+                },
+            ),
+        ]),
+        validated_refs: BTreeMap::from([(EntityId::from(dec.id.clone()), dec.rev_hash.clone())]),
+    };
+    store.save_object(&mut quote_obj).expect("save quote_obj");
+
+    let mut empty_rls_obj = DomainObject {
+        id: "obj_01j90bj0000000000000000072"
+            .parse::<ObjectId>()
+            .unwrap(),
+        name: "Invoice".to_owned(),
+        description: "Facture sans RLS".to_owned(),
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        endpoints: Vec::new(),
+        fields: Vec::new(),
+        rls_matrix: BTreeMap::new(),
+        validated_refs: BTreeMap::new(),
+    };
+    store
+        .save_object(&mut empty_rls_obj)
+        .expect("save empty_rls_obj");
+
+    let mut bound_rule = BusinessRule {
+        id: "rm_01j9rm00000000000000000071".parse::<RuleId>().unwrap(),
+        code: "RM-001".to_owned(),
+        title: "Édition devis sécurisée".to_owned(),
+        statement: "Seuls les rôles autorisés peuvent éditer un devis.".to_owned(),
+        severity: RuleSeverity::Must,
+        object_id: Some(quote_obj.id.clone()),
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_ids: vec![quotes_surf.id.clone()],
+        validated_refs: BTreeMap::from([(EntityId::from(dec.id.clone()), dec.rev_hash.clone())]),
+    };
+    store.save_rule(&mut bound_rule).expect("save bound_rule");
+
+    let mut unbound_rule = BusinessRule {
+        id: "rm_01j9rm00000000000000000072".parse::<RuleId>().unwrap(),
+        code: "RM-002".to_owned(),
+        title: "Règle orpheline".to_owned(),
+        statement: "Non reliée pour l'instant.".to_owned(),
+        severity: RuleSeverity::Info,
+        object_id: None,
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_ids: Vec::new(),
+        validated_refs: BTreeMap::new(),
+    };
+    store
+        .save_rule(&mut unbound_rule)
+        .expect("save unbound_rule");
+
+    let mut dup_rule = BusinessRule {
+        id: "rm_01j9rm00000000000000000073".parse::<RuleId>().unwrap(),
+        code: "RM-001".to_owned(),
+        title: "Doublon RM-001".to_owned(),
+        statement: "Code en doublon.".to_owned(),
+        severity: RuleSeverity::Should,
+        object_id: Some(quote_obj.id.clone()),
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_ids: Vec::new(),
+        validated_refs: BTreeMap::new(),
+    };
+    store.save_rule(&mut dup_rule).expect("save dup_rule");
+
+    let mut scen = Scenario {
+        id: "scen_01j9scn0000000000000000071"
+            .parse::<ScenarioId>()
+            .unwrap(),
+        code: "SC-071".to_owned(),
+        title: "Éditer un devis".to_owned(),
+        goal: "Valider un devis conforme".to_owned(),
+        persona_id: Some(admin.id),
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        steps: vec![ScenarioStep {
+            surface_id: quotes_surf.id.clone(),
+            state: SurfaceStateKey::Normal,
+            action: "Modifier le montant".to_owned(),
+            expected_outcome: "Devis enregistré".to_owned(),
+            friction_note: None,
+        }],
+        validated_refs: BTreeMap::new(),
+    };
+    store.save_scenario(&mut scen).expect("save scenario");
+
+    let links = TrackerLinksFile {
+        links: vec![
+            TrackerLink {
+                id: "trk_stale".to_owned(),
+                entity_id: EntityId::from(quotes_surf.id.clone()),
+                provider: TrackerProvider::Linear,
+                ticket_key: "ENG-101".to_owned(),
+                title: "Build quotes editor".to_owned(),
+                url: None,
+                layer: "front".to_owned(),
+                status: TrackerTicketStatus::InProgress,
+                created_at: ts(),
+                updated_at: ts(),
+            },
+            TrackerLink {
+                id: "trk_todo".to_owned(),
+                entity_id: EntityId::from(quotes_surf.id.clone()),
+                provider: TrackerProvider::Linear,
+                ticket_key: "ENG-102".to_owned(),
+                title: "Todo ticket ignored".to_owned(),
+                url: None,
+                layer: "front".to_owned(),
+                status: TrackerTicketStatus::Todo,
+                created_at: ts(),
+                updated_at: ts(),
+            },
+        ],
+    };
+    store.save_tracker_links(&links).expect("save links");
+
+    (dec, quotes_surf, quote_obj, bound_rule)
+}
+
+#[test]
+fn security_pass_duplicate_rule_code_packs_and_compiler_work_end_to_end() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = RepoStore::new(dir.path());
+    store
+        .init("demo-saas", "Security & Compiler")
+        .expect("init");
+
+    let (dec, quotes_surf, quote_obj, bound_rule) = build_security_fixture(&store);
+    let graph = ProductGraph::from_snapshot(store.load_snapshot().expect("snapshot"));
+
+    // Security scope checks all 4 Functional Security Pass diagnostics.
+    let sec = graph.run_diagnostics(DiagnosticScope::Security);
+    let asymmetries: Vec<_> = sec
+        .items
+        .iter()
+        .filter(|i| i.code == DiagnosticCode::RlsUiAsymmetry)
+        .collect();
+    assert_eq!(
+        asymmetries.len(),
+        2,
+        "expected both (a) and (b) asymmetries"
+    );
+    assert!(asymmetries
+        .iter()
+        .all(|i| i.severity == DiagnosticSeverity::Warning));
+
+    assert!(sec
+        .items
+        .iter()
+        .any(|i| i.code == DiagnosticCode::ObjectMissingRls
+            && i.severity == DiagnosticSeverity::Warning));
+    assert!(sec
+        .items
+        .iter()
+        .any(|i| i.code == DiagnosticCode::RuleUnbound && i.severity == DiagnosticSeverity::Info));
+
+    let stale_tickets: Vec<_> = sec
+        .items
+        .iter()
+        .filter(|i| i.code == DiagnosticCode::StaleTrackerTicket)
+        .collect();
+    assert_eq!(
+        stale_tickets.len(),
+        1,
+        "only InProgress/Done tracker links targeting stale entities should warn"
+    );
+
+    // Scope All includes security diagnostics + DuplicateCode for RM-001.
+    let all = graph.run_diagnostics(DiagnosticScope::All);
+    assert!(all
+        .items
+        .iter()
+        .any(|i| i.code == DiagnosticCode::DuplicateCode && i.message.contains("RM-001")));
+    assert!(all
+        .items
+        .iter()
+        .any(|i| i.code == DiagnosticCode::RlsUiAsymmetry));
+
+    // Blast radius includes rule and object referencing DEC-077.
+    let blast = graph.simulate_blast_radius(&dec.id).expect("blast");
+    assert!(blast
+        .impacted
+        .iter()
+        .any(|n| n.id == EntityId::from(bound_rule.id.clone())));
+    assert!(blast
+        .impacted
+        .iter()
+        .any(|n| n.id == EntityId::from(quote_obj.id.clone())));
+
+    assert_rule_object_packs_and_compiler(&graph, &quotes_surf, &quote_obj, &bound_rule);
+}
+
+fn assert_rule_object_packs_and_compiler(
+    graph: &ProductGraph,
+    quotes_surf: &Surface,
+    quote_obj: &DomainObject,
+    bound_rule: &BusinessRule,
+) {
+    // N1 / N2 / N3 packs include rules & objects + linked rules in surface N2 pack.
+    let macro_pack = graph.build_macro_index_pack();
+    assert_eq!(macro_pack.rules.len(), 3);
+    assert_eq!(macro_pack.objects.len(), 2);
+
+    assert_eq!(
+        graph
+            .build_entity_pack(&EntityId::from(bound_rule.id.clone()))
+            .expect("rule entity pack")
+            .kind,
+        "rule"
+    );
+    assert_eq!(
+        graph
+            .build_entity_pack(&EntityId::from(quote_obj.id.clone()))
+            .expect("object entity pack")
+            .kind,
+        "object"
+    );
+
+    let focused_surf = graph
+        .build_focused_context_pack(
+            &EntityId::from(quotes_surf.id.clone()),
+            DEFAULT_FOCUSED_PACK_BUDGET,
+        )
+        .expect("focused surf");
+    assert!(focused_surf
+        .items
+        .iter()
+        .any(|i| i.id == EntityId::from(bound_rule.id.clone()) && i.provenance == "store:rule"));
+
+    let focused_rule = graph
+        .build_focused_context_pack(
+            &EntityId::from(bound_rule.id.clone()),
+            DEFAULT_FOCUSED_PACK_BUDGET,
+        )
+        .expect("focused rule");
+    assert!(focused_rule
+        .items
+        .iter()
+        .any(|i| i.id == EntityId::from(quote_obj.id.clone())));
+
+    let focused_obj = graph
+        .build_focused_context_pack(
+            &EntityId::from(quote_obj.id.clone()),
+            DEFAULT_FOCUSED_PACK_BUDGET,
+        )
+        .expect("focused obj");
+    assert!(focused_obj
+        .items
+        .iter()
+        .any(|i| i.id == EntityId::from(bound_rule.id.clone())));
+
+    // Deterministic offline compiler produces spec, 4-milestone roadmap, and 4 ticket layers.
+    let b1 = graph.compile_product_spec();
+    let b2 = graph.compile_product_spec();
+    assert_eq!(b1.project_name, "demo-saas");
+    assert_eq!(b1.spec_markdown, b2.spec_markdown);
+    assert_eq!(b1.roadmap_markdown, b2.roadmap_markdown);
+    assert_eq!(b1.tickets, b2.tickets);
+    assert!(b1.spec_markdown.contains("RM-001"));
+    assert!(b1.spec_markdown.contains("Quote"));
+    assert!(b1.roadmap_markdown.contains("Jalon 1"));
+    assert!(b1.roadmap_markdown.contains("Jalon 2"));
+    assert!(b1.roadmap_markdown.contains("Jalon 3"));
+    assert!(b1.roadmap_markdown.contains("Jalon 4"));
+
+    for expected_layer in ["back", "front", "tests", "product"] {
+        assert!(
+            b1.tickets.iter().any(|t| t.layer == expected_layer),
+            "missing compiled ticket layer `{expected_layer}`"
+        );
+    }
 }

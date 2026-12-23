@@ -27,11 +27,25 @@
       "format": "uint",
       "minimum": 0.0
     },
+    "objects": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/MacroObjectEntry"
+      }
+    },
     "personas": {
       "default": [],
       "type": "array",
       "items": {
         "$ref": "#/definitions/MacroPersonaEntry"
+      }
+    },
+    "rules": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/MacroRuleEntry"
       }
     },
     "scenarios": {
@@ -105,6 +119,32 @@
         }
       }
     },
+    "MacroObjectEntry": {
+      "description": "Entry for a `DomainObject` in the N1 macro context pack.",
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "rls_persona_count",
+        "stale"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/ObjectId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rls_persona_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "stale": {
+          "type": "boolean"
+        }
+      }
+    },
     "MacroPersonaEntry": {
       "description": "Entry for a Persona in the N1 macro context pack.",
       "type": "object",
@@ -125,6 +165,34 @@
           "type": "string"
         },
         "role": {
+          "type": "string"
+        }
+      }
+    },
+    "MacroRuleEntry": {
+      "description": "Entry for a `BusinessRule` (`RM-XXX`) in the N1 macro context pack.",
+      "type": "object",
+      "required": [
+        "code",
+        "id",
+        "severity",
+        "stale",
+        "title"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/definitions/RuleId"
+        },
+        "severity": {
+          "$ref": "#/definitions/RuleSeverity"
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "title": {
           "type": "string"
         }
       }
@@ -210,9 +278,26 @@
         }
       }
     },
+    "ObjectId": {
+      "description": "Immutable identifier for a `DomainObject` (`obj_<ulid>`).",
+      "type": "string"
+    },
     "PersonaId": {
       "description": "Immutable identifier for a Persona (`pers_<ulid>`).",
       "type": "string"
+    },
+    "RuleId": {
+      "description": "Immutable identifier for a `BusinessRule` (`rm_<ulid>`).",
+      "type": "string"
+    },
+    "RuleSeverity": {
+      "description": "Normative enforcement strength of a `BusinessRule` (`RM-XXX`).",
+      "type": "string",
+      "enum": [
+        "must",
+        "should",
+        "info"
+      ]
     },
     "ScenarioId": {
       "description": "Immutable identifier for a Scenario (`scen_<ulid>`).",
