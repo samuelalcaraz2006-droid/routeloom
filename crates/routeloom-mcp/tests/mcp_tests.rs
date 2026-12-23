@@ -1,0 +1,250 @@
+use std::fs;
+use std::time::Duration;
+
+use routeloom_mcp::{McpMode, McpServer, MAX_REQUEST_BYTES};
+use routeloom_server::{spawn_server, ServerConfig};
+use routeloom_store::RepoStore;
+use serde_json::{json, Value};
+use tempfile::TempDir;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpStream;
+
+fn init_fixture_repo() -> TempDir {
+    let dir = TempDir::new().expect("tempdir");
+    let store = RepoStore::new(dir.path());
+    store.init("demo-saas", "MCP test").expect("init");
+    dir
+}
+
+fn parse_resp(raw: Option<String>) -> Value {
+    let text = raw.expect("expected JSON-RPC response");
+    serde_json::from_str(&text).expect("valid JSON-RPC response")
+}
+
+#[tokio::test]
+async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
+    let dir = init_fixture_repo();
+
+    // ReadOnly mode exposes 5 tools and blocks propose_change.
+    let mut ro = McpServer::new(dir.path(), McpMode::ReadOnly);
+    let list_ro = parse_resp(
+        ro.handle_line(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string())
+            .await,
+    );
+    assert_eq!(
+        list_ro["result"]["tools"].as_array().expect("tools").len(),
+        5
+    );
+
+    let blocked = parse_resp(
+        ro.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "propose_change",
+                    "arguments": {
+                        "lens": "ergonomics",
+                        "kind": "finding",
+                        "title": "Blocked",
+                        "rationale": "ReadOnly must deny",
+                        "patch": { "op": "add_finding", "message": "nope" }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    );
+    assert_eq!(blocked["error"]["code"], -32602);
+
+    // Propose mode exposes 6 tools and rejects oversized / unknown fields / invalid off_app patch.
+    let mut rw = McpServer::new(dir.path(), McpMode::Propose).with_rate_limit(3);
+    let propose_tools = parse_resp(
+        rw.handle_line(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string())
+            .await,
+    );
+    assert_eq!(
+        propose_tools["result"]["tools"]
+            .as_array()
+            .expect("tools")
+            .len(),
+        6
+    );
+
+    let unknown = parse_resp(
+        rw.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "read_macro_index",
+                    "arguments": { "evil": true }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    );
+    assert_eq!(unknown["error"]["code"], -32602);
+
+    let bad_off_app = parse_resp(
+        rw.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "propose_change",
+                    "arguments": {
+                        "lens": "explorer",
+                        "kind": "ghost_surface",
+                        "title": "Welcome email",
+                        "rationale": "Missing channel",
+                        "patch": {
+                            "op": "create_surface",
+                            "title": "Welcome email",
+                            "kind": "off_app"
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    );
+    assert_eq!(bad_off_app["error"]["code"], -32602);
+
+    // Oversized line (> 64 KiB) rejected with -32600.
+    let huge = "a".repeat(MAX_REQUEST_BYTES + 10);
+    let err_huge = parse_resp(rw.handle_line(&huge).await);
+    assert_eq!(err_huge["error"]["code"], -32600);
+
+    // Rate limit triggered on 5th call within minute.
+    let limited = parse_resp(
+        rw.handle_line(&json!({"jsonrpc":"2.0","id":5,"method":"ping"}).to_string())
+            .await,
+    );
+    assert_eq!(limited["error"]["code"], -32029);
+}
+
+#[tokio::test]
+async fn mcp_standalone_mode_writes_only_to_local_proposals() {
+    let dir = init_fixture_repo();
+    let mut mcp = McpServer::new(dir.path(), McpMode::Propose);
+
+    let resp = parse_resp(
+        mcp.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "propose_change",
+                    "arguments": {
+                        "lens": "ergonomics",
+                        "kind": "finding",
+                        "title": "Add empty state",
+                        "rationale": "User clarity",
+                        "patch": { "op": "add_finding", "message": "Show CTA" }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    );
+    assert_eq!(resp["result"]["isError"], false);
+
+    let rl = dir.path().join(".routeloom");
+    assert_eq!(
+        fs::read_dir(rl.join("decisions"))
+            .expect("decisions dir")
+            .count(),
+        0
+    );
+    assert_eq!(
+        fs::read_dir(rl.join("surfaces"))
+            .expect("surfaces dir")
+            .count(),
+        0
+    );
+    assert_eq!(
+        fs::read_dir(rl.join("local/proposals"))
+            .expect("local proposals dir")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn mcp_bridge_relays_to_live_daemon_and_emits_sse_proposal_added() {
+    let dir = init_fixture_repo();
+    let mut cfg = ServerConfig::new(dir.path());
+    cfg.port = 0;
+    let running = spawn_server(cfg).await.expect("spawn daemon");
+
+    // Subscribe to live SSE stream before issuing propose_change via MCP.
+    let mut stream = TcpStream::connect(running.addr).await.expect("connect sse");
+    let sse_req = format!(
+        "GET /api/events HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-RouteLoom-Token: {}\r\nConnection: close\r\n\r\n",
+        running.addr.port(),
+        running.token
+    );
+    stream.write_all(sse_req.as_bytes()).await.expect("sse req");
+
+    let mut mcp = McpServer::new(dir.path(), McpMode::Propose);
+    let prop_resp = parse_resp(
+        mcp.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 42,
+                "method": "tools/call",
+                "params": {
+                    "name": "propose_change",
+                    "arguments": {
+                        "lens": "ergonomics",
+                        "kind": "finding",
+                        "title": "Live bridged proposal",
+                        "rationale": "Should stream via SSE",
+                        "patch": { "op": "add_finding", "message": "Live!" }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    );
+    assert_eq!(prop_resp["result"]["isError"], false);
+    let prop_id = prop_resp["result"]["structuredContent"]["id"]
+        .as_str()
+        .expect("proposal id");
+
+    let mut reader = BufReader::new(stream);
+    let mut collected = String::new();
+    let deadline = tokio::time::sleep(Duration::from_secs(2));
+    tokio::pin!(deadline);
+    loop {
+        let mut line = String::new();
+        tokio::select! {
+            res = reader.read_line(&mut line) => {
+                if res.unwrap_or(0) == 0 { break; }
+                collected.push_str(&line);
+                if collected.contains("proposal.added") && collected.contains(prop_id) {
+                    break;
+                }
+            }
+            () = &mut deadline => break,
+        }
+    }
+
+    drop(reader);
+    assert!(
+        collected.contains("event: proposal.added") && collected.contains(prop_id),
+        "expected live SSE proposal.added for {prop_id}, got: {collected}"
+    );
+
+    running.shutdown().await.expect("shutdown");
+}

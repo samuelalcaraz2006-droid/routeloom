@@ -18,13 +18,16 @@ workspace = true
 chrono.workspace = true
 clap.workspace = true
 routeloom-graph.workspace = true
+routeloom-mcp.workspace = true
 routeloom-model.workspace = true
 routeloom-ports.workspace = true
 routeloom-scanner-nextjs.workspace = true
+routeloom-server.workspace = true
 routeloom-store.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

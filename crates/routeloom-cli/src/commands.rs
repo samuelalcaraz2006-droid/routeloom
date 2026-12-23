@@ -28,8 +28,17 @@ pub enum CliError {
     #[error(transparent)]
     Model(#[from] routeloom_model::ModelError),
 
+    #[error(transparent)]
+    Server(#[from] routeloom_server::ServerError),
+
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+
     #[error("JSON serialization failed: {0}")]
     Json(#[from] serde_json::Error),
+
+    #[error("{0}")]
+    Usage(String),
 }
 
 #[derive(Debug, Serialize)]
@@ -325,6 +334,71 @@ pub fn run_pack_focused(
     let store = RepoStore::new(root);
     let graph = ProductGraph::from_snapshot(store.load_snapshot()?);
     Ok(graph.build_focused_context_pack(&parsed_id, max_tokens)?)
+}
+
+#[derive(Debug, Serialize)]
+pub struct StageOutput {
+    pub staged: Vec<String>,
+}
+
+pub fn run_proposal_stage(
+    root: &Path,
+    proposal_id: Option<&str>,
+    stage_all: bool,
+) -> Result<StageOutput, CliError> {
+    let store = RepoStore::new(root);
+    let mut staged = Vec::new();
+
+    if stage_all {
+        let snapshot = store.load_snapshot()?;
+        for loaded in snapshot.proposals.values() {
+            if loaded.origin == routeloom_store::ProposalOrigin::Local
+                && loaded.proposal.state == routeloom_model::ProposalState::Pending
+            {
+                let path = store.stage_proposal(&loaded.proposal.id)?;
+                staged.push(path.display().to_string());
+            }
+        }
+    } else if let Some(id_raw) = proposal_id {
+        let id: routeloom_model::ProposalId = id_raw.parse()?;
+        let path = store.stage_proposal(&id)?;
+        staged.push(path.display().to_string());
+    } else {
+        return Err(CliError::Usage(
+            "provide a proposal ID or pass `--all`".to_owned(),
+        ));
+    }
+
+    Ok(StageOutput { staged })
+}
+
+pub fn run_dev(root: &Path, port: u16, offline: bool, no_ai: bool) -> Result<(), CliError> {
+    let rt = tokio::runtime::Runtime::new()?;
+    let mut cfg = routeloom_server::ServerConfig::new(root);
+    cfg.port = port;
+    cfg.offline = offline;
+    cfg.no_ai = no_ai;
+    rt.block_on(routeloom_server::serve_until_ctrl_c(cfg))?;
+    Ok(())
+}
+
+pub fn run_mcp(root: &Path, explicit_mode: Option<routeloom_mcp::McpMode>) -> Result<(), CliError> {
+    let mode = if let Some(m) = explicit_mode {
+        m
+    } else {
+        let store = RepoStore::new(root);
+        match store.load_snapshot() {
+            Ok(snapshot) => match snapshot.manifest.ai.mcp_default_mode {
+                routeloom_model::McpDefaultMode::Propose => routeloom_mcp::McpMode::Propose,
+                routeloom_model::McpDefaultMode::ReadOnly => routeloom_mcp::McpMode::ReadOnly,
+            },
+            Err(_) => routeloom_mcp::McpMode::ReadOnly,
+        }
+    };
+    let rt = tokio::runtime::Runtime::new()?;
+    let mut server = routeloom_mcp::McpServer::new(root, mode);
+    rt.block_on(server.run_stdio())?;
+    Ok(())
 }
 
 pub fn run_pack_entity(

@@ -1,0 +1,436 @@
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use chrono::Utc;
+use http::Method;
+use routeloom_graph::{DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET};
+use routeloom_model::{DecisionId, EntityId, Proposal, ProposalId, ProposalState};
+use routeloom_store::RepoStore;
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+use crate::bridge::LoopbackBridge;
+use crate::tools::{
+    tool_definitions, validate_proposal_patch, McpMode, ProposeChangeParams, ReadContextPackParams,
+    ReadDiagnosticsParams, ReadEntityParams, ReadMacroIndexParams, SimulateBlastRadiusParams,
+};
+
+/// Hard maximum incoming JSON-RPC request size (`64 KiB`).
+pub const MAX_REQUEST_BYTES: usize = 64 * 1024;
+
+/// Default sliding-window request rate limit per minute.
+pub const DEFAULT_RATE_LIMIT_PER_MIN: usize = 60;
+
+const RATE_WINDOW: Duration = Duration::from_secs(60);
+
+/// JSON-RPC 2.0 MCP server strictly isolated from auth storage and official entity writes.
+pub struct McpServer {
+    store: RepoStore,
+    mode: McpMode,
+    max_requests_per_min: usize,
+    request_timestamps: VecDeque<Instant>,
+}
+
+impl McpServer {
+    /// Creates an MCP server bound to `repo_root` with the specified [`McpMode`].
+    #[must_use]
+    pub fn new(repo_root: impl Into<PathBuf>, mode: McpMode) -> Self {
+        Self {
+            store: RepoStore::new(repo_root),
+            mode,
+            max_requests_per_min: DEFAULT_RATE_LIMIT_PER_MIN,
+            request_timestamps: VecDeque::new(),
+        }
+    }
+
+    /// Overrides the sliding-window per-minute rate limit.
+    #[must_use]
+    pub const fn with_rate_limit(mut self, max_requests_per_min: usize) -> Self {
+        self.max_requests_per_min = max_requests_per_min;
+        self
+    }
+
+    /// Serves newline-delimited JSON-RPC 2.0 messages on `stdin`/`stdout`.
+    ///
+    /// Diagnostics are written strictly to `stderr`; `stdout` contains only JSON-RPC frames.
+    pub async fn run_stdio(&mut self) -> std::io::Result<()> {
+        let stdin = tokio::io::stdin();
+        let mut reader = BufReader::new(stdin);
+        let mut stdout = tokio::io::stdout();
+        let mut buf = Vec::with_capacity(4096);
+
+        loop {
+            buf.clear();
+            let read_res = read_capped_line(&mut reader, &mut buf, MAX_REQUEST_BYTES + 16).await?;
+            if !read_res {
+                break;
+            }
+            let line = String::from_utf8_lossy(&buf);
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some(response) = self.handle_line(trimmed).await {
+                stdout.write_all(response.as_bytes()).await?;
+                stdout.write_all(b"\n").await?;
+                stdout.flush().await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Processes a single JSON-RPC 2.0 line and returns an optional serialized response.
+    pub async fn handle_line(&mut self, line: &str) -> Option<String> {
+        if line.len() > MAX_REQUEST_BYTES {
+            return Some(rpc_error(
+                &Value::Null,
+                -32600,
+                "request exceeds 64 KiB maximum size",
+            ));
+        }
+
+        if !self.check_rate_limit() {
+            return Some(rpc_error(
+                &Value::Null,
+                -32029,
+                "rate limit exceeded (max requests per minute)",
+            ));
+        }
+
+        let parsed: Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(err) => {
+                return Some(rpc_error(
+                    &Value::Null,
+                    -32700,
+                    &format!("invalid JSON: {err}"),
+                ));
+            }
+        };
+
+        let id = parsed.get("id").cloned().unwrap_or(Value::Null);
+        let is_notification = parsed.get("id").is_none();
+
+        if parsed.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+            return Some(rpc_error(&id, -32600, "jsonrpc version must be \"2.0\""));
+        }
+        let Some(method) = parsed.get("method").and_then(Value::as_str) else {
+            return Some(rpc_error(&id, -32600, "missing method"));
+        };
+        let params = parsed.get("params").cloned().unwrap_or_else(|| json!({}));
+
+        match method {
+            "notifications/initialized" => None,
+            "ping" => (!is_notification).then(|| rpc_result(&id, &json!({}))),
+            "initialize" => Some(rpc_result(
+                &id,
+                &json!({
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {
+                        "tools": { "listChanged": false }
+                    },
+                    "serverInfo": {
+                        "name": "routeloom-mcp",
+                        "version": env!("CARGO_PKG_VERSION"),
+                    }
+                }),
+            )),
+            "tools/list" => Some(rpc_result(
+                &id,
+                &json!({ "tools": tool_definitions(self.mode) }),
+            )),
+            "tools/call" => {
+                let res = self.handle_tool_call(&id, &params).await;
+                Some(res)
+            }
+            _ if is_notification => None,
+            _ => Some(rpc_error(
+                &id,
+                -32601,
+                &format!("unknown method `{method}`"),
+            )),
+        }
+    }
+
+    async fn handle_tool_call(&self, id: &Value, params: &Value) -> String {
+        let Some(tool_name) = params.get("name").and_then(Value::as_str) else {
+            return rpc_error(id, -32602, "missing tool name");
+        };
+        let args = params
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+
+        let outcome = match tool_name {
+            "read_macro_index" => self.call_read_macro_index(args).await,
+            "read_context_pack" => self.call_read_context_pack(args).await,
+            "read_entity" => self.call_read_entity(args).await,
+            "read_diagnostics" => self.call_read_diagnostics(args).await,
+            "simulate_blast_radius" => self.call_simulate_blast_radius(args).await,
+            "propose_change" => self.call_propose_change(args).await,
+            other => Err((-32602, format!("unknown tool `{other}`"))),
+        };
+
+        match outcome {
+            Ok(payload) => {
+                let text =
+                    serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_owned());
+                rpc_result(
+                    id,
+                    &json!({
+                        "content": [{ "type": "text", "text": text }],
+                        "structuredContent": payload,
+                        "isError": false,
+                    }),
+                )
+            }
+            Err((code, message)) => rpc_error(id, code, &message),
+        }
+    }
+
+    async fn call_read_macro_index(&self, args: Value) -> Result<Value, (i64, String)> {
+        let _params: ReadMacroIndexParams = parse_args(args)?;
+        if let Some(bridge) = LoopbackBridge::connect_if_alive(&self.store).await {
+            if let Ok((status, val)) = bridge.request(Method::GET, "/api/packs/macro", None).await {
+                if status.is_success() {
+                    return Ok(val);
+                }
+            }
+        }
+        let graph = self.load_graph()?;
+        serde_json::to_value(graph.build_macro_index_pack())
+            .map_err(|err| (-32603, err.to_string()))
+    }
+
+    async fn call_read_context_pack(&self, args: Value) -> Result<Value, (i64, String)> {
+        let params: ReadContextPackParams = parse_args(args)?;
+        let target_id: EntityId = params
+            .target_id
+            .parse()
+            .map_err(|err: routeloom_model::ModelError| (-32602, err.to_string()))?;
+        let budget = params.max_tokens.unwrap_or(DEFAULT_FOCUSED_PACK_BUDGET);
+
+        if let Some(bridge) = LoopbackBridge::connect_if_alive(&self.store).await {
+            let uri = format!("/api/packs/focused?target={target_id}&budget={budget}");
+            if let Ok((status, val)) = bridge.request(Method::GET, &uri, None).await {
+                if status.is_success() {
+                    return Ok(val);
+                }
+            }
+        }
+        let graph = self.load_graph()?;
+        let pack = graph
+            .build_focused_context_pack(&target_id, budget)
+            .map_err(|err| (-32602, err.to_string()))?;
+        serde_json::to_value(pack).map_err(|err| (-32603, err.to_string()))
+    }
+
+    async fn call_read_entity(&self, args: Value) -> Result<Value, (i64, String)> {
+        let params: ReadEntityParams = parse_args(args)?;
+        let entity_id: EntityId = params
+            .id
+            .parse()
+            .map_err(|err: routeloom_model::ModelError| (-32602, err.to_string()))?;
+
+        if let Some(bridge) = LoopbackBridge::connect_if_alive(&self.store).await {
+            let uri = format!("/api/packs/entity/{entity_id}");
+            if let Ok((status, val)) = bridge.request(Method::GET, &uri, None).await {
+                if status.is_success() {
+                    return Ok(val);
+                }
+            }
+        }
+        let graph = self.load_graph()?;
+        let pack = graph
+            .build_entity_pack(&entity_id)
+            .map_err(|err| (-32602, err.to_string()))?;
+        serde_json::to_value(pack).map_err(|err| (-32603, err.to_string()))
+    }
+
+    async fn call_read_diagnostics(&self, args: Value) -> Result<Value, (i64, String)> {
+        let params: ReadDiagnosticsParams = parse_args(args)?;
+        let scope_str = params.scope.as_deref().unwrap_or("all");
+        let scope = match scope_str {
+            "all" => DiagnosticScope::All,
+            "stale" => DiagnosticScope::Stale,
+            "missing_refs" | "missing-refs" => DiagnosticScope::MissingRefs,
+            "ergonomics" => DiagnosticScope::Ergonomics,
+            other => return Err((-32602, format!("invalid diagnostic scope `{other}`"))),
+        };
+
+        if let Some(bridge) = LoopbackBridge::connect_if_alive(&self.store).await {
+            let uri = format!("/api/check?scope={scope_str}");
+            if let Ok((status, val)) = bridge.request(Method::GET, &uri, None).await {
+                if status.is_success() {
+                    return Ok(val);
+                }
+            }
+        }
+        let graph = self.load_graph()?;
+        serde_json::to_value(graph.run_diagnostics(scope)).map_err(|err| (-32603, err.to_string()))
+    }
+
+    async fn call_simulate_blast_radius(&self, args: Value) -> Result<Value, (i64, String)> {
+        let params: SimulateBlastRadiusParams = parse_args(args)?;
+        let decision_id: DecisionId = params
+            .decision_id
+            .parse()
+            .map_err(|err: routeloom_model::ModelError| (-32602, err.to_string()))?;
+
+        if let Some(bridge) = LoopbackBridge::connect_if_alive(&self.store).await {
+            let uri = format!("/api/decisions/{decision_id}/blast-radius");
+            if let Ok((status, val)) = bridge.request(Method::POST, &uri, None).await {
+                if status.is_success() {
+                    return Ok(val);
+                }
+            }
+        }
+        let graph = self.load_graph()?;
+        let report = graph
+            .simulate_blast_radius(&decision_id)
+            .map_err(|err| (-32602, err.to_string()))?;
+        serde_json::to_value(report).map_err(|err| (-32603, err.to_string()))
+    }
+
+    async fn call_propose_change(&self, args: Value) -> Result<Value, (i64, String)> {
+        if self.mode == McpMode::ReadOnly {
+            return Err((
+                -32602,
+                "propose_change is disabled in read-only MCP mode".to_owned(),
+            ));
+        }
+
+        let params: ProposeChangeParams = parse_args(args)?;
+        if params.title.trim().is_empty() {
+            return Err((-32602, "proposal title cannot be empty".to_owned()));
+        }
+        validate_proposal_patch(&params.patch).map_err(|err| (-32602, err))?;
+
+        let author = params
+            .author
+            .unwrap_or_else(|| "mcp:agent-client".to_owned());
+
+        if let Some(bridge) = LoopbackBridge::connect_if_alive(&self.store).await {
+            let body = json!({
+                "author": author,
+                "lens": params.lens,
+                "kind": params.kind,
+                "target_ref": params.target_ref,
+                "title": params.title,
+                "rationale": params.rationale,
+                "patch": params.patch,
+            });
+            match bridge
+                .request(Method::POST, "/api/proposals", Some(&body))
+                .await
+            {
+                Ok((status, val)) if status.is_success() => return Ok(val),
+                Ok((_, val)) => {
+                    let msg = val
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .unwrap_or("daemon rejected proposal");
+                    return Err((-32602, msg.to_owned()));
+                }
+                Err(err) => {
+                    eprintln!("routeloom-mcp: daemon relay failed, using standalone store: {err}");
+                }
+            }
+        }
+
+        // Standalone quarantine write strictly into `.routeloom/local/proposals/`.
+        let proposal = Proposal {
+            id: ProposalId::generate(),
+            author,
+            lens: params.lens,
+            kind: params.kind,
+            title: params.title,
+            rationale: params.rationale,
+            state: ProposalState::Pending,
+            rejection_reason: None,
+            created_at: Utc::now(),
+            target_ref: params.target_ref,
+            patch: params.patch,
+        };
+        self.store
+            .save_local_proposal(&proposal)
+            .map_err(|err| (-32603, err.to_string()))?;
+        serde_json::to_value(proposal).map_err(|err| (-32603, err.to_string()))
+    }
+
+    fn load_graph(&self) -> Result<ProductGraph, (i64, String)> {
+        let snapshot = self
+            .store
+            .load_snapshot()
+            .map_err(|err| (-32603, err.to_string()))?;
+        Ok(ProductGraph::from_snapshot(snapshot))
+    }
+
+    fn check_rate_limit(&mut self) -> bool {
+        let now = Instant::now();
+        while self
+            .request_timestamps
+            .front()
+            .is_some_and(|ts| now.duration_since(*ts) >= RATE_WINDOW)
+        {
+            self.request_timestamps.pop_front();
+        }
+        if self.request_timestamps.len() >= self.max_requests_per_min {
+            return false;
+        }
+        self.request_timestamps.push_back(now);
+        true
+    }
+}
+
+fn parse_args<T: DeserializeOwned>(args: Value) -> Result<T, (i64, String)> {
+    serde_json::from_value(args).map_err(|err| (-32602, format!("invalid parameters: {err}")))
+}
+
+fn rpc_result(id: &Value, result: &Value) -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": result,
+    })
+    .to_string()
+}
+
+fn rpc_error(id: &Value, code: i64, message: &str) -> String {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": code,
+            "message": message,
+        }
+    })
+    .to_string()
+}
+
+async fn read_capped_line<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+) -> std::io::Result<bool> {
+    let mut total = 0_usize;
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            return Ok(total > 0);
+        }
+        if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+            let take = (pos + 1).min(max_bytes.saturating_sub(total));
+            buf.extend_from_slice(&available[..take]);
+            reader.consume(pos + 1);
+            return Ok(true);
+        }
+        let avail_len = available.len();
+        let take = avail_len.min(max_bytes.saturating_sub(total));
+        buf.extend_from_slice(&available[..take]);
+        total += take;
+        reader.consume(avail_len);
+    }
+}

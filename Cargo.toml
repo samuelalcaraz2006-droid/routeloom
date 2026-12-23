@@ -6,6 +6,8 @@ members = [
     "crates/routeloom-graph",
     "crates/routeloom-ports",
     "crates/routeloom-scanner-nextjs",
+    "crates/routeloom-server",
+    "crates/routeloom-mcp",
     "crates/routeloom-cli",
 ]
 
@@ -32,10 +34,17 @@ routeloom-store = { path = "crates/routeloom-store" }
 routeloom-graph = { path = "crates/routeloom-graph" }
 routeloom-ports = { path = "crates/routeloom-ports" }
 routeloom-scanner-nextjs = { path = "crates/routeloom-scanner-nextjs" }
+routeloom-server = { path = "crates/routeloom-server" }
+routeloom-mcp = { path = "crates/routeloom-mcp" }
+axum = "0.8"
 blake3 = "1"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.6", features = ["derive"] }
 fs2 = "0.4"
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 ignore = "0.4"
 notify = "8"
 notify-debouncer-mini = "0.6"
@@ -46,12 +55,16 @@ oxc_parser = "0.164"
 oxc_resolver = "11"
 oxc_span = "0.164"
 petgraph = "0.7"
+rand = "0.9"
 schemars = { version = "0.8", features = ["chrono"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "io-util", "io-std"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
 toml = "0.8"
+tower = { version = "0.5", features = ["util"] }
 ts-rs = { version = "10", features = ["chrono-impl", "serde-json-impl", "no-serde-warnings"] }
 ulid = "1"
 walkdir = "2"
