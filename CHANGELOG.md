@@ -6,6 +6,18 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce pr
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-23
+
+Première version **stable** (`main`, canal `stable`) de RouteLoom — *Compilateur de Vérité Produit* Git-natif, local-first et open source (Apache-2.0).
+
+### Summary
+
+- **Cœur Rust & vérité unique** : `routeloom-model`, `routeloom-store` (TOML canonique LF, écritures atomiques, verrou `fs2`, confinement des chemins/symlinks) et `routeloom-graph` (`petgraph`, cascade *À réconcilier* en RAM via `rev_hash` `blake3`, *Blast Radius* BFS, Packs de contexte **N1 / N2 / N3**).
+- **Scanner Next.js App Router & monorepo** : analyse statique AST en lecture seule (`oxc_parser`/`oxc_resolver`), auto-détection `apps/*/src/app` & `packages/*/src/app` avec remontée au `tsconfig.json` local, denylist immuable.
+- **Studio 2D Atomize 3.4 embarqué** : React 19 + `@xyflow/react` + Tailwind v4, thème Clair/Sombre/Système, polices SIL OFL-1.1 auto-hébergées hors-ligne (`font-src 'self'`, `assetsInlineLimit: 0`), double accueil Grill 5 cartes / scan, liaison Décision ↔ Surface dans l'Inspecteur, file calme Propositions (`A`/`E`/`R`) et palette `⌘K`.
+- **Daemon local & pont MCP `stdio`** : serveur `axum` loopback `127.0.0.1` (`Host`/`Origin`/`Sec-Fetch-Site`, jeton CSPRNG 256-bit, `daemon.json` `0600`), 6 outils MCP typés (`--mcp-mode read-only`), quarantaine locale stricte et migration `superseded_by` lors de la réconciliation.
+- **Qualité & supply chain** : E2E V0.1 vérifié, dogfooding lecture seule validé sur un vrai monorepo Next.js (77 surfaces, 305 arêtes, 0 warning en 1,74 s), CI `cargo-deny` / `cargo-audit`, `pnpm audit` à 0 vulnérabilité.
+
 ## [0.1.0-rc.2] - 2026-12-23
 
 ### Added

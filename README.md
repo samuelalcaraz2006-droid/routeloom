@@ -4,7 +4,7 @@
 
 RouteLoom relie vos **Décisions**, vos **Règles métier**, votre **Contrat Design System**, votre **Passe Sécurité Fonctionnelle** et vos **Surfaces vivantes** (React / Next.js) dans un canvas 2D calme et versionnable dans Git — tout en alimentant vos agents IA via des **Packs de contexte** ciblés et des **Propositions** maintenues en quarantaine humaine.
 
-> **Statut du projet** : pré-release **`v0.1.0-rc.2`** sur `staging` (cœur Rust + Studio 2D Atomize 3.4 embarqué + auto-détection monorepo Next.js + MCP `stdio` opérationnels).  
+> **Statut du projet** : **`v0.1.0`** (stable sur `main` ; développement V0.2 sur `staging`).  
 > **Licence** : [Apache-2.0](./LICENSE) · **Zéro télémétrie** · **Engagement anti-rug-pull** : [OPEN_CORE_PLEDGE.md](./OPEN_CORE_PLEDGE.md)
 
 ---
