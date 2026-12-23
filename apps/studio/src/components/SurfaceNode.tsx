@@ -1,5 +1,7 @@
 import { Handle, Position, useStore, type NodeProps } from "@xyflow/react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import type { StateCoverage, Surface, SurfaceStateKey } from "../generated";
+import { Chip, type Tone } from "./ui";
 
 export const SURFACE_STATES: SurfaceStateKey[] = [
   "normal",
@@ -29,13 +31,42 @@ export interface SurfaceNodeData extends Record<string, unknown> {
 function stateDotColor(coverage: StateCoverage): string {
   switch (coverage) {
     case "covered":
-      return "var(--accent-sage)";
+      return "var(--p-success-500)";
     case "draft":
-      return "var(--accent-indigo)";
+      return "var(--p-brand-500)";
     case "na":
-      return "var(--accent-muted)";
+      return "var(--text-low)";
     case "missing":
-      return "var(--accent-amber)";
+      return "var(--warning-dot)";
+  }
+}
+
+function stateChipTone(coverage: StateCoverage): Tone {
+  switch (coverage) {
+    case "covered":
+      return "success";
+    case "draft":
+      return "brand";
+    case "na":
+      return "neutral";
+    case "missing":
+      return "warning";
+  }
+}
+
+function fidelityTone(surface: Surface): Tone {
+  if (surface.status === "ghost") {
+    return "neutral";
+  }
+  switch (surface.fidelity) {
+    case "live_mockup":
+      return "success";
+    case "wireframe":
+      return "info";
+    case "intention":
+      return "brand";
+    default:
+      return "neutral";
   }
 }
 
@@ -49,78 +80,94 @@ export function SurfaceNode({ data, selected }: NodeProps) {
 
   const highlighted = isStale || isImpacted;
   const borderColor = highlighted
-    ? "var(--accent-amber)"
+    ? "var(--p-warning-600)"
     : selected
-      ? "var(--accent-indigo)"
-      : "var(--border-subtle)";
+      ? "var(--p-brand-500)"
+      : "var(--outline-med)";
+
+  const shadow = highlighted
+    ? "var(--ring-warning), var(--shadow-e2)"
+    : selected
+      ? "var(--ring-primary), var(--shadow-e3)"
+      : "var(--shadow-e2)";
 
   return (
     <div
       data-surface-id={surface.id}
       data-zoom-mode={mode}
       onClick={() => onSelect(surface.id)}
-      className="relative min-w-52 max-w-64 rounded-lg border px-3 py-2.5 text-left"
+      className="relative min-w-56 max-w-68 rounded-[14px] border px-3.5 py-3 text-left"
       style={{
-        backgroundColor: "var(--bg-surface)",
+        backgroundColor: surface.status === "ghost" ? "var(--surface-s1)" : "var(--surface-s0)",
         borderColor,
         borderStyle: surface.status === "ghost" ? "dashed" : "solid",
-        boxShadow: highlighted ? "0 0 0 3px color-mix(in srgb, var(--accent-amber) 22%, transparent)" : "none",
+        boxShadow: shadow,
       }}
     >
       {/* Target handle */}
       <Handle
         type="target"
         position={Position.Left}
-        style={{ background: "var(--border-subtle)", width: 7, height: 7 }}
+        style={{
+          background: "var(--surface-s0)",
+          border: "2px solid var(--outline-high)",
+          width: 9,
+          height: 9,
+        }}
       />
 
       {mode === "macro" ? (
         <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-sm font-medium">{surface.title}</span>
+          <span className="truncate text-sm font-semibold" style={{ color: "var(--text-high)" }}>
+            {surface.title}
+          </span>
           {highlighted && (
             <span
               className="h-2.5 w-2.5 shrink-0 rounded-full"
-              style={{ backgroundColor: "var(--accent-amber)" }}
+              style={{ backgroundColor: "var(--warning-dot)" }}
               aria-label="À réconcilier"
             />
           )}
         </div>
       ) : (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2.5">
           <div className="flex items-start justify-between gap-2">
-            <span className="text-xs font-semibold leading-snug">{surface.title}</span>
             <span
-              className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
-              style={{
-                backgroundColor: "var(--bg-canvas)",
-                color:
-                  surface.status === "ghost"
-                    ? "var(--accent-muted)"
-                    : "var(--text-secondary)",
-              }}
+              className="text-[13px] font-semibold leading-snug"
+              style={{ color: "var(--text-high)" }}
             >
-              {surface.status === "ghost" ? "Fantôme" : surface.fidelity}
+              {surface.title}
             </span>
+            <Chip tone={fidelityTone(surface)} className="px-1.5 py-0 text-[10px]">
+              {surface.status === "ghost" ? "Fantôme" : surface.fidelity}
+            </Chip>
           </div>
 
           {surface.code_binding?.route_pattern && (
             <code
-              className="font-mono-code truncate text-[11px]"
-              style={{ color: "var(--text-secondary)" }}
+              className="font-mono-code block truncate rounded-[6px] border px-2 py-0.5 text-[11px]"
+              style={{
+                backgroundColor: "var(--surface-s2)",
+                borderColor: "var(--outline-low)",
+                color: "var(--text-med)",
+              }}
             >
               {surface.code_binding.route_pattern}
             </code>
           )}
 
           {mode === "atelier" ? (
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1" aria-label="Couverture des 5 états">
+            <div className="flex items-center justify-between pt-0.5">
+              <div className="flex items-center gap-1.5" aria-label="Couverture des 5 états">
                 {SURFACE_STATES.map((key) => (
                   <span
                     key={key}
                     title={`${STATE_LABELS[key]}: ${surface.states[key]}`}
-                    className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: stateDotColor(surface.states[key]) }}
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{
+                      backgroundColor: stateDotColor(surface.states[key]),
+                      boxShadow: "inset 0 0 0 1px rgba(0, 0, 0, 0.12)",
+                    }}
                   />
                 ))}
               </div>
@@ -130,27 +177,31 @@ export function SurfaceNode({ data, selected }: NodeProps) {
                   e.stopPropagation();
                   onToggleExpand(surface.id);
                 }}
-                className="text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
+                className="inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium transition-colors"
+                style={{ color: "var(--text-med)" }}
               >
-                Déplier
+                <span>Déplier</span>
+                <ChevronDown className="h-3 w-3" aria-hidden="true" />
               </button>
             </div>
           ) : (
-            <div className="flex flex-col gap-1 border-t pt-2" style={{ borderColor: "var(--border-subtle)" }}>
+            <div
+              className="flex flex-col gap-1.5 border-t pt-2.5"
+              style={{ borderColor: "var(--outline-low)" }}
+            >
               {SURFACE_STATES.map((key) => (
                 <div
                   key={key}
-                  className="flex items-center justify-between text-[11px]"
+                  className="flex items-center justify-between gap-2 text-[11px]"
                 >
-                  <span>{STATE_LABELS[key]}</span>
-                  <span className="flex items-center gap-1.5" style={{ color: "var(--text-secondary)" }}>
-                    <span>{surface.states[key]}</span>
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{ backgroundColor: stateDotColor(surface.states[key]) }}
-                    />
-                  </span>
+                  <span style={{ color: "var(--text-high)" }}>{STATE_LABELS[key]}</span>
+                  <Chip
+                    tone={stateChipTone(surface.states[key])}
+                    dot
+                    className="px-1.5 py-0 text-[10px]"
+                  >
+                    {surface.states[key]}
+                  </Chip>
                 </div>
               ))}
               <button
@@ -159,21 +210,19 @@ export function SurfaceNode({ data, selected }: NodeProps) {
                   e.stopPropagation();
                   onToggleExpand(surface.id);
                 }}
-                className="mt-1 self-end text-[11px] font-medium"
-                style={{ color: "var(--text-secondary)" }}
+                className="mt-1 inline-flex items-center gap-1 self-end rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium transition-colors"
+                style={{ color: "var(--text-med)" }}
               >
-                Replier
+                <span>Replier</span>
+                <ChevronUp className="h-3 w-3" aria-hidden="true" />
               </button>
             </div>
           )}
 
           {highlighted && (
-            <span
-              className="text-[11px] font-medium"
-              style={{ color: "var(--accent-amber)" }}
-            >
+            <Chip tone="warning" dot className="self-start px-2 py-0.5 text-[10px]">
               {isImpacted ? "Impact Blast Radius" : "À réconcilier"}
-            </span>
+            </Chip>
           )}
         </div>
       )}
@@ -187,10 +236,11 @@ export function SurfaceNode({ data, selected }: NodeProps) {
           position={Position.Right}
           style={{
             top: `${20 + index * 15}%`,
-            width: 6,
-            height: 6,
-            opacity: mode === "focus" ? 1 : 0.25,
+            width: 8,
+            height: 8,
+            opacity: mode === "focus" ? 1 : 0.45,
             background: stateDotColor(surface.states[key]),
+            border: "2px solid var(--surface-s0)",
           }}
         />
       ))}

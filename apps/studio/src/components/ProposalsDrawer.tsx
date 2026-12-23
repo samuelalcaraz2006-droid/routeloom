@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Check, Eye, GitPullRequestArrow, X } from "lucide-react";
+import { Check, Eye, GitPullRequestArrow, Info, X } from "lucide-react";
 import { useStudioStore } from "../store/useStudioStore";
+import { Button, Chip, InfoNote, Kbd } from "./ui";
 
 export function ProposalsDrawer() {
   const proposalsOpen = useStudioStore((s) => s.proposalsOpen);
@@ -63,110 +64,123 @@ export function ProposalsDrawer() {
       aria-label="File des propositions IA"
       className="flex h-full w-96 shrink-0 flex-col border-l"
       style={{
-        backgroundColor: "var(--bg-surface)",
-        borderColor: "var(--border-subtle)",
+        backgroundColor: "var(--surface-s0)",
+        borderColor: "var(--outline-med)",
+        boxShadow: "var(--shadow-e3)",
       }}
     >
       <div
-        className="flex h-11 shrink-0 items-center justify-between border-b px-4"
-        style={{ borderColor: "var(--border-subtle)" }}
+        className="flex h-13 shrink-0 items-center justify-between border-b px-4"
+        style={{ borderColor: "var(--outline-low)" }}
       >
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold">Propositions ({pending.length})</span>
-          <span className="font-mono-code text-[10px]" style={{ color: "var(--text-secondary)" }}>
-            A · E · R
+        <div className="flex items-center gap-2.5">
+          <span className="font-display text-xs font-semibold">
+            Propositions ({pending.length})
+          </span>
+          <span className="inline-flex items-center gap-1" aria-hidden="true">
+            <Kbd>A</Kbd>
+            <Kbd>E</Kbd>
+            <Kbd>R</Kbd>
           </span>
         </div>
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="xs"
           onClick={() => setProposalsOpen(false)}
           aria-label="Fermer la file des propositions"
-          className="inline-flex h-7 w-7 items-center justify-center rounded-md"
+          className="h-8 w-8 p-0"
         >
           <X className="h-4 w-4" aria-hidden="true" />
-        </button>
+        </Button>
       </div>
 
       <div className="flex-1 space-y-3 overflow-y-auto p-4">
         {pending.length === 0 ? (
-          <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-            Aucune proposition en attente. Les suggestions émises par vos agents MCP
-            apparaîtront ici sans perturber votre travail.
-          </p>
+          <InfoNote
+            tone="info"
+            icon={<Info className="h-4 w-4" />}
+            title="Aucune proposition en attente"
+          >
+            <p className="text-pretty text-xs leading-relaxed" style={{ color: "var(--text-med)" }}>
+              Les suggestions émises par vos agents MCP apparaîtront ici sans perturber votre
+              travail.
+            </p>
+          </InfoNote>
         ) : (
-          pending.map((prop, idx) => (
-            <article
-              key={prop.id}
-              onClick={() => setFocusedIndex(idx)}
-              className="rounded-lg border p-3 text-xs"
-              style={{
-                backgroundColor: "var(--bg-canvas)",
-                borderColor:
-                  active?.id === prop.id ? "var(--accent-indigo)" : "var(--border-subtle)",
-              }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span
-                  className="font-mono-code text-[10px] font-medium"
-                  style={{ color: "var(--accent-indigo)" }}
+          pending.map((prop, idx) => {
+            const isActive = active?.id === prop.id;
+            return (
+              <article
+                key={prop.id}
+                onClick={() => setFocusedIndex(idx)}
+                className="rounded-[14px] border p-3.5 text-xs transition-shadow"
+                style={{
+                  backgroundColor: isActive ? "var(--surface-s0)" : "var(--surface-s1)",
+                  borderColor: isActive ? "var(--p-brand-500)" : "var(--outline-med)",
+                  boxShadow: isActive ? "var(--ring-primary), var(--shadow-e2)" : "var(--shadow-e1)",
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <Chip tone="brand" mono className="px-1.5 py-0 text-[10px]">
+                    {prop.lens} · {prop.kind}
+                  </Chip>
+                  <Chip tone="neutral" className="px-1.5 py-0 text-[10px]">
+                    {prop.origin}
+                  </Chip>
+                </div>
+                <h2 className="mt-2.5 text-sm font-semibold" style={{ color: "var(--text-high)" }}>
+                  {prop.title}
+                </h2>
+                <p
+                  className="text-pretty mt-1 leading-relaxed"
+                  style={{ color: "var(--text-med)" }}
                 >
-                  {prop.lens} · {prop.kind}
-                </span>
-                <span className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
-                  {prop.origin}
-                </span>
-              </div>
-              <h2 className="mt-1.5 text-sm font-medium">{prop.title}</h2>
-              <p className="mt-1 leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-                {prop.rationale}
-              </p>
-              <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => void acceptProposal(prop.id)}
-                  className="inline-flex min-h-7 items-center gap-1 rounded-md px-2.5 text-[11px] font-medium text-white"
-                  style={{ backgroundColor: "var(--accent-sage)" }}
-                >
-                  <Check className="h-3 w-3" aria-hidden="true" />
-                  <span>Accepter (A)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const refId = prop.target_ref.surface_id ?? prop.target_ref.decision_id;
-                    if (refId) {
-                      setActiveTab(prop.target_ref.surface_id ? "canvas" : "decisions");
-                      selectEntity(refId, true);
-                    }
-                  }}
-                  className="inline-flex min-h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  <Eye className="h-3 w-3" aria-hidden="true" />
-                  <span>Inspecter (E)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void rejectProposal(prop.id)}
-                  className="inline-flex min-h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium"
-                  style={{ borderColor: "var(--border-subtle)" }}
-                >
-                  <span>Rejeter (R)</span>
-                </button>
-                {prop.origin === "local" && (
-                  <button
-                    type="button"
-                    onClick={() => void stageProposal(prop.id)}
-                    className="inline-flex min-h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium"
-                    style={{ borderColor: "var(--border-subtle)" }}
+                  {prop.rationale}
+                </p>
+                <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
+                  <Button
+                    variant="success"
+                    size="xs"
+                    onClick={() => void acceptProposal(prop.id)}
                   >
-                    <GitPullRequestArrow className="h-3 w-3" aria-hidden="true" />
-                    <span>Promouvoir PR</span>
-                  </button>
-                )}
-              </div>
-            </article>
-          ))
+                    <Check className="h-3 w-3" aria-hidden="true" />
+                    <span>Accepter (A)</span>
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => {
+                      const refId = prop.target_ref.surface_id ?? prop.target_ref.decision_id;
+                      if (refId) {
+                        setActiveTab(prop.target_ref.surface_id ? "canvas" : "decisions");
+                        selectEntity(refId, true);
+                      }
+                    }}
+                  >
+                    <Eye className="h-3 w-3" aria-hidden="true" />
+                    <span>Inspecter (E)</span>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => void rejectProposal(prop.id)}
+                  >
+                    <span>Rejeter (R)</span>
+                  </Button>
+                  {prop.origin === "local" && (
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => void stageProposal(prop.id)}
+                    >
+                      <GitPullRequestArrow className="h-3 w-3" aria-hidden="true" />
+                      <span>Promouvoir PR</span>
+                    </Button>
+                  )}
+                </div>
+              </article>
+            );
+          })
         )}
       </div>
     </aside>

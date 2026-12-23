@@ -8,10 +8,11 @@ import {
   type Node,
   type NodeChange,
 } from "@xyflow/react";
-import { Plus, ScanSearch } from "lucide-react";
+import { AlertTriangle, Plus, ScanSearch, X } from "lucide-react";
 import type { SurfaceKind } from "../generated";
 import { generateUlidId, useStudioStore } from "../store/useStudioStore";
 import { SurfaceNode } from "./SurfaceNode";
+import { Button, InfoNote } from "./ui";
 
 const NODE_TYPES = { surface: SurfaceNode };
 
@@ -21,6 +22,7 @@ export function CanvasView() {
   const layout = useStudioStore((s) => s.layout);
   const selectedId = useStudioStore((s) => s.selectedId);
   const blastRadius = useStudioStore((s) => s.blastRadius);
+  const clearBlastRadius = useStudioStore((s) => s.clearBlastRadius);
   const expandedSurfaceIds = useStudioStore((s) => s.expandedSurfaceIds);
   const selectEntity = useStudioStore((s) => s.selectEntity);
   const toggleSurfaceExpanded = useStudioStore((s) => s.toggleSurfaceExpanded);
@@ -54,8 +56,8 @@ export function CanvasView() {
         type: "surface",
         selected: selectedId === surface.id,
         position: {
-          x: pos ? pos.x : col * 290 + 60,
-          y: pos ? pos.y : row * 190 + 60,
+          x: pos ? pos.x : col * 360 + 60,
+          y: pos ? pos.y : row * 220 + 60,
         },
         data: {
           surface,
@@ -90,8 +92,11 @@ export function CanvasView() {
           sourceHandle,
           target: edge.target_id,
           label: edge.trigger,
-          style: { stroke: "var(--border-subtle)", strokeWidth: 1.5 },
-          labelStyle: { fontSize: 10, fill: "var(--text-secondary)" },
+          style: { stroke: "var(--outline-high)", strokeWidth: 1.5 },
+          labelStyle: { fontSize: 10, fill: "var(--text-med)" },
+          labelBgStyle: { fill: "var(--surface-s0)", fillOpacity: 0.94 },
+          labelBgPadding: [6, 3],
+          labelBgBorderRadius: 6,
         });
       }
     }
@@ -147,7 +152,7 @@ export function CanvasView() {
   }
 
   return (
-    <div className="relative h-full w-full" style={{ backgroundColor: "var(--bg-canvas)" }}>
+    <div className="relative h-full w-full" style={{ backgroundColor: "var(--surface-s1)" }}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -160,118 +165,150 @@ export function CanvasView() {
       >
         <Background
           variant={BackgroundVariant.Dots}
-          gap={20}
-          size={1}
-          color="var(--border-subtle)"
+          gap={22}
+          size={1.25}
+          color="var(--outline-high)"
         />
         <Controls showInteractive={false} />
       </ReactFlow>
 
-      <div className="absolute bottom-4 left-14 z-10 flex items-center gap-2">
-        <button
-          type="button"
+      {blastRadius && (
+        <div className="absolute left-1/2 top-4 z-10 w-full max-w-md -translate-x-1/2 px-4">
+          <InfoNote
+            tone="warning"
+            icon={<AlertTriangle className="h-4 w-4" />}
+            title={
+              <span className="tabular-nums">
+                Blast Radius actif : {blastRadius.total} élément(s)
+              </span>
+            }
+            action={
+              <Button variant="ghost" size="xs" onClick={clearBlastRadius}>
+                <X className="h-3 w-3" aria-hidden="true" />
+                <span>Effacer</span>
+              </Button>
+            }
+            className="py-2.5"
+          />
+        </div>
+      )}
+
+      <div
+        className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-[14px] border p-1.5"
+        style={{
+          backgroundColor: "var(--surface-s0)",
+          borderColor: "var(--outline-med)",
+          boxShadow: "var(--shadow-e3)",
+        }}
+      >
+        <Button
+          variant="primary"
+          size="sm"
           onClick={() => dialogRef.current?.showModal()}
-          className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium"
-          style={{
-            backgroundColor: "var(--bg-surface)",
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-primary)",
-          }}
         >
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Surface fantôme</span>
-        </button>
+        </Button>
 
-        <button
-          type="button"
-          onClick={() => void runScan()}
-          className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium"
-          style={{
-            backgroundColor: "var(--bg-surface)",
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-secondary)",
-          }}
-        >
-          <ScanSearch className="h-3.5 w-3.5" aria-hidden="true" />
+        <Button variant="secondary" size="sm" onClick={() => void runScan()}>
+          <ScanSearch className="h-3.5 w-3.5" style={{ color: "var(--text-med)" }} aria-hidden="true" />
           <span>Scanner</span>
-        </button>
+        </Button>
+
+        <div
+          className="mx-1 h-5 w-px"
+          style={{ backgroundColor: "var(--outline-med)" }}
+          aria-hidden="true"
+        />
+
+        <span
+          className="tabular-nums px-2 text-xs font-medium"
+          style={{ color: "var(--text-med)" }}
+        >
+          {surfaces.length} surface{surfaces.length > 1 ? "s" : ""}
+        </span>
       </div>
 
       <dialog ref={dialogRef} aria-labelledby="new-surface-title">
-        <form onSubmit={(e) => void handleCreateGhost(e)} className="flex flex-col gap-4 p-6">
-          <h1 id="new-surface-title" className="text-base font-semibold">
-            Nouvelle Surface fantôme
-          </h1>
-          <div>
-            <label htmlFor="ghost-title" className="block text-xs font-medium">
-              Titre
-            </label>
-            <input
-              id="ghost-title"
-              autoFocus
-              required
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="mt-1 w-full rounded-md border px-3 py-1.5 text-sm"
-              style={{
-                backgroundColor: "var(--bg-canvas)",
-                borderColor: "var(--border-subtle)",
-              }}
-            />
-          </div>
-          <div>
-            <label htmlFor="ghost-kind" className="block text-xs font-medium">
-              Type
-            </label>
-            <select
-              id="ghost-kind"
-              value={kind}
-              onChange={(e) => setKind(e.target.value as SurfaceKind)}
-              className="mt-1 w-full rounded-md border px-3 py-1.5 text-sm"
-              style={{
-                backgroundColor: "var(--bg-canvas)",
-                borderColor: "var(--border-subtle)",
-              }}
-            >
-              <option value="page">Page</option>
-              <option value="drawer">Tiroir (Drawer)</option>
-              <option value="modal">Modale</option>
-              <option value="command">Commande</option>
-              <option value="off_app">Hors-app (Email / Notification)</option>
-            </select>
-          </div>
-          <div>
-            <label htmlFor="ghost-summary" className="block text-xs font-medium">
-              Intention
-            </label>
-            <textarea
-              id="ghost-summary"
-              rows={2}
-              value={summary}
-              onChange={(e) => setSummary(e.target.value)}
-              className="mt-1 w-full rounded-md border px-3 py-1.5 text-sm"
-              style={{
-                backgroundColor: "var(--bg-canvas)",
-                borderColor: "var(--border-subtle)",
-              }}
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
+        <form onSubmit={(e) => void handleCreateGhost(e)} className="flex flex-col gap-5 p-6">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h1 id="new-surface-title" className="font-display text-lg font-semibold">
+                Nouvelle Surface fantôme
+              </h1>
+              <p className="mt-1 text-xs" style={{ color: "var(--text-med)" }}>
+                Esquissez un écran ou flux hors-app avant d&apos;écrire le code.
+              </p>
+            </div>
+            <Button
+              variant="ghost"
+              size="xs"
+              aria-label="Fermer"
               onClick={() => dialogRef.current?.close()}
-              className="min-h-8 rounded-md border px-3 text-xs font-medium"
-              style={{ borderColor: "var(--border-subtle)" }}
             >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          </div>
+
+          <div className="space-y-4">
+            <div>
+              <label htmlFor="ghost-title" className="block text-xs font-medium">
+                Titre
+              </label>
+              <input
+                id="ghost-title"
+                autoFocus
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="ex. Création de devis"
+                className="at-input mt-1.5 w-full px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="ghost-kind" className="block text-xs font-medium">
+                Type
+              </label>
+              <select
+                id="ghost-kind"
+                value={kind}
+                onChange={(e) => setKind(e.target.value as SurfaceKind)}
+                className="at-input mt-1.5 w-full px-3 py-2 text-sm"
+              >
+                <option value="page">Page</option>
+                <option value="drawer">Tiroir (Drawer)</option>
+                <option value="modal">Modale</option>
+                <option value="command">Commande</option>
+                <option value="off_app">Hors-app (Email / Notification)</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="ghost-summary" className="block text-xs font-medium">
+                Intention
+              </label>
+              <textarea
+                id="ghost-summary"
+                rows={3}
+                value={summary}
+                onChange={(e) => setSummary(e.target.value)}
+                placeholder="Quel besoin utilisateur couvre cette Surface ?"
+                className="at-input mt-1.5 w-full px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          <div
+            className="flex justify-end gap-2 border-t pt-4"
+            style={{ borderColor: "var(--outline-low)" }}
+          >
+            <Button variant="secondary" size="sm" onClick={() => dialogRef.current?.close()}>
               Annuler
-            </button>
-            <button
-              type="submit"
-              className="min-h-8 rounded-md px-3.5 text-xs font-medium text-white"
-              style={{ backgroundColor: "var(--accent-indigo)" }}
-            >
+            </Button>
+            <Button type="submit" variant="primary" size="sm">
               Créer
-            </button>
+            </Button>
           </div>
         </form>
       </dialog>

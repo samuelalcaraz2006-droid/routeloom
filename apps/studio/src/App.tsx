@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { AlertTriangle } from "lucide-react";
 import { api } from "./api/client";
 import { CanvasView } from "./components/CanvasView";
 import { CommandPalette } from "./components/CommandPalette";
@@ -6,10 +7,14 @@ import { DecisionsView } from "./components/DecisionsView";
 import { InspectorDrawer } from "./components/InspectorDrawer";
 import { ProposalsDrawer } from "./components/ProposalsDrawer";
 import { TopBar } from "./components/TopBar";
+import { InfoNote } from "./components/ui";
 import { WelcomeView } from "./components/WelcomeView";
+import { useTheme } from "./hooks/useTheme";
 import { useStudioStore } from "./store/useStudioStore";
 
 export function App() {
+  useTheme();
+
   const loadAll = useStudioStore((s) => s.loadAll);
   const handleSseEvent = useStudioStore((s) => s.handleSseEvent);
   const activeTab = useStudioStore((s) => s.activeTab);
@@ -50,20 +55,18 @@ export function App() {
   const isEmpty = !loading && surfaces.length === 0 && decisions.length === 0;
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col" style={{ backgroundColor: "var(--surface-s1)" }}>
       <TopBar />
 
       {error && (
-        <div
-          role="alert"
-          className="border-b px-4 py-2 text-xs"
-          style={{
-            backgroundColor: "var(--bg-surface)",
-            borderColor: "var(--accent-amber)",
-            color: "var(--accent-amber)",
-          }}
-        >
-          {error}
+        <div className="border-b px-4 py-2" style={{ borderColor: "var(--outline-med)" }}>
+          <InfoNote
+            tone="danger"
+            role="alert"
+            icon={<AlertTriangle className="h-3.5 w-3.5" />}
+            title={error}
+            className="rounded-[10px] py-2"
+          />
         </div>
       )}
 
@@ -91,14 +94,20 @@ export function App() {
       >
         {toast && (
           <div
-            className="rounded-lg border px-3.5 py-2 text-xs font-medium"
+            className="flex items-center gap-2 rounded-[12px] border px-3.5 py-2.5 text-xs font-medium"
             style={{
-              backgroundColor: "var(--bg-surface)",
-              borderColor: "var(--border-subtle)",
-              color: "var(--text-primary)",
+              backgroundColor: "var(--surface-s0)",
+              borderColor: "var(--outline-med)",
+              color: "var(--text-high)",
+              boxShadow: "var(--shadow-dialog)",
             }}
           >
-            {toast}
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{ backgroundColor: "var(--p-brand-500)" }}
+              aria-hidden="true"
+            />
+            <span>{toast}</span>
           </div>
         )}
       </div>
