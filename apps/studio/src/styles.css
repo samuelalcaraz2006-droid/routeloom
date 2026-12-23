@@ -1,0 +1,143 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+:root {
+  color-scheme: light dark;
+
+  --bg-canvas-light: #f8f8f7;
+  --bg-canvas-dark: #111214;
+  --bg-surface-light: #ffffff;
+  --bg-surface-dark: #181a1f;
+  --border-subtle-light: #e5e7eb;
+  --border-subtle-dark: #2a2d35;
+  --text-primary-light: #111827;
+  --text-primary-dark: #f3f4f6;
+  --text-secondary-light: #6b7280;
+  --text-secondary-dark: #9ca3af;
+  --accent-amber-light: #d97706;
+  --accent-amber-dark: #f59e0b;
+  --accent-indigo-light: #6366f1;
+  --accent-indigo-dark: #818cf8;
+  --accent-sage-light: #15803d;
+  --accent-sage-dark: #4ade80;
+  --accent-muted-light: #9ca3af;
+  --accent-muted-dark: #6b7280;
+
+  --bg-canvas: var(--bg-canvas-light);
+  --bg-surface: var(--bg-surface-light);
+  --border-subtle: var(--border-subtle-light);
+  --text-primary: var(--text-primary-light);
+  --text-secondary: var(--text-secondary-light);
+  --accent-amber: var(--accent-amber-light);
+  --accent-indigo: var(--accent-indigo-light);
+  --accent-sage: var(--accent-sage-light);
+  --accent-muted: var(--accent-muted-light);
+  --font-sans: "Inter", "Geist", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  @media (prefers-color-scheme: dark) {
+    --bg-canvas: var(--bg-canvas-dark);
+    --bg-surface: var(--bg-surface-dark);
+    --border-subtle: var(--border-subtle-dark);
+    --text-primary: var(--text-primary-dark);
+    --text-secondary: var(--text-secondary-dark);
+    --accent-amber: var(--accent-amber-dark);
+    --accent-indigo: var(--accent-indigo-dark);
+    --accent-sage: var(--accent-sage-dark);
+    --accent-muted: var(--accent-muted-dark);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --bg-canvas: light-dark(var(--bg-canvas-light), var(--bg-canvas-dark));
+    --bg-surface: light-dark(var(--bg-surface-light), var(--bg-surface-dark));
+    --border-subtle: light-dark(var(--border-subtle-light), var(--border-subtle-dark));
+    --text-primary: light-dark(var(--text-primary-light), var(--text-primary-dark));
+    --text-secondary: light-dark(var(--text-secondary-light), var(--text-secondary-dark));
+    --accent-amber: light-dark(var(--accent-amber-light), var(--accent-amber-dark));
+    --accent-indigo: light-dark(var(--accent-indigo-light), var(--accent-indigo-dark));
+    --accent-sage: light-dark(var(--accent-sage-light), var(--accent-sage-dark));
+    --accent-muted: light-dark(var(--accent-muted-light), var(--accent-muted-dark));
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+}
+
+:where(a:any-link, button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--accent-indigo);
+  outline-offset: 2px;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Native <dialog> modal scroll containment (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 0;
+  margin: auto;
+  max-width: min(36rem, calc(100vw - 2rem));
+  width: 100%;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgb(17 18 20 / 0.45);
+}
+
+/* React Flow calm overrides */
+.react-flow__controls {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: none;
+}
+
+.react-flow__controls-button {
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  fill: currentColor;
+}
+
+.react-flow__controls-button:hover {
+  background: var(--bg-canvas);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

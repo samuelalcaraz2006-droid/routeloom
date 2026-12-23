@@ -55,6 +55,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Build Studio bundle for rust-embed
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @routeloom/studio build
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -110,7 +124,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Typecheck generated contracts
+      - name: Typecheck generated contracts and Studio
         run: pnpm --filter @routeloom/studio typecheck
 
-      # Lot 5 will add: pnpm test and pnpm audit --frozen-lockfile
+      - name: Run Studio component tests
+        run: pnpm --filter @routeloom/studio test
+
+      - name: Build Studio production bundle
+        run: pnpm --filter @routeloom/studio build
+
+      - name: Audit JS dependencies
+        run: pnpm audit --frozen-lockfile --audit-level=high

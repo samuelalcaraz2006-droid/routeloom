@@ -405,3 +405,36 @@ async fn live_tcp_daemon_writes_0600_daemon_json_and_streams_sse_with_replay() {
     running.shutdown().await.expect("shutdown");
     assert!(!store.routeloom_dir().join("local/daemon.json").exists());
 }
+
+#[tokio::test]
+async fn embedded_studio_serves_index_html_with_httponly_cookie_and_host_guard() {
+    let (_dir, _state, router) = setup_repo();
+
+    let bad_host = Request::builder()
+        .uri("/")
+        .header(header::HOST, "evil.example:4747")
+        .body(Body::empty())
+        .expect("req");
+    assert_eq!(send(&router, bad_host).await.0, StatusCode::FORBIDDEN);
+
+    let ok_req = Request::builder()
+        .uri("/")
+        .header(header::HOST, "127.0.0.1:4747")
+        .body(Body::empty())
+        .expect("req");
+    let resp = router.clone().oneshot(ok_req).await.expect("response");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let set_cookie = resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .expect("Set-Cookie header present");
+    assert!(set_cookie.contains("routeloom_token=deadbeef-token"));
+    assert!(set_cookie.contains("HttpOnly"));
+    assert!(set_cookie.contains("SameSite=Strict"));
+    assert!(set_cookie.contains("Path=/"));
+
+    let body = resp.into_body().collect().await.expect("body").to_bytes();
+    let html = String::from_utf8(body.to_vec()).expect("utf8 html");
+    assert!(html.contains("RouteLoom Studio"));
+}
