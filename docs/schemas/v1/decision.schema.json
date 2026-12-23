@@ -1,0 +1,112 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Decision",
+  "description": "Single-source authoritative product, ergonomics, or architecture decision.",
+  "type": "object",
+  "required": [
+    "code",
+    "created_at",
+    "id",
+    "rev_hash",
+    "statement",
+    "title",
+    "updated_at"
+  ],
+  "properties": {
+    "alternatives_rejected": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "code": {
+      "type": "string"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "depends_on": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/DecisionId"
+      }
+    },
+    "id": {
+      "$ref": "#/definitions/DecisionId"
+    },
+    "origin": {
+      "default": "human",
+      "type": "string"
+    },
+    "rationale": {
+      "default": "",
+      "type": "string"
+    },
+    "rev_hash": {
+      "$ref": "#/definitions/RevHash"
+    },
+    "reviewed_by": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "statement": {
+      "type": "string"
+    },
+    "status": {
+      "default": "active",
+      "allOf": [
+        {
+          "$ref": "#/definitions/DecisionStatus"
+        }
+      ]
+    },
+    "superseded_by": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/DecisionId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "title": {
+      "type": "string"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "validated_refs": {
+      "default": {},
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/RevHash"
+      }
+    }
+  },
+  "definitions": {
+    "DecisionId": {
+      "description": "Immutable identifier for a Decision (`dec_<ulid>`).",
+      "type": "string"
+    },
+    "DecisionStatus": {
+      "description": "Lifecycle status of a Decision.",
+      "type": "string",
+      "enum": [
+        "active",
+        "superseded",
+        "deprecated"
+      ]
+    },
+    "RevHash": {
+      "description": "Short semantic revision hash: first 8 lowercase hex characters of `blake3`.",
+      "type": "string"
+    }
+  }
+}

@@ -1,0 +1,87 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "DiagnosticReport",
+  "description": "Full deterministic diagnostic report.",
+  "type": "object",
+  "required": [
+    "error_count",
+    "items",
+    "warning_count"
+  ],
+  "properties": {
+    "error_count": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/DiagnosticItem"
+      }
+    },
+    "warning_count": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    }
+  },
+  "definitions": {
+    "DiagnosticCode": {
+      "description": "Stable machine-readable diagnostic codes.",
+      "type": "string",
+      "enum": [
+        "missing_ref",
+        "decision_cycle",
+        "duplicate_code",
+        "stale_element",
+        "dead_end_surface",
+        "orphan_surface",
+        "missing_state"
+      ]
+    },
+    "DiagnosticItem": {
+      "description": "Single diagnostic entry emitted by `routeloom check` or MCP `read_diagnostics`.",
+      "type": "object",
+      "required": [
+        "code",
+        "message",
+        "severity"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/definitions/DiagnosticCode"
+        },
+        "entity_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EntityId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/definitions/DiagnosticSeverity"
+        }
+      }
+    },
+    "DiagnosticSeverity": {
+      "description": "Severity level for deterministic diagnostics (`routeloom check`).",
+      "type": "string",
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ]
+    },
+    "EntityId": {
+      "description": "Generic immutable identifier accepting any RouteLoom entity prefix.",
+      "type": "string"
+    }
+  }
+}

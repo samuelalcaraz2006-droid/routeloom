@@ -1,0 +1,410 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Surface",
+  "description": "Full interaction container represented as one node on the RouteLoom canvas.",
+  "type": "object",
+  "required": [
+    "created_at",
+    "id",
+    "kind",
+    "rev_hash",
+    "title",
+    "updated_at"
+  ],
+  "properties": {
+    "archetype": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/SurfaceArchetype"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "channel": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/OffAppChannel"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "code_binding": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/CodeBinding"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "edges": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/SurfaceEdge"
+      }
+    },
+    "fidelity": {
+      "default": "intention",
+      "allOf": [
+        {
+          "$ref": "#/definitions/Fidelity"
+        }
+      ]
+    },
+    "id": {
+      "$ref": "#/definitions/SurfaceId"
+    },
+    "kind": {
+      "$ref": "#/definitions/SurfaceKind"
+    },
+    "rev_hash": {
+      "$ref": "#/definitions/RevHash"
+    },
+    "states": {
+      "default": {
+        "empty": "missing",
+        "error": "missing",
+        "loading": "missing",
+        "normal": "missing",
+        "unauthorized": "missing"
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/SurfaceStates"
+        }
+      ]
+    },
+    "status": {
+      "default": "ghost",
+      "allOf": [
+        {
+          "$ref": "#/definitions/SurfaceStatus"
+        }
+      ]
+    },
+    "summary": {
+      "default": "",
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "validated_refs": {
+      "default": {},
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/RevHash"
+      }
+    },
+    "wireframe": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/WireframeSpec"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "definitions": {
+    "BindingConfidence": {
+      "description": "Match confidence of a `CodeBinding`.",
+      "type": "string",
+      "enum": [
+        "exact",
+        "heuristic",
+        "manual"
+      ]
+    },
+    "BindingOrigin": {
+      "description": "Origin of a `CodeBinding`.",
+      "type": "string",
+      "enum": [
+        "scanner-nextjs",
+        "manual"
+      ]
+    },
+    "CodeBinding": {
+      "description": "Link between a conceptual Surface and an implementation file in the target repository.",
+      "type": "object",
+      "required": [
+        "confidence",
+        "entry_file",
+        "fingerprint",
+        "origin",
+        "route_pattern"
+      ],
+      "properties": {
+        "confidence": {
+          "$ref": "#/definitions/BindingConfidence"
+        },
+        "entry_file": {
+          "$ref": "#/definitions/RelativePath"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/definitions/BindingOrigin"
+        },
+        "route_pattern": {
+          "type": "string"
+        }
+      }
+    },
+    "EdgeKind": {
+      "description": "Semantic kind of relationship between two Surfaces.",
+      "type": "string",
+      "enum": [
+        "navigation",
+        "data_impact",
+        "ergonomic_proposal"
+      ]
+    },
+    "Fidelity": {
+      "description": "Progressive fidelity level of a Surface.",
+      "type": "string",
+      "enum": [
+        "intention",
+        "wireframe",
+        "live_mockup",
+        "shipped"
+      ]
+    },
+    "OffAppChannel": {
+      "description": "Communication channel required for `off_app` surfaces.",
+      "type": "string",
+      "enum": [
+        "email",
+        "notification",
+        "webhook",
+        "billing"
+      ]
+    },
+    "ReadingPriority": {
+      "description": "Reading priority of a semantic wireframe block.",
+      "type": "string",
+      "enum": [
+        "P1",
+        "P2",
+        "P3"
+      ]
+    },
+    "RelativePath": {
+      "description": "Strictly validated repository-relative path (never absolute, never escaping via `..`).",
+      "type": "string"
+    },
+    "RevHash": {
+      "description": "Short semantic revision hash: first 8 lowercase hex characters of `blake3`.",
+      "type": "string"
+    },
+    "StateCoverage": {
+      "description": "Coverage level of a Surface state.",
+      "type": "string",
+      "enum": [
+        "missing",
+        "draft",
+        "covered",
+        "na"
+      ]
+    },
+    "SurfaceArchetype": {
+      "description": "Ergonomic archetype used to load targeted empathy criteria.",
+      "type": "string",
+      "enum": [
+        "editor",
+        "dashboard",
+        "bulk_list",
+        "confirm_modal",
+        "settings"
+      ]
+    },
+    "SurfaceEdge": {
+      "description": "Directed edge from a Surface to another Surface.",
+      "type": "object",
+      "required": [
+        "kind",
+        "target_id"
+      ],
+      "properties": {
+        "from_state": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SurfaceStateKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "$ref": "#/definitions/EdgeKind"
+        },
+        "preserves_context": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "target_id": {
+          "$ref": "#/definitions/SurfaceId"
+        },
+        "to_state": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SurfaceStateKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trigger": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "SurfaceId": {
+      "description": "Immutable identifier for a Surface (`surf_<ulid>`).",
+      "type": "string"
+    },
+    "SurfaceKind": {
+      "description": "Container kind represented by a Surface card on the canvas.",
+      "type": "string",
+      "enum": [
+        "page",
+        "drawer",
+        "modal",
+        "command",
+        "off_app"
+      ]
+    },
+    "SurfaceStateKey": {
+      "description": "Named sub-states owned by a Surface card.",
+      "type": "string",
+      "enum": [
+        "normal",
+        "empty",
+        "loading",
+        "error",
+        "unauthorized"
+      ]
+    },
+    "SurfaceStates": {
+      "description": "Coverage summary for the five canonical UI states.",
+      "type": "object",
+      "properties": {
+        "empty": {
+          "default": "missing",
+          "allOf": [
+            {
+              "$ref": "#/definitions/StateCoverage"
+            }
+          ]
+        },
+        "error": {
+          "default": "missing",
+          "allOf": [
+            {
+              "$ref": "#/definitions/StateCoverage"
+            }
+          ]
+        },
+        "loading": {
+          "default": "missing",
+          "allOf": [
+            {
+              "$ref": "#/definitions/StateCoverage"
+            }
+          ]
+        },
+        "normal": {
+          "default": "missing",
+          "allOf": [
+            {
+              "$ref": "#/definitions/StateCoverage"
+            }
+          ]
+        },
+        "unauthorized": {
+          "default": "missing",
+          "allOf": [
+            {
+              "$ref": "#/definitions/StateCoverage"
+            }
+          ]
+        }
+      }
+    },
+    "SurfaceStatus": {
+      "description": "Existence status of a Surface relative to the codebase.",
+      "type": "string",
+      "enum": [
+        "ghost",
+        "existing",
+        "deprecated"
+      ]
+    },
+    "WireframeBlock": {
+      "description": "Low-fidelity semantic wireframe block (forward-compatible slot for V0.2).",
+      "type": "object",
+      "required": [
+        "block_type",
+        "intent",
+        "label",
+        "priority"
+      ],
+      "properties": {
+        "block_type": {
+          "type": "string"
+        },
+        "constraint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "intent": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "priority": {
+          "$ref": "#/definitions/ReadingPriority"
+        }
+      }
+    },
+    "WireframeSpec": {
+      "description": "Semantic wireframe specification attached to a Surface (optional in V0.1).",
+      "type": "object",
+      "properties": {
+        "blocks": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WireframeBlock"
+          }
+        }
+      }
+    }
+  }
+}

@@ -23,7 +23,7 @@ jobs:
 
       - name: Verify required governance files
         run: |
-          for f in LICENSE README.md SECURITY.md CONTRIBUTING.md OPEN_CORE_PLEDGE.md CHANGELOG.md GLOSSARY.md; do
+          for f in LICENSE README.md SECURITY.md CONTRIBUTING.md OPEN_CORE_PLEDGE.md CHANGELOG.md GLOSSARY.md AGENTS.md CODE_OF_CONDUCT.md; do
             test -f "$f" || { echo "Missing required file: $f"; exit 1; }
           done
 
@@ -48,6 +48,35 @@ jobs:
             fi
           done
 
+  rust:
+    name: Rust format, lint, tests & contract drift
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run tests
+        run: cargo test --workspace
+
+      - name: Verify exported JSON Schemas and TypeScript types are up to date
+        run: |
+          cargo run -p routeloom-model --bin export-contracts
+          git diff --exit-code docs/schemas/v1 apps/studio/src/generated
+
   secrets:
     name: Secret scanning (gitleaks)
     runs-on: ubuntu-latest
@@ -62,6 +91,5 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Future jobs to enable in feat/v0.1-* once Cargo.toml and apps/studio exist:
-  # - rust: cargo fmt --check, cargo clippy --all-targets -- -D warnings, cargo test, cargo audit, cargo deny
+  # Future job to enable in feat/v0.1-studio-canvas once apps/studio/package.json exists:
   # - studio: pnpm install --frozen-lockfile, pnpm typecheck, pnpm test, pnpm audit --frozen-lockfile

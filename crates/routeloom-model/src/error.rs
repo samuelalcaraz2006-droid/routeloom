@@ -1,0 +1,23 @@
+use thiserror::Error;
+
+/// Errors returned while validating or hashing RouteLoom domain models.
+#[derive(Debug, Error)]
+pub enum ModelError {
+    #[error("invalid identifier `{value}`: {reason}")]
+    InvalidId { value: String, reason: &'static str },
+
+    #[error("invalid rev_hash `{0}`: expected 8 lowercase hexadecimal characters")]
+    InvalidRevHash(String),
+
+    #[error("invalid relative path `{value}`: {reason}")]
+    InvalidRelativePath { value: String, reason: &'static str },
+
+    #[error("off_app surface `{0}` must define a channel")]
+    MissingOffAppChannel(String),
+
+    #[error("non-finite coordinate for canvas node `{0}`")]
+    NonFiniteCoordinate(String),
+
+    #[error("serialization failed: {0}")]
+    Serialization(String),
+}

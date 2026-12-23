@@ -1,0 +1,543 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Proposal",
+  "description": "Quarantined suggestion emitted by an AI agent (`local/proposals/` or `staged-proposals/`).",
+  "type": "object",
+  "required": [
+    "author",
+    "created_at",
+    "id",
+    "kind",
+    "lens",
+    "patch",
+    "rationale",
+    "title"
+  ],
+  "properties": {
+    "author": {
+      "type": "string"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "id": {
+      "$ref": "#/definitions/ProposalId"
+    },
+    "kind": {
+      "$ref": "#/definitions/ProposalKind"
+    },
+    "lens": {
+      "$ref": "#/definitions/ProposalLens"
+    },
+    "patch": {
+      "$ref": "#/definitions/ProposalPatch"
+    },
+    "rationale": {
+      "type": "string"
+    },
+    "rejection_reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "state": {
+      "default": "pending",
+      "allOf": [
+        {
+          "$ref": "#/definitions/ProposalState"
+        }
+      ]
+    },
+    "target_ref": {
+      "default": {},
+      "allOf": [
+        {
+          "$ref": "#/definitions/ProposalTargetRef"
+        }
+      ]
+    },
+    "title": {
+      "type": "string"
+    }
+  },
+  "definitions": {
+    "DecisionId": {
+      "description": "Immutable identifier for a Decision (`dec_<ulid>`).",
+      "type": "string"
+    },
+    "EdgeKind": {
+      "description": "Semantic kind of relationship between two Surfaces.",
+      "type": "string",
+      "enum": [
+        "navigation",
+        "data_impact",
+        "ergonomic_proposal"
+      ]
+    },
+    "Fidelity": {
+      "description": "Progressive fidelity level of a Surface.",
+      "type": "string",
+      "enum": [
+        "intention",
+        "wireframe",
+        "live_mockup",
+        "shipped"
+      ]
+    },
+    "OffAppChannel": {
+      "description": "Communication channel required for `off_app` surfaces.",
+      "type": "string",
+      "enum": [
+        "email",
+        "notification",
+        "webhook",
+        "billing"
+      ]
+    },
+    "ProposalId": {
+      "description": "Immutable identifier for an AI Proposal (`prop_<ulid>`).",
+      "type": "string"
+    },
+    "ProposalKind": {
+      "description": "Category of quarantined AI proposal.",
+      "type": "string",
+      "enum": [
+        "finding",
+        "ghost_surface",
+        "decision_draft",
+        "edge_proposal",
+        "reconcile_suggestion"
+      ]
+    },
+    "ProposalLens": {
+      "description": "Analysis lens used when emitting a Proposal.",
+      "type": "string",
+      "enum": [
+        "explorer",
+        "ergonomics",
+        "simulator",
+        "security"
+      ]
+    },
+    "ProposalPatch": {
+      "description": "Strongly typed structured patch validated before human acceptance (TOML-safe, no null values).",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "message",
+            "op"
+          ],
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "add_finding"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "op",
+            "title"
+          ],
+          "properties": {
+            "archetype": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SurfaceArchetype"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "channel": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/OffAppChannel"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "fidelity": {
+              "default": "intention",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/Fidelity"
+                }
+              ]
+            },
+            "kind": {
+              "$ref": "#/definitions/SurfaceKind"
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "create_surface"
+              ]
+            },
+            "status": {
+              "default": "ghost",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/SurfaceStatus"
+                }
+              ]
+            },
+            "summary": {
+              "default": "",
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
+            "surface_id"
+          ],
+          "properties": {
+            "archetype": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SurfaceArchetype"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "fidelity": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/Fidelity"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "update_surface"
+              ]
+            },
+            "states": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SurfaceStates"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "summary": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "surface_id": {
+              "$ref": "#/definitions/SurfaceId"
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "code",
+            "op",
+            "statement",
+            "title"
+          ],
+          "properties": {
+            "alternatives_rejected": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "code": {
+              "type": "string"
+            },
+            "depends_on": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/DecisionId"
+              }
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "create_decision"
+              ]
+            },
+            "rationale": {
+              "default": "",
+              "type": "string"
+            },
+            "statement": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "edge",
+            "op",
+            "source_surface_id"
+          ],
+          "properties": {
+            "edge": {
+              "$ref": "#/definitions/SurfaceEdge"
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "add_edge"
+              ]
+            },
+            "source_surface_id": {
+              "$ref": "#/definitions/SurfaceId"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "note",
+            "op",
+            "surface_id"
+          ],
+          "properties": {
+            "note": {
+              "type": "string"
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "reconcile_surface"
+              ]
+            },
+            "surface_id": {
+              "$ref": "#/definitions/SurfaceId"
+            }
+          }
+        }
+      ]
+    },
+    "ProposalState": {
+      "description": "Review state of a Proposal.",
+      "type": "string",
+      "enum": [
+        "pending",
+        "accepted",
+        "rejected"
+      ]
+    },
+    "ProposalTargetRef": {
+      "description": "Target element(s) referenced by a Proposal.",
+      "type": "object",
+      "properties": {
+        "decision_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DecisionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "surface_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SurfaceId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "StateCoverage": {
+      "description": "Coverage level of a Surface state.",
+      "type": "string",
+      "enum": [
+        "missing",
+        "draft",
+        "covered",
+        "na"
+      ]
+    },
+    "SurfaceArchetype": {
+      "description": "Ergonomic archetype used to load targeted empathy criteria.",
+      "type": "string",
+      "enum": [
+        "editor",
+        "dashboard",
+        "bulk_list",
+        "confirm_modal",
+        "settings"
+      ]
+    },
+    "SurfaceEdge": {
+      "description": "Directed edge from a Surface to another Surface.",
+      "type": "object",
+      "required": [
+        "kind",
+        "target_id"
+      ],
+      "properties": {
+        "from_state": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SurfaceStateKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "$ref": "#/definitions/EdgeKind"
+        },
+        "preserves_context": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "target_id": {
+          "$ref": "#/definitions/SurfaceId"
+        },
+        "to_state": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SurfaceStateKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trigger": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "SurfaceId": {
+      "description": "Immutable identifier for a Surface (`surf_<ulid>`).",
+      "type": "string"
+    },
+    "SurfaceKind": {
+      "description": "Container kind represented by a Surface card on the canvas.",
+      "type": "string",
+      "enum": [
+        "page",
+        "drawer",
+        "modal",
+        "command",
+        "off_app"
+      ]
+    },
+    "SurfaceStateKey": {
+      "description": "Named sub-states owned by a Surface card.",
+      "type": "string",
+      "enum": [
+        "normal",
+        "empty",
+        "loading",
+        "error",
+        "unauthorized"
+      ]
+    },
+    "SurfaceStates": {
+      "description": "Coverage summary for the five canonical UI states.",
+      "type": "object",
+      "properties": {
+        "empty": {
+          "default": "missing",
+          "allOf": [
+            {
+              "$ref": "#/definitions/StateCoverage"
+            }
+          ]
+        },
+        "error": {
+          "default": "missing",
+          "allOf": [
+            {
+              "$ref": "#/definitions/StateCoverage"
+            }
+          ]
+        },
+        "loading": {
+          "default": "missing",
+          "allOf": [
+            {
+              "$ref": "#/definitions/StateCoverage"
+            }
+          ]
+        },
+        "normal": {
+          "default": "missing",
+          "allOf": [
+            {
+              "$ref": "#/definitions/StateCoverage"
+            }
+          ]
+        },
+        "unauthorized": {
+          "default": "missing",
+          "allOf": [
+            {
+              "$ref": "#/definitions/StateCoverage"
+            }
+          ]
+        }
+      }
+    },
+    "SurfaceStatus": {
+      "description": "Existence status of a Surface relative to the codebase.",
+      "type": "string",
+      "enum": [
+        "ghost",
+        "existing",
+        "deprecated"
+      ]
+    }
+  }
+}

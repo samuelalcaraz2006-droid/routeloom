@@ -1,0 +1,60 @@
+//! Canonical domain model, ULID identifiers, `rev_hash` calculation,
+//! and schema/type contract exports for RouteLoom.
+
+pub mod decision;
+pub mod error;
+pub mod hash;
+pub mod ids;
+pub mod layout;
+pub mod manifest;
+pub mod proposal;
+pub mod protocol;
+pub mod surface;
+
+use std::collections::BTreeMap;
+
+use schemars::schema::RootSchema;
+use schemars::schema_for;
+
+pub use decision::{Decision, DecisionStatus};
+pub use error::ModelError;
+pub use hash::{compute_rev_hash, RevHash, StaleDetail, StaleReason, StaleStatus};
+pub use ids::{DecisionId, EntityId, ProjectId, ProposalId, RelativePath, SurfaceId};
+pub use layout::{CanvasLayout, CanvasNodeLayout};
+pub use manifest::{
+    AiConfig, Manifest, McpDefaultMode, NetworkPolicy, NextjsScannerConfig, ProjectMeta,
+    ScannersConfig, SecurityConfig, TrackersConfig,
+};
+pub use proposal::{
+    Proposal, ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
+};
+pub use protocol::{
+    BlastRadiusReport, ContextItem, ContextPriority, DaemonEvent, DiagnosticCode, DiagnosticItem,
+    DiagnosticReport, DiagnosticSeverity, EntityStatusSummary, FocusedContextPack, ImpactedNode,
+    MacroDecisionEntry, MacroIndexPack, MacroSurfaceEntry,
+};
+pub use surface::{
+    BindingConfidence, BindingOrigin, CodeBinding, EdgeKind, Fidelity, OffAppChannel,
+    ReadingPriority, StateCoverage, Surface, SurfaceArchetype, SurfaceEdge, SurfaceKind,
+    SurfaceStateKey, SurfaceStates, SurfaceStatus, WireframeBlock, WireframeSpec,
+};
+
+/// Current canonical schema version written to `.routeloom/manifest.toml`.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// Returns every canonical V1 JSON Schema keyed by base filename (without `.schema.json`).
+#[must_use]
+pub fn all_json_schemas() -> BTreeMap<&'static str, RootSchema> {
+    BTreeMap::from([
+        ("manifest", schema_for!(Manifest)),
+        ("decision", schema_for!(Decision)),
+        ("surface", schema_for!(Surface)),
+        ("layout", schema_for!(CanvasLayout)),
+        ("proposal", schema_for!(Proposal)),
+        ("macro-index-pack", schema_for!(MacroIndexPack)),
+        ("focused-context-pack", schema_for!(FocusedContextPack)),
+        ("blast-radius-report", schema_for!(BlastRadiusReport)),
+        ("diagnostic-report", schema_for!(DiagnosticReport)),
+        ("daemon-event", schema_for!(DaemonEvent)),
+    ])
+}

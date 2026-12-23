@@ -1,0 +1,254 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Manifest",
+  "description": "Root `.routeloom/manifest.toml` configuration.",
+  "type": "object",
+  "required": [
+    "project",
+    "schema_version"
+  ],
+  "properties": {
+    "ai": {
+      "default": {
+        "mcp_default_mode": "propose"
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/AiConfig"
+        }
+      ]
+    },
+    "project": {
+      "$ref": "#/definitions/ProjectMeta"
+    },
+    "scanners": {
+      "default": {
+        "nextjs": {
+          "app_roots": [
+            "app",
+            "src/app"
+          ],
+          "enabled": true,
+          "exclude": [
+            "node_modules",
+            ".next",
+            "dist"
+          ],
+          "link_components": [
+            "Link",
+            "AppLink"
+          ],
+          "overlay_components": [
+            "Dialog",
+            "Sheet",
+            "Drawer"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/ScannersConfig"
+        }
+      ]
+    },
+    "schema_version": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0.0
+    },
+    "security": {
+      "default": {
+        "allowed_dev_origins": [
+          "http://127.0.0.1:3000",
+          "http://localhost:3000"
+        ],
+        "network_policy": "standard"
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/SecurityConfig"
+        }
+      ]
+    },
+    "trackers": {
+      "default": {
+        "default": "markdown"
+      },
+      "allOf": [
+        {
+          "$ref": "#/definitions/TrackersConfig"
+        }
+      ]
+    }
+  },
+  "definitions": {
+    "AiConfig": {
+      "description": "AI integration configuration.",
+      "type": "object",
+      "properties": {
+        "mcp_default_mode": {
+          "default": "propose",
+          "allOf": [
+            {
+              "$ref": "#/definitions/McpDefaultMode"
+            }
+          ]
+        }
+      }
+    },
+    "McpDefaultMode": {
+      "description": "Default MCP access mode.",
+      "type": "string",
+      "enum": [
+        "propose",
+        "read-only"
+      ]
+    },
+    "NetworkPolicy": {
+      "description": "Engine network policy.",
+      "type": "string",
+      "enum": [
+        "standard",
+        "air-gapped"
+      ]
+    },
+    "NextjsScannerConfig": {
+      "description": "Static Next.js App Router scanner configuration.",
+      "type": "object",
+      "required": [
+        "app_roots",
+        "enabled",
+        "exclude",
+        "link_components",
+        "overlay_components"
+      ],
+      "properties": {
+        "app_roots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "link_components": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "overlay_components": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "ProjectId": {
+      "description": "Immutable identifier for a RouteLoom project (`proj_<ulid>`).",
+      "type": "string"
+    },
+    "ProjectMeta": {
+      "description": "Core project identity metadata.",
+      "type": "object",
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "default_locale": {
+          "default": "fr",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/definitions/ProjectId"
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "ScannersConfig": {
+      "description": "Enabled scanner adapter configurations.",
+      "type": "object",
+      "properties": {
+        "nextjs": {
+          "default": {
+            "app_roots": [
+              "app",
+              "src/app"
+            ],
+            "enabled": true,
+            "exclude": [
+              "node_modules",
+              ".next",
+              "dist"
+            ],
+            "link_components": [
+              "Link",
+              "AppLink"
+            ],
+            "overlay_components": [
+              "Dialog",
+              "Sheet",
+              "Drawer"
+            ]
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/NextjsScannerConfig"
+            }
+          ]
+        }
+      }
+    },
+    "SecurityConfig": {
+      "description": "Security and loopback origin settings.",
+      "type": "object",
+      "properties": {
+        "allowed_dev_origins": {
+          "default": [
+            "http://127.0.0.1:3000",
+            "http://localhost:3000"
+          ],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "network_policy": {
+          "default": "standard",
+          "allOf": [
+            {
+              "$ref": "#/definitions/NetworkPolicy"
+            }
+          ]
+        }
+      }
+    },
+    "TrackersConfig": {
+      "description": "Issue tracker adapter configuration.",
+      "type": "object",
+      "required": [
+        "default"
+      ],
+      "properties": {
+        "default": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

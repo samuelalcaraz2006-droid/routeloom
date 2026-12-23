@@ -1,0 +1,143 @@
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::decision::DecisionStatus;
+use crate::hash::StaleStatus;
+use crate::ids::{DecisionId, EntityId, ProposalId, SurfaceId};
+use crate::surface::{Fidelity, SurfaceStateKey, SurfaceStatus};
+
+/// Entry for a Surface in the N1 macro context pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct MacroSurfaceEntry {
+    pub id: SurfaceId,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_pattern: Option<String>,
+    pub fidelity: Fidelity,
+    pub status: SurfaceStatus,
+    pub missing_states: Vec<SurfaceStateKey>,
+    pub stale: bool,
+}
+
+/// Entry for an active Decision in the N1 macro context pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct MacroDecisionEntry {
+    pub id: DecisionId,
+    pub code: String,
+    pub title: String,
+    pub status: DecisionStatus,
+    pub stale: bool,
+}
+
+/// Level-1 ultra-light macro index pack (`<= 2 000` tokens target).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct MacroIndexPack {
+    pub surfaces: Vec<MacroSurfaceEntry>,
+    pub active_decisions: Vec<MacroDecisionEntry>,
+    pub stale_count: usize,
+    pub missing_ref_count: usize,
+    pub estimated_tokens: usize,
+}
+
+/// Priority bucket used when assembling a focused N2 context pack.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema, TS,
+)]
+pub enum ContextPriority {
+    P1,
+    P2,
+    P3,
+}
+
+/// Single item embedded inside a Level-2 focused context pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct ContextItem {
+    pub id: EntityId,
+    pub priority: ContextPriority,
+    pub provenance: String,
+    pub untrusted: bool,
+    pub payload: serde_json::Value,
+}
+
+/// Level-2 focused context pack scoped around a target entity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct FocusedContextPack {
+    pub target_id: EntityId,
+    pub items: Vec<ContextItem>,
+    pub truncated_ids: Vec<EntityId>,
+    pub estimated_tokens: usize,
+}
+
+/// Node impacted by a simulated Decision change (*Blast Radius*).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct ImpactedNode {
+    pub id: EntityId,
+    pub title: String,
+    pub depth: usize,
+}
+
+/// Dry-run BFS impact report computed before modifying or superseding a Decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct BlastRadiusReport {
+    pub decision_id: DecisionId,
+    pub impacted: Vec<ImpactedNode>,
+    pub total: usize,
+}
+
+/// Severity level for deterministic diagnostics (`routeloom check`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DiagnosticSeverity {
+    Error,
+    Warning,
+    Info,
+}
+
+/// Stable machine-readable diagnostic codes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DiagnosticCode {
+    MissingRef,
+    DecisionCycle,
+    DuplicateCode,
+    StaleElement,
+    DeadEndSurface,
+    OrphanSurface,
+    MissingState,
+}
+
+/// Single diagnostic entry emitted by `routeloom check` or MCP `read_diagnostics`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct DiagnosticItem {
+    pub code: DiagnosticCode,
+    pub severity: DiagnosticSeverity,
+    pub entity_id: Option<EntityId>,
+    pub message: String,
+}
+
+/// Full deterministic diagnostic report.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct DiagnosticReport {
+    pub items: Vec<DiagnosticItem>,
+    pub error_count: usize,
+    pub warning_count: usize,
+}
+
+/// Status wrapper returned alongside entities when serving `/api/graph` or `read_entity`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct EntityStatusSummary {
+    pub id: EntityId,
+    pub stale: StaleStatus,
+}
+
+/// Server-Sent Event payload streamed on `GET /api/events`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum DaemonEvent {
+    GraphUpdated { seq: u64 },
+    LayoutUpdated { seq: u64 },
+    ProposalAdded { seq: u64, proposal_id: ProposalId },
+    ProposalUpdated { seq: u64, proposal_id: ProposalId },
+    ScanCompleted { seq: u64, discovered_count: usize },
+}
