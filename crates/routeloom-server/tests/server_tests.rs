@@ -8,9 +8,13 @@ use axum::http::{header, Method, Request, StatusCode};
 use chrono::{TimeZone, Utc};
 use http_body_util::BodyExt;
 use routeloom_model::{
-    CanvasLayout, CanvasNodeLayout, Decision, DecisionId, DecisionStatus, EntityId, Fidelity,
-    ProposalKind, ProposalLens, ProposalPatch, ProposalTargetRef, RevHash, Surface, SurfaceId,
-    SurfaceKind, SurfaceStates, SurfaceStatus,
+    BusinessRule, CanvasLayout, CanvasNodeLayout, Decision, DecisionId, DecisionStatus,
+    DomainObject, EntityId, ErrorCost, Fidelity, ObjectField, ObjectId, Persona,
+    PersonaAccessLevel, PersonaId, ProposalKind, ProposalLens, ProposalPatch, ProposalTargetRef,
+    ReadingPriority, RevHash, RlsPermissions, RuleId, RuleSeverity, Scenario, ScenarioId,
+    ScenarioStep, Surface, SurfaceArchetype, SurfaceId, SurfaceKind, SurfaceStateKey,
+    SurfaceStates, SurfaceStatus, TechComfort, TrackerProvider, TrackerTicketStatus,
+    UsageFrequency, WireframeBlock, WireframeSpec,
 };
 use routeloom_server::{
     build_router, read_daemon_info, spawn_server, AppState, ServerConfig, TOKEN_HEADER,
@@ -75,6 +79,9 @@ fn make_surface(id: &str, title: &str, dec_ref: Option<&Decision>) -> Surface {
         fidelity: Fidelity::LiveMockup,
         status: SurfaceStatus::Existing,
         archetype: None,
+        zone: None,
+        external_entry: false,
+        object_refs: Vec::new(),
         code_binding: None,
         states: SurfaceStates::default(),
         edges: Vec::new(),
@@ -484,7 +491,1494 @@ async fn embedded_studio_serves_index_html_with_httponly_cookie_and_host_guard()
     assert!(set_cookie.contains("SameSite=Strict"));
     assert!(set_cookie.contains("Path=/"));
 
+    let csp = resp
+        .headers()
+        .get(header::CONTENT_SECURITY_POLICY)
+        .and_then(|v| v.to_str().ok())
+        .expect("CSP header present");
+    assert!(csp.contains("frame-src 'self' http://127.0.0.1:* http://localhost:*"));
+    assert!(csp.contains("frame-ancestors 'none'"));
+
     let body = resp.into_body().collect().await.expect("body").to_bytes();
     let html = String::from_utf8(body.to_vec()).expect("utf8 html");
     assert!(html.contains("RouteLoom Studio"));
+}
+
+#[tokio::test]
+async fn surface_wireframe_blocks_roundtrip_and_appear_in_focused_pack() {
+    let (_dir, _state, router) = setup_repo();
+
+    let s1 = make_surface("surf_01j9srf0000000000000000010", "Quotes", None);
+    let initial_rev = s1.rev_hash.clone();
+    assert_eq!(
+        send(
+            &router,
+            authed_req(Method::POST, "/api/surfaces", Some(json!(s1))),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    let mut updated = s1.clone();
+    updated.fidelity = Fidelity::Wireframe;
+    updated.archetype = Some(SurfaceArchetype::BulkList);
+    updated.wireframe = Some(WireframeSpec {
+        blocks: vec![
+            WireframeBlock {
+                block_type: "header".to_owned(),
+                label: "En-tête devis".to_owned(),
+                intent: "Afficher le titre et le compteur".to_owned(),
+                priority: ReadingPriority::P1,
+                constraint: None,
+                placement: None,
+                target_surface_id: None,
+                graph_refs: Vec::new(),
+                hidden_for_personas: Vec::new(),
+            },
+            WireframeBlock {
+                block_type: "data_table".to_owned(),
+                label: "Liste des devis".to_owned(),
+                intent: "Comparer les statuts rapidement".to_owned(),
+                priority: ReadingPriority::P1,
+                constraint: Some("max 5 colonnes".to_owned()),
+                placement: None,
+                target_surface_id: None,
+                graph_refs: Vec::new(),
+                hidden_for_personas: Vec::new(),
+            },
+        ],
+    });
+
+    let (status, _, saved) = send(
+        &router,
+        authed_req(
+            Method::PUT,
+            &format!("/api/surfaces/{}", s1.id),
+            Some(json!(updated)),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(
+        saved["rev_hash"].as_str(),
+        Some(initial_rev.as_str()),
+        "rev_hash must update when wireframe blocks change"
+    );
+
+    let (_, _, graph) = send(&router, authed_req(Method::GET, "/api/graph", None)).await;
+    let persisted = graph["surfaces"]
+        .as_array()
+        .expect("surfaces")
+        .iter()
+        .find(|s| s["id"] == s1.id.as_str())
+        .expect("persisted surface");
+    assert_eq!(persisted["fidelity"], "wireframe");
+    assert_eq!(persisted["archetype"], "bulk_list");
+    assert_eq!(
+        persisted["wireframe"]["blocks"]
+            .as_array()
+            .expect("blocks")
+            .len(),
+        2
+    );
+
+    let (status, _, pack) = send(
+        &router,
+        authed_req(
+            Method::GET,
+            &format!("/api/packs/focused?target={}", s1.id),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let p1 = pack["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["id"] == s1.id.as_str())
+        .expect("P1 target item");
+    let pack_blocks = p1["payload"]["surface"]["wireframe"]["blocks"]
+        .as_array()
+        .expect("wireframe blocks in focused pack");
+    assert_eq!(pack_blocks.len(), 2);
+    assert_eq!(pack_blocks[0]["block_type"], "header");
+    assert_eq!(pack_blocks[1]["constraint"], "max 5 colonnes");
+}
+
+fn sample_guest_and_scenario(s1: &Surface, s2: &Surface) -> (Persona, Scenario) {
+    let persona = Persona {
+        id: "pers_01j9prs0000000000000000091"
+            .parse::<PersonaId>()
+            .unwrap(),
+        name: "Invité".to_owned(),
+        role: "guest".to_owned(),
+        plan: "free".to_owned(),
+        context: "Découvre le produit".to_owned(),
+        frequency: UsageFrequency::Occasional,
+        tech_comfort: TechComfort::Low,
+        error_cost: ErrorCost::Low,
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_access: BTreeMap::from([(s2.id.clone(), PersonaAccessLevel::Blocked)]),
+        validated_refs: BTreeMap::new(),
+    };
+    let scenario = Scenario {
+        id: "scen_01j9scn0000000000000000091"
+            .parse::<ScenarioId>()
+            .unwrap(),
+        code: "SC-001".to_owned(),
+        title: "Accès facturation invité".to_owned(),
+        goal: "Vérifier le blocage".to_owned(),
+        persona_id: Some(persona.id.clone()),
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        steps: vec![
+            ScenarioStep {
+                surface_id: s1.id.clone(),
+                state: SurfaceStateKey::Normal,
+                action: "Ouvrir dashboard".to_owned(),
+                expected_outcome: "Voir accueil".to_owned(),
+                friction_note: None,
+            },
+            ScenarioStep {
+                surface_id: s2.id.clone(),
+                state: SurfaceStateKey::Normal,
+                action: "Cliquer Facturation".to_owned(),
+                expected_outcome: "Refus clair".to_owned(),
+                friction_note: None,
+            },
+        ],
+        validated_refs: BTreeMap::new(),
+    };
+    (persona, scenario)
+}
+
+#[tokio::test]
+async fn personas_and_scenarios_crud_ergonomics_check_and_packs_roundtrip() {
+    let (_dir, _state, router) = setup_repo();
+
+    let s1 = make_surface("surf_01j9srf0000000000000000091", "Tableau de bord", None);
+    let s2 = make_surface("surf_01j9srf0000000000000000092", "Facturation", None);
+    for s in [&s1, &s2] {
+        let (status, _, _) = send(
+            &router,
+            authed_req(Method::POST, "/api/surfaces", Some(json!(s))),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let (persona, scenario) = sample_guest_and_scenario(&s1, &s2);
+    let (status, _, created_pers) = send(
+        &router,
+        authed_req(Method::POST, "/api/personas", Some(json!(persona))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(created_pers["name"], "Invité");
+
+    let mut updated_pers = persona.clone();
+    updated_pers.plan = "starter".to_owned();
+    let (status, _, saved_pers) = send(
+        &router,
+        authed_req(
+            Method::PUT,
+            &format!("/api/personas/{}", persona.id),
+            Some(json!(updated_pers)),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved_pers["plan"], "starter");
+
+    let (status, _, created_scen) = send(
+        &router,
+        authed_req(Method::POST, "/api/scenarios", Some(json!(scenario))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(created_scen["code"], "SC-001");
+
+    assert_ergonomics_packs_and_delete(&router, &persona, &scenario).await;
+}
+
+async fn assert_ergonomics_packs_and_delete(
+    router: &axum::Router,
+    persona: &Persona,
+    scenario: &Scenario,
+) {
+    let (status, _, graph) = send(router, authed_req(Method::GET, "/api/graph", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(graph["personas"].as_array().unwrap().len(), 1);
+    assert_eq!(graph["scenarios"].as_array().unwrap().len(), 1);
+
+    let (status, _, check) = send(
+        router,
+        authed_req(Method::GET, "/api/check?scope=ergonomics", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let codes: Vec<&str> = check["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["code"].as_str())
+        .collect();
+    assert!(codes.contains(&"scenario_blocked_step"));
+    assert!(codes.contains(&"scenario_broken_transition"));
+
+    let (status, _, focused) = send(
+        router,
+        authed_req(
+            Method::GET,
+            &format!("/api/packs/focused?target={}", scenario.id),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(focused["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["id"] == persona.id.as_str()));
+
+    let (status, _, entity_pack) = send(
+        router,
+        authed_req(
+            Method::GET,
+            &format!("/api/packs/entity/{}", persona.id),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(entity_pack["kind"], "persona");
+
+    let scen_path = format!("/api/scenarios/{}", scenario.id);
+    assert_eq!(
+        send(router, authed_req(Method::DELETE, &scen_path, None))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(router, authed_req(Method::DELETE, &scen_path, None))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let pers_path = format!("/api/personas/{}", persona.id);
+    assert_eq!(
+        send(router, authed_req(Method::DELETE, &pers_path, None))
+            .await
+            .0,
+        StatusCode::OK
+    );
+}
+
+fn make_object(
+    id: &str,
+    name: &str,
+    rls_matrix: BTreeMap<PersonaId, RlsPermissions>,
+) -> DomainObject {
+    let mut obj = DomainObject {
+        id: id.parse::<ObjectId>().expect("obj id"),
+        name: name.to_owned(),
+        description: "Test domain object".to_owned(),
+        table_name: None,
+        rls_enabled: None,
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse::<RevHash>().expect("hash"),
+        endpoints: vec!["/api/invoices".to_owned()],
+        fields: vec![ObjectField {
+            name: "amount".to_owned(),
+            field_type: "integer".to_owned(),
+            required: true,
+            notes: "cents".to_owned(),
+        }],
+        raw_policies: Vec::new(),
+        rls_matrix,
+        validated_refs: BTreeMap::new(),
+    };
+    obj.refresh_rev_hash().expect("refresh");
+    obj
+}
+
+fn make_rule(
+    id: &str,
+    code: &str,
+    object_id: Option<ObjectId>,
+    surface_ids: Vec<SurfaceId>,
+) -> BusinessRule {
+    let mut rule = BusinessRule {
+        id: id.parse::<RuleId>().expect("rule id"),
+        code: code.to_owned(),
+        title: format!("Rule {code}"),
+        statement: "Amount must be strictly positive.".to_owned(),
+        severity: RuleSeverity::Must,
+        object_id,
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse::<RevHash>().expect("hash"),
+        surface_ids,
+        validated_refs: BTreeMap::new(),
+    };
+    rule.refresh_rev_hash().expect("refresh");
+    rule
+}
+
+#[tokio::test]
+async fn rules_objects_crud_mismatch_and_duplicate_delete() {
+    let (_dir, _state, router) = setup_repo();
+    let obj = make_object("obj_01j90bj0000000000000000001", "Invoice", BTreeMap::new());
+    let rule = make_rule(
+        "rm_01j9rm00000000000000000001",
+        "RM-001",
+        Some(obj.id.clone()),
+        vec![],
+    );
+    assert_object_crud(&router, &obj).await;
+    assert_rule_crud(&router, &rule).await;
+    assert_rules_objects_graph_and_delete(&router, &obj, &rule).await;
+}
+
+async fn assert_object_crud(router: &axum::Router, obj: &DomainObject) {
+    let other_obj_id = "obj_01j90bj0000000000000000002";
+    let (status, _, created_obj) = send(
+        router,
+        authed_req(Method::POST, "/api/objects", Some(json!(obj))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(created_obj["name"], "Invoice");
+
+    let mut updated_obj = obj.clone();
+    "Updated invoice".clone_into(&mut updated_obj.description);
+    assert_eq!(
+        send(
+            router,
+            authed_req(
+                Method::PUT,
+                &format!("/api/objects/{other_obj_id}"),
+                Some(json!(updated_obj))
+            ),
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, _, saved_obj) = send(
+        router,
+        authed_req(
+            Method::PUT,
+            &format!("/api/objects/{}", obj.id),
+            Some(json!(updated_obj)),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved_obj["description"], "Updated invoice");
+}
+
+async fn assert_rule_crud(router: &axum::Router, rule: &BusinessRule) {
+    let other_rule_id = "rm_01j9rm00000000000000000002";
+    assert_eq!(
+        send(
+            router,
+            authed_req(Method::POST, "/api/rules", Some(json!(rule))),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(
+            router,
+            authed_req(
+                Method::PUT,
+                &format!("/api/rules/{other_rule_id}"),
+                Some(json!(rule))
+            ),
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let mut updated_rule = rule.clone();
+    "Updated RM-001".clone_into(&mut updated_rule.title);
+    let (status, _, saved_rule) = send(
+        router,
+        authed_req(
+            Method::PUT,
+            &format!("/api/rules/{}", rule.id),
+            Some(json!(updated_rule)),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved_rule["title"], "Updated RM-001");
+}
+
+async fn assert_rules_objects_graph_and_delete(
+    router: &axum::Router,
+    obj: &DomainObject,
+    rule: &BusinessRule,
+) {
+    assert_eq!(
+        send(router, authed_req(Method::GET, "/api/rules", None))
+            .await
+            .2
+            .as_array()
+            .expect("rules")
+            .len(),
+        1
+    );
+    assert_eq!(
+        send(router, authed_req(Method::GET, "/api/objects", None))
+            .await
+            .2
+            .as_array()
+            .expect("objects")
+            .len(),
+        1
+    );
+
+    let (_, _, graph) = send(router, authed_req(Method::GET, "/api/graph", None)).await;
+    assert_eq!(graph["rules"].as_array().expect("graph rules").len(), 1);
+    assert_eq!(graph["objects"].as_array().expect("graph objects").len(), 1);
+    assert_eq!(
+        graph["tracker_links"]
+            .as_array()
+            .expect("graph tracker_links")
+            .len(),
+        0
+    );
+
+    for path in [
+        format!("/api/rules/{}", rule.id),
+        format!("/api/objects/{}", obj.id),
+    ] {
+        assert_eq!(
+            send(router, authed_req(Method::DELETE, &path, None))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            send(router, authed_req(Method::DELETE, &path, None))
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+    }
+}
+
+#[tokio::test]
+async fn tracker_links_crud_validation_and_graph_presence() {
+    let (_dir, _state, router) = setup_repo();
+    let s1 = make_surface("surf_01j9srf0000000000000000101", "Invoices", None);
+    assert_eq!(
+        send(
+            &router,
+            authed_req(Method::POST, "/api/surfaces", Some(json!(s1))),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    assert_eq!(
+        send(
+            &router,
+            authed_req(
+                Method::POST,
+                "/api/tracker-links",
+                Some(json!({
+                    "entity_id": s1.id,
+                    "provider": TrackerProvider::Linear,
+                    "ticket_key": "   ",
+                    "title": "Bad ticket"
+                }))
+            ),
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+
+    assert_eq!(
+        send(
+            &router,
+            authed_req(
+                Method::POST,
+                "/api/tracker-links",
+                Some(json!({
+                    "entity_id": s1.id,
+                    "provider": TrackerProvider::Linear,
+                    "ticket_key": "LIN-99",
+                    "title": "Unsafe url scheme",
+                    "url": "javascript:alert(1)"
+                }))
+            ),
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+
+    let (status, _, created) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/tracker-links",
+            Some(json!({
+                "entity_id": s1.id,
+                "provider": TrackerProvider::Linear,
+                "ticket_key": "LIN-42",
+                "title": "Build invoice list",
+                "layer": "front",
+                "status": TrackerTicketStatus::InProgress
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let link_id = created["id"].as_str().expect("generated id");
+    assert!(link_id.starts_with("trk_"));
+
+    assert_tracker_link_update_and_delete(&router, &s1.id, link_id).await;
+}
+
+async fn assert_tracker_link_update_and_delete(
+    router: &axum::Router,
+    surface_id: &SurfaceId,
+    link_id: &str,
+) {
+    assert_eq!(
+        send(
+            router,
+            authed_req(
+                Method::PUT,
+                &format!("/api/tracker-links/{link_id}"),
+                Some(json!({
+                    "id": "trk_other",
+                    "entity_id": surface_id,
+                    "provider": TrackerProvider::Linear,
+                    "ticket_key": "LIN-42",
+                    "title": "Mismatch"
+                }))
+            ),
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+
+    let (status, _, updated) = send(
+        router,
+        authed_req(
+            Method::PUT,
+            &format!("/api/tracker-links/{link_id}"),
+            Some(json!({
+                "id": link_id,
+                "entity_id": surface_id,
+                "provider": TrackerProvider::Linear,
+                "ticket_key": "LIN-42",
+                "title": "Build invoice list v2",
+                "layer": "front",
+                "status": TrackerTicketStatus::Done
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["title"], "Build invoice list v2");
+    assert_eq!(updated["status"], "done");
+
+    let (_, _, listed) = send(router, authed_req(Method::GET, "/api/tracker-links", None)).await;
+    assert_eq!(listed.as_array().expect("links").len(), 1);
+    let (_, _, graph) = send(router, authed_req(Method::GET, "/api/graph", None)).await;
+    assert_eq!(
+        graph["tracker_links"]
+            .as_array()
+            .expect("graph links")
+            .len(),
+        1
+    );
+
+    let path = format!("/api/tracker-links/{link_id}");
+    assert_eq!(
+        send(router, authed_req(Method::DELETE, &path, None))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(router, authed_req(Method::DELETE, &path, None))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn security_check_compile_and_linear_export_roundtrip() {
+    let (_dir, _state, router) = setup_repo();
+    let mut dec = make_decision("dec_01j9dec0000000000000000201", "DEC-201", "Initial rule");
+    send(
+        &router,
+        authed_req(Method::POST, "/api/decisions", Some(json!(dec))),
+    )
+    .await;
+    let s1 = make_surface(
+        "surf_01j9srf0000000000000000201",
+        "Billing Admin",
+        Some(&dec),
+    );
+    send(
+        &router,
+        authed_req(Method::POST, "/api/surfaces", Some(json!(s1))),
+    )
+    .await;
+
+    // Make s1 stale by mutating the decision statement.
+    dec.statement = "Updated billing rule".to_owned();
+    assert_eq!(
+        send(
+            &router,
+            authed_req(
+                Method::PUT,
+                &format!("/api/decisions/{}", dec.id),
+                Some(json!(dec))
+            ),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    // Persona allowed in UI on s1, but has zero RLS rights on obj.
+    let persona = Persona {
+        id: "pers_01j9prs0000000000000000201".parse().expect("pers id"),
+        name: "Support".to_owned(),
+        role: "support".to_owned(),
+        plan: "pro".to_owned(),
+        context: "Handles tickets".to_owned(),
+        frequency: UsageFrequency::Daily,
+        tech_comfort: TechComfort::Medium,
+        error_cost: ErrorCost::Medium,
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().expect("hash"),
+        surface_access: BTreeMap::from([(s1.id.clone(), PersonaAccessLevel::Allowed)]),
+        validated_refs: BTreeMap::new(),
+    };
+    let obj = make_object(
+        "obj_01j90bj0000000000000000201",
+        "Subscription",
+        BTreeMap::from([(persona.id.clone(), RlsPermissions::default())]),
+    );
+    let rule = make_rule(
+        "rm_01j9rm00000000000000000201",
+        "RM-201",
+        Some(obj.id.clone()),
+        vec![s1.id.clone()],
+    );
+    send(
+        &router,
+        authed_req(Method::POST, "/api/personas", Some(json!(persona))),
+    )
+    .await;
+    send(
+        &router,
+        authed_req(Method::POST, "/api/objects", Some(json!(obj))),
+    )
+    .await;
+    send(
+        &router,
+        authed_req(Method::POST, "/api/rules", Some(json!(rule))),
+    )
+    .await;
+    send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/tracker-links",
+            Some(json!({
+                "entity_id": s1.id,
+                "provider": TrackerProvider::Linear,
+                "ticket_key": "LIN-201",
+                "title": "Billing UI",
+                "status": TrackerTicketStatus::InProgress
+            })),
+        ),
+    )
+    .await;
+
+    assert_security_compile_and_export(&router).await;
+}
+
+async fn assert_security_compile_and_export(router: &axum::Router) {
+    let (status, _, sec) = send(
+        router,
+        authed_req(Method::GET, "/api/check?scope=security", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let codes: Vec<&str> = sec["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|i| i["code"].as_str())
+        .collect();
+    assert!(codes.contains(&"rls_ui_asymmetry"), "got {codes:?}");
+    assert!(codes.contains(&"stale_tracker_ticket"), "got {codes:?}");
+
+    let (status, _, bundle) = send(router, authed_req(Method::GET, "/api/compile", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(bundle["spec_markdown"].as_str().unwrap_or(""), "");
+    assert_ne!(bundle["roadmap_markdown"].as_str().unwrap_or(""), "");
+    let tickets = bundle["tickets"].as_array().expect("tickets");
+    assert_ne!(tickets.len(), 0);
+
+    let (status, _, exported) = send(
+        router,
+        authed_req(
+            Method::POST,
+            "/api/export/linear",
+            Some(json!({ "dry_run": true })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(exported["dry_run"], true);
+    assert_eq!(exported["ticket_count"], tickets.len());
+    assert_eq!(exported["linear_json"]["provider"], "linear");
+    assert_eq!(
+        exported["linear_json"]["issues"]
+            .as_array()
+            .expect("issues")
+            .len(),
+        tickets.len()
+    );
+
+    // Offline daemon rejects live export cleanly with 400.
+    assert_eq!(
+        send(
+            router,
+            authed_req(
+                Method::POST,
+                "/api/export/linear",
+                Some(json!({ "dry_run": false }))
+            ),
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+fn seed_full_ingestion_repo(root: &std::path::Path) {
+    let files = [
+        (
+            "package.json",
+            r#"{"name":"sample-app","dependencies":{"next":"15.0.0"}}"#,
+        ),
+        (
+            "src/app/layout.tsx",
+            r#"import Link from "next/link";
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <nav>
+      <Link href="/orders">Orders</Link>
+      <Link href="/settings">Settings</Link>
+      {children}
+    </nav>
+  );
+}
+"#,
+        ),
+        (
+            "src/app/(app)/orders/page.tsx",
+            r#"import Link from "next/link";
+export default async function OrdersPage({ supabase }: any) {
+  const { data } = await supabase.from("orders").select("*");
+  return (
+    <div>
+      <Link href="/orders/new">New Order</Link>
+      <Link href="/settings">Manage Settings</Link>
+      {JSON.stringify(data)}
+    </div>
+  );
+}
+"#,
+        ),
+        (
+            "src/app/(app)/orders/new/page.tsx",
+            "export default function NewOrderPage() { return <form />; }",
+        ),
+        (
+            "src/app/(app)/settings/page.tsx",
+            "export default function SettingsPage() { return <div>Settings</div>; }",
+        ),
+        (
+            "src/app/api/orders/route.ts",
+            r#"export async function GET(supabase: any) {
+  const { data } = await supabase.from("orders").select("*");
+  return Response.json(data);
+}
+"#,
+        ),
+        (
+            "src/lib/emails/order-created.ts",
+            r#"export function renderOrderCreated(baseUrl: string, id: string) {
+  return `<a href="${baseUrl}/orders/${id}">View order</a>`;
+}
+"#,
+        ),
+        (
+            "supabase/migrations/20260101000000_init.sql",
+            r#"create table public.orders (
+  id uuid primary key,
+  total_cents integer not null,
+  status text not null
+);
+alter table public.orders enable row level security;
+create policy "orders_select_manager" on public.orders
+  for select to authenticated
+  using ((auth.jwt() ->> 'role') = 'manager');
+create policy "orders_insert_manager" on public.orders
+  for insert to authenticated
+  with check ((auth.jwt() ->> 'role') = 'manager');
+"#,
+        ),
+        (
+            "src/types/roles.ts",
+            r#"export type AppRole = "admin" | "manager";"#,
+        ),
+    ];
+
+    for (rel, content) in files {
+        let full = root.join(rel);
+        fs::create_dir_all(full.parent().expect("parent")).expect("mkdir");
+        fs::write(full, content).expect("write fixture file");
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn full_ingestion_end_to_end_nextjs_api_email_sql_roles_and_idempotency() {
+    let (dir, state, router) = setup_repo();
+    seed_full_ingestion_repo(dir.path());
+
+    // 1. Dry-run POST /api/scan writes zero official files.
+    let (status, _, dry) = send(&router, authed_req(Method::POST, "/api/scan", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(dry["applied"], false);
+    assert!(dry["sql_scan"]["objects"]
+        .as_array()
+        .expect("sql objects")
+        .iter()
+        .any(|o| o["table_name"] == "orders"));
+    let (_, _, graph_dry) = send(&router, authed_req(Method::GET, "/api/graph", None)).await;
+    assert_eq!(graph_dry["surfaces"].as_array().unwrap().len(), 0);
+    assert_eq!(graph_dry["objects"].as_array().unwrap().len(), 0);
+
+    // 2. Apply POST /api/scan?apply=true persists surfaces, objects, edges, layout, and persona drafts.
+    let (status, _, applied) = send(
+        &router,
+        authed_req(Method::POST, "/api/scan?apply=true", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(applied["applied"], true);
+    let summary = &applied["apply_summary"];
+    assert_eq!(summary["objects_created"], 1);
+    assert!(summary["surfaces_created"].as_u64().unwrap() >= 3);
+    assert!(summary["layout_placed"].as_u64().unwrap() >= 3);
+    assert!(summary["roles_proposed"].as_u64().unwrap() >= 2);
+
+    let (_, _, graph) = send(&router, authed_req(Method::GET, "/api/graph", None)).await;
+    let objects = graph["objects"].as_array().expect("objects");
+    let orders_obj = objects
+        .iter()
+        .find(|o| o["table_name"] == "orders")
+        .expect("orders object");
+    assert_eq!(orders_obj["rls_enabled"], true);
+    assert!(orders_obj["raw_policies"].as_array().unwrap().len() >= 2);
+    assert!(orders_obj["endpoints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e == "GET /api/orders"));
+    let orders_obj_id = orders_obj["id"].as_str().expect("orders obj id").to_owned();
+
+    let surfaces = graph["surfaces"].as_array().expect("surfaces");
+    let orders_surf = surfaces
+        .iter()
+        .find(|s| s["code_binding"]["route_pattern"] == "/orders")
+        .expect("/orders surface");
+    assert!(orders_surf["object_refs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r == orders_obj_id.as_str()));
+
+    let settings_surf = surfaces
+        .iter()
+        .find(|s| s["code_binding"]["route_pattern"] == "/settings")
+        .expect("/settings surface");
+    let settings_id = settings_surf["id"].as_str().expect("settings id");
+    // /orders links to /settings directly (Navigation) while layout also links to /settings (NavigationChrome):
+    // only Navigation must be kept for that target!
+    let edges_to_settings: Vec<&Value> = orders_surf["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["target_id"] == settings_id)
+        .collect();
+    assert_eq!(edges_to_settings.len(), 1);
+    assert_eq!(edges_to_settings[0]["kind"], "navigation");
+
+    // Verify manual state & manual layout node are preserved across re-scan.
+    let orders_surf_id = orders_surf["id"].as_str().expect("orders surf id");
+    let mut edited_orders: Surface =
+        serde_json::from_value(orders_surf.clone()).expect("deserialize surface");
+    edited_orders.states.empty = routeloom_model::StateCoverage::Covered;
+    assert_eq!(
+        send(
+            &router,
+            authed_req(
+                Method::PUT,
+                &format!("/api/surfaces/{orders_surf_id}"),
+                Some(json!(edited_orders))
+            ),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    let mut layout = state.store.load_snapshot().expect("snapshot").layout;
+    let orders_eid = EntityId::from(edited_orders.id.clone());
+    assert!(layout.nodes.contains_key(&orders_eid));
+    layout.nodes.get_mut(&orders_eid).unwrap().x = 777.0;
+    layout.nodes.get_mut(&orders_eid).unwrap().y = 888.0;
+    assert_eq!(
+        send(
+            &router,
+            authed_req(Method::PUT, "/api/layout", Some(json!(layout))),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    // 3. Second scan --apply is strictly idempotent and preserves manual edits.
+    let (status, _, second) = send(
+        &router,
+        authed_req(Method::POST, "/api/scan?apply=true", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let s2 = &second["apply_summary"];
+    assert_eq!(s2["surfaces_created"], 0);
+    assert_eq!(s2["surfaces_updated"], 0);
+    assert_eq!(s2["edges_wired"], 0);
+    assert_eq!(s2["objects_created"], 0);
+    assert_eq!(s2["objects_updated"], 0);
+    assert_eq!(s2["roles_proposed"], 0);
+    assert_eq!(s2["layout_placed"], 0);
+
+    let (_, _, graph_after) = send(&router, authed_req(Method::GET, "/api/graph", None)).await;
+    let orders_after = graph_after["surfaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == orders_surf_id)
+        .expect("orders after");
+    assert_eq!(orders_after["states"]["empty"], "covered");
+    assert_eq!(
+        graph_after["layout"]["nodes"][orders_surf_id]["x"],
+        json!(777.0)
+    );
+    assert_eq!(
+        graph_after["layout"]["nodes"][orders_surf_id]["y"],
+        json!(888.0)
+    );
+
+    // 4. Ingestion pack endpoint responds cleanly within budget.
+    let (status, _, ing_pack) = send(
+        &router,
+        authed_req(Method::GET, "/api/packs/ingestion", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(ing_pack["estimated_tokens"].as_u64().unwrap() <= 3000);
+    assert!(ing_pack["pending_persona_drafts"].as_u64().unwrap() >= 2);
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn proposal_patches_create_persona_rule_scenario_and_hydrate_rls() {
+    let (_dir, _state, router) = setup_repo();
+
+    let s1 = make_surface("surf_01j9srf0000000000000000301", "Orders", None);
+    send(
+        &router,
+        authed_req(Method::POST, "/api/surfaces", Some(json!(s1))),
+    )
+    .await;
+
+    let mut obj = make_object("obj_01j90bj0000000000000000301", "Orders", BTreeMap::new());
+    obj.table_name = Some("orders".to_owned());
+    obj.rls_enabled = Some(true);
+    obj.raw_policies = vec![routeloom_model::SqlPolicySummary {
+        name: "orders_manager_rw".to_owned(),
+        sql_roles: vec!["authenticated".to_owned()],
+        app_roles: vec!["manager".to_owned()],
+        commands: RlsPermissions {
+            read: true,
+            create: true,
+            update: false,
+            delete: false,
+        },
+    }];
+    send(
+        &router,
+        authed_req(Method::POST, "/api/objects", Some(json!(obj))),
+    )
+    .await;
+
+    // Older PUT payload omitting table_name/rls_enabled/raw_policies preserves them.
+    let mut legacy_payload = json!(obj);
+    legacy_payload.as_object_mut().unwrap().remove("table_name");
+    legacy_payload
+        .as_object_mut()
+        .unwrap()
+        .remove("rls_enabled");
+    legacy_payload
+        .as_object_mut()
+        .unwrap()
+        .remove("raw_policies");
+    legacy_payload["description"] = json!("Updated description");
+    let (status, _, updated_obj) = send(
+        &router,
+        authed_req(
+            Method::PUT,
+            &format!("/api/objects/{}", obj.id),
+            Some(legacy_payload),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated_obj["table_name"], "orders");
+    assert_eq!(updated_obj["rls_enabled"], true);
+    assert_eq!(updated_obj["raw_policies"].as_array().unwrap().len(), 1);
+
+    // Accept CreatePersona proposal -> creates Persona AND hydrates object RLS matrix.
+    let persona_prop = json!({
+        "author": "scanner-sql",
+        "lens": ProposalLens::Security,
+        "kind": ProposalKind::PersonaDraft,
+        "target_ref": ProposalTargetRef::default(),
+        "title": "Persona Manager",
+        "rationale": "Discovered in SQL",
+        "patch": ProposalPatch::CreatePersona {
+            name: "Manager".to_owned(),
+            role: "manager".to_owned(),
+            plan: "pro".to_owned(),
+            context: "Manages orders".to_owned(),
+        }
+    });
+    let (status, _, p_created) = send(
+        &router,
+        authed_req(Method::POST, "/api/proposals", Some(persona_prop)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let p_id = p_created["id"].as_str().unwrap();
+    assert_eq!(
+        send(
+            &router,
+            authed_req(Method::POST, &format!("/api/proposals/{p_id}/accept"), None),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    let (_, _, personas) = send(&router, authed_req(Method::GET, "/api/personas", None)).await;
+    let manager_id = personas[0]["id"].as_str().expect("manager id");
+    let (_, _, objects) = send(&router, authed_req(Method::GET, "/api/objects", None)).await;
+    assert_eq!(objects[0]["rls_matrix"][manager_id]["read"], true);
+    assert_eq!(objects[0]["rls_matrix"][manager_id]["create"], true);
+    assert_eq!(objects[0]["rls_matrix"][manager_id]["delete"], false);
+
+    // Accept CreateBusinessRule and CreateScenario proposals.
+    let rule_prop = json!({
+        "author": "mcp:test",
+        "lens": ProposalLens::Security,
+        "kind": ProposalKind::RuleDraft,
+        "target_ref": ProposalTargetRef::default(),
+        "title": "Rule RM-301",
+        "rationale": "Business invariant",
+        "patch": ProposalPatch::CreateBusinessRule {
+            code: "RM-301".to_owned(),
+            title: "Orders require positive total".to_owned(),
+            statement: "Total cents must exceed zero.".to_owned(),
+            severity: RuleSeverity::Must,
+            object_id: Some(obj.id.clone()),
+            surface_ids: vec![s1.id.clone()],
+        }
+    });
+    let (_, _, r_created) = send(
+        &router,
+        authed_req(Method::POST, "/api/proposals", Some(rule_prop)),
+    )
+    .await;
+    assert_eq!(
+        send(
+            &router,
+            authed_req(
+                Method::POST,
+                &format!(
+                    "/api/proposals/{}/accept",
+                    r_created["id"].as_str().unwrap()
+                ),
+                None
+            ),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    let scen_prop = json!({
+        "author": "mcp:test",
+        "lens": ProposalLens::Simulator,
+        "kind": ProposalKind::ScenarioDraft,
+        "target_ref": ProposalTargetRef::default(),
+        "title": "Scenario SC-301",
+        "rationale": "Core flow",
+        "patch": ProposalPatch::CreateScenario {
+            code: "SC-301".to_owned(),
+            title: "Review orders".to_owned(),
+            goal: "Check pending orders".to_owned(),
+            persona_id: Some(manager_id.parse().unwrap()),
+            steps: vec![ScenarioStep {
+                surface_id: s1.id.clone(),
+                state: SurfaceStateKey::Normal,
+                action: "Open orders list".to_owned(),
+                expected_outcome: "Orders visible".to_owned(),
+                friction_note: None,
+            }],
+        }
+    });
+    let (_, _, sc_created) = send(
+        &router,
+        authed_req(Method::POST, "/api/proposals", Some(scen_prop)),
+    )
+    .await;
+    assert_eq!(
+        send(
+            &router,
+            authed_req(
+                Method::POST,
+                &format!(
+                    "/api/proposals/{}/accept",
+                    sc_created["id"].as_str().unwrap()
+                ),
+                None
+            ),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    let (_, _, rules) = send(&router, authed_req(Method::GET, "/api/rules", None)).await;
+    assert_eq!(rules.as_array().unwrap().len(), 1);
+    let (_, _, scenarios) = send(&router, authed_req(Method::GET, "/api/scenarios", None)).await;
+    assert_eq!(scenarios.as_array().unwrap().len(), 1);
+
+    // Direct POST /api/personas also hydrates RLS matrix.
+    let direct_persona = Persona {
+        id: "pers_01j9prs0000000000000000399".parse().unwrap(),
+        name: "Manager 2".to_owned(),
+        role: "manager".to_owned(),
+        plan: "team".to_owned(),
+        context: String::new(),
+        frequency: UsageFrequency::Daily,
+        tech_comfort: TechComfort::High,
+        error_cost: ErrorCost::Low,
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_access: BTreeMap::new(),
+        validated_refs: BTreeMap::new(),
+    };
+    assert_eq!(
+        send(
+            &router,
+            authed_req(Method::POST, "/api/personas", Some(json!(direct_persona))),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let (_, _, objects_after) = send(&router, authed_req(Method::GET, "/api/objects", None)).await;
+    assert_eq!(
+        objects_after[0]["rls_matrix"][direct_persona.id.as_str()]["read"],
+        true
+    );
+
+    // GET /api/compile?only_gaps=true works cleanly and filters protected objects.
+    let (status, _, full_bundle) =
+        send(&router, authed_req(Method::GET, "/api/compile", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, gap_bundle) = send(
+        &router,
+        authed_req(Method::GET, "/api/compile?only_gaps=true", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        gap_bundle["spec_markdown"].as_str().unwrap().len()
+            <= full_bundle["spec_markdown"].as_str().unwrap().len()
+    );
+}
+
+#[tokio::test]
+async fn page_ia_endpoints_and_update_wireframe_proposal_roundtrip() {
+    let (_dir, _state, router) = setup_repo();
+
+    let mut s1 = make_surface("surf_01j9srf0000000000000000401", "Invoices", None);
+    s1.fidelity = Fidelity::Intention;
+    s1.refresh_rev_hash().expect("refresh");
+    let initial_rev = s1.rev_hash.clone();
+
+    let s2 = make_surface("surf_01j9srf0000000000000000402", "Invoice Detail", None);
+    let obj = make_object("obj_01j90bj0000000000000000401", "Invoice", BTreeMap::new());
+    let persona = Persona {
+        id: "pers_01j9prs0000000000000000401".parse().unwrap(),
+        name: "Viewer".to_owned(),
+        role: "viewer".to_owned(),
+        plan: "free".to_owned(),
+        context: String::new(),
+        frequency: UsageFrequency::Occasional,
+        tech_comfort: TechComfort::Medium,
+        error_cost: ErrorCost::Low,
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_access: BTreeMap::new(),
+        validated_refs: BTreeMap::new(),
+    };
+
+    s1.object_refs.push(obj.id.clone());
+    s1.refresh_rev_hash().expect("refresh");
+
+    for (path, body) in [
+        ("/api/surfaces", json!(s1)),
+        ("/api/surfaces", json!(s2)),
+        ("/api/objects", json!(obj)),
+        ("/api/personas", json!(persona)),
+    ] {
+        assert_eq!(
+            send(&router, authed_req(Method::POST, path, Some(body)))
+                .await
+                .0,
+            StatusCode::OK
+        );
+    }
+
+    // 404 on unknown surface ID for both page-ia endpoints.
+    let missing = "surf_01j9srf0000000000000000499";
+    assert_eq!(
+        send(
+            &router,
+            authed_req(
+                Method::GET,
+                &format!("/api/surfaces/{missing}/page-ia"),
+                None
+            ),
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send(
+            &router,
+            authed_req(Method::GET, &format!("/api/packs/page-ia/{missing}"), None),
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+
+    // 200 on existing surface for page-ia blueprint and pack (<= 2500 tokens).
+    let (status, _, bp) = send(
+        &router,
+        authed_req(
+            Method::GET,
+            &format!("/api/surfaces/{}/page-ia", s1.id),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bp["surface_id"], s1.id.as_str());
+    assert!(bp["proposed_blocks"].is_array());
+
+    let (status, _, pack) = send(
+        &router,
+        authed_req(Method::GET, &format!("/api/packs/page-ia/{}", s1.id), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(pack["surface_id"], s1.id.as_str());
+    assert!(pack["estimated_tokens"].as_u64().expect("tokens") <= 2500);
+
+    assert_wireframe_proposal_validation(&router, &s1).await;
+    assert_wireframe_proposal_accept(&router, &s1, &s2, &obj, &persona, &initial_rev).await;
+}
+
+async fn assert_wireframe_proposal_validation(router: &axum::Router, s1: &Surface) {
+    // Validation rejects empty blocks and empty block label with 400.
+    let empty_blocks_prop = json!({
+        "author": "mcp:test",
+        "lens": ProposalLens::Ergonomics,
+        "kind": ProposalKind::WireframeProposal,
+        "target_ref": { "surface_id": s1.id },
+        "title": "Empty wireframe",
+        "rationale": "Should be rejected",
+        "patch": ProposalPatch::UpdateWireframe {
+            surface_id: s1.id.clone(),
+            archetype: Some(SurfaceArchetype::BulkList),
+            blocks: Vec::new(),
+        }
+    });
+    assert_eq!(
+        send(
+            router,
+            authed_req(Method::POST, "/api/proposals", Some(empty_blocks_prop)),
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+
+    let empty_label_prop = json!({
+        "author": "mcp:test",
+        "lens": ProposalLens::Ergonomics,
+        "kind": ProposalKind::WireframeProposal,
+        "target_ref": { "surface_id": s1.id },
+        "title": "Blank label wireframe",
+        "rationale": "Should be rejected",
+        "patch": ProposalPatch::UpdateWireframe {
+            surface_id: s1.id.clone(),
+            archetype: Some(SurfaceArchetype::BulkList),
+            blocks: vec![WireframeBlock {
+                block_type: "header".to_owned(),
+                label: "   ".to_owned(),
+                intent: "Invalid".to_owned(),
+                priority: ReadingPriority::P1,
+                constraint: None,
+                placement: None,
+                target_surface_id: None,
+                graph_refs: Vec::new(),
+                hidden_for_personas: Vec::new(),
+            }],
+        }
+    });
+    assert_eq!(
+        send(
+            router,
+            authed_req(Method::POST, "/api/proposals", Some(empty_label_prop)),
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+async fn assert_wireframe_proposal_accept(
+    router: &axum::Router,
+    s1: &Surface,
+    s2: &Surface,
+    obj: &DomainObject,
+    persona: &Persona,
+    initial_rev: &RevHash,
+) {
+    // Accept valid UpdateWireframe proposal -> promotes Intention -> Wireframe and persists metadata.
+    let valid_prop = json!({
+        "author": "mcp:test",
+        "lens": ProposalLens::Ergonomics,
+        "kind": ProposalKind::WireframeProposal,
+        "target_ref": { "surface_id": s1.id },
+        "title": "Invoice list IA wireframe",
+        "rationale": "Prioritize P1 table and CTA",
+        "patch": ProposalPatch::UpdateWireframe {
+            surface_id: s1.id.clone(),
+            archetype: Some(SurfaceArchetype::BulkList),
+            blocks: vec![WireframeBlock {
+                block_type: "data_table".to_owned(),
+                label: "Invoices table".to_owned(),
+                intent: "Scan statuses and totals".to_owned(),
+                priority: ReadingPriority::P1,
+                constraint: Some("max 5 columns".to_owned()),
+                placement: Some("main".to_owned()),
+                target_surface_id: Some(s2.id.clone()),
+                graph_refs: vec![EntityId::from(obj.id.clone())],
+                hidden_for_personas: vec![persona.id.clone()],
+            }],
+        }
+    });
+    let (status, _, created) = send(
+        router,
+        authed_req(Method::POST, "/api/proposals", Some(valid_prop)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let prop_id = created["id"].as_str().expect("proposal id");
+
+    assert_eq!(
+        send(
+            router,
+            authed_req(
+                Method::POST,
+                &format!("/api/proposals/{prop_id}/accept"),
+                None,
+            ),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    let (_, _, graph) = send(router, authed_req(Method::GET, "/api/graph", None)).await;
+    let persisted = graph["surfaces"]
+        .as_array()
+        .expect("surfaces")
+        .iter()
+        .find(|s| s["id"] == s1.id.as_str())
+        .expect("persisted surface");
+    assert_eq!(persisted["fidelity"], "wireframe");
+    assert_eq!(persisted["archetype"], "bulk_list");
+    assert_ne!(persisted["rev_hash"].as_str(), Some(initial_rev.as_str()));
+
+    let block = &persisted["wireframe"]["blocks"][0];
+    assert_eq!(block["label"], "Invoices table");
+    assert_eq!(block["placement"], "main");
+    assert_eq!(block["target_surface_id"], s2.id.as_str());
+    assert_eq!(block["graph_refs"], json!([obj.id.as_str()]));
+    assert_eq!(block["hidden_for_personas"], json!([persona.id.as_str()]));
 }

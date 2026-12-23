@@ -25,7 +25,7 @@ fn parse_resp(raw: Option<String>) -> Value {
 async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     let dir = init_fixture_repo();
 
-    // ReadOnly mode exposes 5 tools and blocks propose_change.
+    // ReadOnly mode exposes 7 tools and blocks propose_change.
     let mut ro = McpServer::new(dir.path(), McpMode::ReadOnly);
     let list_ro = parse_resp(
         ro.handle_line(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string())
@@ -33,7 +33,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     );
     assert_eq!(
         list_ro["result"]["tools"].as_array().expect("tools").len(),
-        5
+        7
     );
 
     let blocked = parse_resp(
@@ -59,7 +59,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     );
     assert_eq!(blocked["error"]["code"], -32602);
 
-    // Propose mode exposes 6 tools and rejects oversized / unknown fields / invalid off_app patch.
+    // Propose mode exposes 8 tools and rejects oversized / unknown fields / invalid off_app patch.
     let mut rw = McpServer::new(dir.path(), McpMode::Propose).with_rate_limit(3);
     let propose_tools = parse_resp(
         rw.handle_line(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string())
@@ -70,7 +70,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
             .as_array()
             .expect("tools")
             .len(),
-        6
+        8
     );
 
     let unknown = parse_resp(
@@ -245,6 +245,297 @@ async fn mcp_bridge_relays_to_live_daemon_and_emits_sse_proposal_added() {
         collected.contains("event: proposal.added") && collected.contains(prop_id),
         "expected live SSE proposal.added for {prop_id}, got: {collected}"
     );
+
+    running.shutdown().await.expect("shutdown");
+}
+
+async fn call_propose(
+    mcp: &mut McpServer,
+    id: u64,
+    lens: &str,
+    kind: &str,
+    title: &str,
+    patch: Value,
+) -> Value {
+    parse_resp(
+        mcp.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": {
+                    "name": "propose_change",
+                    "arguments": {
+                        "lens": lens,
+                        "kind": kind,
+                        "title": title,
+                        "rationale": "Draft validation test",
+                        "patch": patch
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    )
+}
+
+#[tokio::test]
+async fn mcp_read_ingestion_pack_and_draft_patch_validation() {
+    let dir = init_fixture_repo();
+    let mut mcp = McpServer::new(dir.path(), McpMode::Propose);
+
+    let pack_resp = parse_resp(
+        mcp.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "read_ingestion_pack",
+                    "arguments": {}
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    );
+    assert_eq!(pack_resp["result"]["isError"], false);
+    assert!(pack_resp["result"]["structuredContent"]["estimated_tokens"]
+        .as_u64()
+        .is_some());
+    assert!(pack_resp["result"]["structuredContent"]["zones"].is_array());
+
+    // Invalid CreatePersona, CreateBusinessRule, and CreateScenario patches are rejected.
+    for (id, lens, kind, title, patch) in [
+        (
+            2,
+            "explorer",
+            "persona_draft",
+            "Bad persona",
+            json!({ "op": "create_persona", "name": "Admin", "role": "   " }),
+        ),
+        (
+            3,
+            "security",
+            "rule_draft",
+            "Bad rule",
+            json!({ "op": "create_business_rule", "code": "RM-001", "title": "Rule", "statement": "" }),
+        ),
+        (
+            4,
+            "simulator",
+            "scenario_draft",
+            "Bad scenario",
+            json!({ "op": "create_scenario", "code": "", "title": "Checkout" }),
+        ),
+    ] {
+        let err_resp = call_propose(&mut mcp, id, lens, kind, title, patch).await;
+        assert_eq!(
+            err_resp["error"]["code"], -32602,
+            "expected -32602 for invalid {kind}"
+        );
+    }
+
+    // Valid CreatePersona, CreateBusinessRule, and CreateScenario succeed.
+    for (id, kind, title, patch) in [
+        (
+            5,
+            "persona_draft",
+            "Owner persona",
+            json!({ "op": "create_persona", "name": "Owner", "role": "owner" }),
+        ),
+        (
+            6,
+            "rule_draft",
+            "Billing rule",
+            json!({
+                "op": "create_business_rule",
+                "code": "RM-010",
+                "title": "Billing lock",
+                "statement": "Only owners can cancel plans."
+            }),
+        ),
+        (
+            7,
+            "scenario_draft",
+            "Upgrade flow",
+            json!({ "op": "create_scenario", "code": "SC-010", "title": "Upgrade to Pro" }),
+        ),
+    ] {
+        let ok_resp = call_propose(&mut mcp, id, "explorer", kind, title, patch).await;
+        assert_eq!(
+            ok_resp["result"]["isError"], false,
+            "expected ok for {kind}"
+        );
+    }
+}
+
+fn seed_orders_surface(store: &RepoStore) -> routeloom_model::Surface {
+    use std::collections::BTreeMap;
+
+    use chrono::{TimeZone, Utc};
+    use routeloom_model::{
+        Fidelity, RevHash, Surface, SurfaceId, SurfaceKind, SurfaceStates, SurfaceStatus,
+    };
+
+    let now = Utc
+        .with_ymd_and_hms(2026, 12, 23, 12, 0, 0)
+        .single()
+        .expect("timestamp");
+    let mut surface = Surface {
+        id: "surf_01j9srf0000000000000000801"
+            .parse::<SurfaceId>()
+            .expect("surface id"),
+        title: "Orders".to_owned(),
+        summary: "Orders list".to_owned(),
+        kind: SurfaceKind::Page,
+        channel: None,
+        fidelity: Fidelity::Intention,
+        status: SurfaceStatus::Existing,
+        archetype: None,
+        zone: None,
+        external_entry: true,
+        object_refs: Vec::new(),
+        code_binding: None,
+        states: SurfaceStates::default(),
+        edges: Vec::new(),
+        wireframe: None,
+        validated_refs: BTreeMap::new(),
+        created_at: now,
+        updated_at: now,
+        rev_hash: "00000000".parse::<RevHash>().expect("rev hash"),
+    };
+    store.save_surface(&mut surface).expect("save surface");
+    surface
+}
+
+#[tokio::test]
+async fn mcp_read_page_ia_pack_and_update_wireframe_validation() {
+    let dir = init_fixture_repo();
+    let store = RepoStore::new(dir.path());
+    let surface = seed_orders_surface(&store);
+    let mut mcp = McpServer::new(dir.path(), McpMode::Propose);
+
+    let ia_resp = parse_resp(
+        mcp.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "read_page_ia_pack",
+                    "arguments": { "surface_id": surface.id.as_str() }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    );
+    assert_eq!(ia_resp["result"]["isError"], false);
+    assert_eq!(
+        ia_resp["result"]["structuredContent"]["surface_title"],
+        "Orders"
+    );
+    assert!(ia_resp["result"]["structuredContent"]["estimated_tokens"]
+        .as_u64()
+        .is_some());
+
+    for (id, title, patch) in [
+        (
+            2,
+            "Empty wireframe",
+            json!({
+                "op": "update_wireframe",
+                "surface_id": surface.id.as_str(),
+                "blocks": []
+            }),
+        ),
+        (
+            3,
+            "Blank label",
+            json!({
+                "op": "update_wireframe",
+                "surface_id": surface.id.as_str(),
+                "blocks": [{
+                    "block_type": "header",
+                    "label": "   ",
+                    "intent": "Top header",
+                    "priority": "P1"
+                }]
+            }),
+        ),
+    ] {
+        let err = call_propose(
+            &mut mcp,
+            id,
+            "ergonomics",
+            "wireframe_proposal",
+            title,
+            patch,
+        )
+        .await;
+        assert_eq!(err["error"]["code"], -32602);
+    }
+
+    let valid = call_propose(
+        &mut mcp,
+        4,
+        "ergonomics",
+        "wireframe_proposal",
+        "Orders wireframe",
+        json!({
+            "op": "update_wireframe",
+            "surface_id": surface.id.as_str(),
+            "archetype": "bulk_list",
+            "blocks": [{
+                "block_type": "header",
+                "label": "Orders",
+                "intent": "Top header",
+                "priority": "P1"
+            }]
+        }),
+    )
+    .await;
+    assert_eq!(valid["result"]["isError"], false);
+}
+
+#[tokio::test]
+async fn mcp_bridge_relays_read_page_ia_pack_to_compact_pack_route() {
+    let dir = init_fixture_repo();
+    let store = RepoStore::new(dir.path());
+    let surface = seed_orders_surface(&store);
+
+    let mut cfg = ServerConfig::new(dir.path());
+    cfg.port = 0;
+    let running = spawn_server(cfg).await.expect("spawn daemon");
+
+    let mut mcp = McpServer::new(dir.path(), McpMode::ReadOnly);
+    let resp = parse_resp(
+        mcp.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "read_page_ia_pack",
+                    "arguments": { "surface_id": surface.id.as_str() }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    );
+    assert_eq!(resp["result"]["isError"], false);
+    let content = &resp["result"]["structuredContent"];
+    assert_eq!(content["surface_title"], "Orders");
+    assert!(
+        content["estimated_tokens"]
+            .as_u64()
+            .is_some_and(|t| t > 0 && t <= 2_500),
+        "bridged read_page_ia_pack must return compact pack with estimated_tokens <= 2500, got: {content}"
+    );
+    assert!(content["instructions"].is_string());
 
     running.shutdown().await.expect("shutdown");
 }

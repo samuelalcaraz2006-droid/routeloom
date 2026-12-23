@@ -1,0 +1,1022 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use routeloom_model::{
+    BusinessRule, DomainObject, EdgeKind, EntityId, ObjectId, PageCognitiveBudget,
+    PageGrillQuestion, PageIaBlueprint, PageObjectRanking, PageObjectRole, PagePersonaPreview,
+    PersonaAccessLevel, PersonaId, ReadingPriority, RuleSeverity, StateCoverage, Surface,
+    SurfaceArchetype, SurfaceId, SurfaceKind, SurfaceStatus, WireframeBlock,
+};
+
+use crate::error::GraphError;
+use crate::graph::ProductGraph;
+
+const MAX_IO_CONTEXT_ITEMS: usize = 20;
+const P1_MAX_BLOCKS: usize = 3;
+const MAX_GRILL_QUESTIONS: usize = 5;
+
+const TECHNICAL_TOKENS: &[&str] = &[
+    "audit",
+    "log",
+    "token",
+    "jeton",
+    "idempotence",
+    "idempotency",
+    "cache",
+    "attempt",
+    "limit",
+    "counter",
+    "memoire",
+    "historique",
+    "archive",
+    "session",
+    "webhook",
+    "event",
+];
+
+const STOP_TOKENS: &[&str] = &[
+    "app", "page", "les", "des", "une", "pour", "par", "sur", "the", "and", "for", "new", "edit",
+    "detail", "view", "list",
+];
+
+impl ProductGraph {
+    /// Computes a deterministic intra-page information architecture blueprint (`P1 / P2 / P3`)
+    /// for a given [`SurfaceId`], combining linked rules, domain objects, edges, and personas.
+    pub fn analyze_page_ia(&self, surface_id: &SurfaceId) -> Result<PageIaBlueprint, GraphError> {
+        let surface = self
+            .surface(surface_id)
+            .ok_or_else(|| GraphError::SurfaceNotFound(surface_id.clone()))?;
+
+        let route_pattern = surface
+            .code_binding
+            .as_ref()
+            .map(|b| b.route_pattern.clone());
+        let inferred_archetype = infer_archetype(surface, route_pattern.as_deref());
+
+        let (incoming_context, outgoing_pairs) = self.collect_business_io(surface);
+        let outgoing_business_edges = outgoing_pairs.len();
+        let outgoing_targets: Vec<String> = outgoing_pairs
+            .iter()
+            .take(MAX_IO_CONTEXT_ITEMS)
+            .map(|(_, label)| label.clone())
+            .collect();
+
+        let linked_rules = self.collect_surface_rules_sorted(&surface.id);
+        let ranked_objects =
+            self.rank_surface_objects(surface, route_pattern.as_deref(), &linked_rules);
+
+        let proposed_blocks = self.compose_proposed_blocks(
+            surface,
+            route_pattern.as_deref(),
+            inferred_archetype,
+            &ranked_objects,
+            &linked_rules,
+            &outgoing_pairs,
+        );
+
+        let existing_blocks = surface
+            .wireframe
+            .as_ref()
+            .filter(|wf| !wf.blocks.is_empty())
+            .map(|wf| wf.blocks.as_slice());
+        let active_blocks = existing_blocks.unwrap_or(proposed_blocks.as_slice());
+
+        let persona_previews = self.simulate_persona_previews(surface, active_blocks);
+        let cognitive_budget = compute_cognitive_budget(
+            active_blocks,
+            ranked_objects.len(),
+            outgoing_business_edges,
+            &persona_previews,
+        );
+
+        let (unrepresented_rules, unrepresented_outgoing) = existing_blocks.map_or_else(
+            || (Vec::new(), Vec::new()),
+            |blocks| compute_unrepresented(blocks, &linked_rules, &outgoing_pairs),
+        );
+
+        let grill_questions = build_grill_questions(
+            surface,
+            inferred_archetype,
+            &cognitive_budget,
+            &linked_rules,
+        );
+
+        Ok(PageIaBlueprint {
+            surface_id: surface.id.clone(),
+            surface_title: surface.title.clone(),
+            route_pattern,
+            inferred_archetype,
+            incoming_context,
+            outgoing_targets,
+            ranked_objects,
+            cognitive_budget,
+            proposed_blocks,
+            persona_previews,
+            grill_questions,
+            unrepresented_rules,
+            unrepresented_outgoing,
+        })
+    }
+
+    fn collect_business_io(&self, surface: &Surface) -> (Vec<String>, Vec<(SurfaceId, String)>) {
+        let mut outgoing_map: BTreeMap<String, SurfaceId> = BTreeMap::new();
+        for edge in &surface.edges {
+            if edge.kind == EdgeKind::NavigationChrome || edge.target_id == surface.id {
+                continue;
+            }
+            let label = self
+                .surface(&edge.target_id)
+                .map_or_else(|| edge.target_id.to_string(), format_surface_label);
+            outgoing_map
+                .entry(label)
+                .or_insert_with(|| edge.target_id.clone());
+        }
+        let outgoing_pairs: Vec<(SurfaceId, String)> = outgoing_map
+            .into_iter()
+            .map(|(label, id)| (id, label))
+            .collect();
+
+        let mut incoming_set: BTreeSet<String> = BTreeSet::new();
+        for other in self.surfaces().values() {
+            if other.status == SurfaceStatus::Deprecated || other.id == surface.id {
+                continue;
+            }
+            if other
+                .edges
+                .iter()
+                .any(|e| e.kind != EdgeKind::NavigationChrome && e.target_id == surface.id)
+            {
+                incoming_set.insert(format_surface_label(other));
+            }
+        }
+        let incoming_context: Vec<String> = incoming_set
+            .into_iter()
+            .take(MAX_IO_CONTEXT_ITEMS)
+            .collect();
+
+        (incoming_context, outgoing_pairs)
+    }
+
+    fn collect_surface_rules_sorted(&self, surface_id: &SurfaceId) -> Vec<&BusinessRule> {
+        let mut rules: Vec<&BusinessRule> = self
+            .rules()
+            .values()
+            .filter(|r| r.surface_ids.contains(surface_id))
+            .collect();
+        rules.sort_by(|a, b| a.code.cmp(&b.code).then_with(|| a.id.cmp(&b.id)));
+        rules
+    }
+
+    fn rank_surface_objects(
+        &self,
+        surface: &Surface,
+        route_pattern: Option<&str>,
+        linked_rules: &[&BusinessRule],
+    ) -> Vec<PageObjectRanking> {
+        let mut object_ids: BTreeSet<ObjectId> = surface.object_refs.iter().cloned().collect();
+        let rule_object_ids: BTreeSet<ObjectId> = linked_rules
+            .iter()
+            .filter_map(|r| r.object_id.clone())
+            .collect();
+        object_ids.extend(rule_object_ids.iter().cloned());
+
+        let route_tokens = extract_significant_tokens(route_pattern.unwrap_or(""), &surface.title);
+        let in_scenario = self
+            .scenarios()
+            .values()
+            .any(|sc| sc.steps.iter().any(|st| st.surface_id == surface.id));
+
+        let mut rankings = Vec::new();
+        for object_id in object_ids {
+            let Some(object) = self.object(&object_id) else {
+                continue;
+            };
+            rankings.push(score_object(
+                object,
+                rule_object_ids.contains(&object_id),
+                &route_tokens,
+                in_scenario,
+            ));
+        }
+
+        rankings.sort_by(|a, b| {
+            b.score
+                .cmp(&a.score)
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.object_id.cmp(&b.object_id))
+        });
+        rankings
+    }
+
+    fn compose_proposed_blocks(
+        &self,
+        surface: &Surface,
+        route_pattern: Option<&str>,
+        archetype: SurfaceArchetype,
+        ranked_objects: &[PageObjectRanking],
+        linked_rules: &[&BusinessRule],
+        outgoing_pairs: &[(SurfaceId, String)],
+    ) -> Vec<WireframeBlock> {
+        let pivots: Vec<&PageObjectRanking> = ranked_objects
+            .iter()
+            .filter(|o| o.role == PageObjectRole::Pivot)
+            .collect();
+        let satellites: Vec<&PageObjectRanking> = ranked_objects
+            .iter()
+            .filter(|o| o.role == PageObjectRole::Satellite)
+            .collect();
+        let technicals: Vec<&PageObjectRanking> = ranked_objects
+            .iter()
+            .filter(|o| o.role == PageObjectRole::Technical)
+            .collect();
+        let primary_obj = pivots.first().copied().or_else(|| ranked_objects.first());
+        let must_rules: Vec<&&BusinessRule> = linked_rules
+            .iter()
+            .filter(|r| r.severity == RuleSeverity::Must)
+            .collect();
+
+        let mut blocks = Vec::new();
+        push_p1_blocks(
+            &mut blocks,
+            surface,
+            route_pattern,
+            archetype,
+            primary_obj,
+            &must_rules,
+            outgoing_pairs.first(),
+        );
+        let used_satellites =
+            push_p2_blocks(&mut blocks, surface, archetype, primary_obj, &satellites);
+        push_p3_blocks(
+            &mut blocks,
+            &pivots,
+            &satellites,
+            &technicals,
+            used_satellites,
+            outgoing_pairs,
+        );
+
+        for block in &mut blocks {
+            block.hidden_for_personas = self.compute_hidden_personas_for_block(block);
+        }
+
+        blocks
+    }
+
+    fn compute_hidden_personas_for_block(&self, block: &WireframeBlock) -> Vec<PersonaId> {
+        let linked_objects = self.resolve_block_objects(block);
+        if linked_objects.is_empty() {
+            return Vec::new();
+        }
+        let mut hidden = Vec::new();
+        for persona_id in self.personas().keys() {
+            let denied = linked_objects.iter().any(|obj| {
+                !obj.rls_matrix.is_empty()
+                    && !obj
+                        .rls_matrix
+                        .get(persona_id)
+                        .copied()
+                        .unwrap_or_default()
+                        .has_any()
+            });
+            if denied {
+                hidden.push(persona_id.clone());
+            }
+        }
+        hidden
+    }
+
+    fn simulate_persona_previews(
+        &self,
+        surface: &Surface,
+        blocks: &[WireframeBlock],
+    ) -> Vec<PagePersonaPreview> {
+        let mut previews = Vec::new();
+        for persona in self.personas().values() {
+            let ui_access = persona.access_for(&surface.id);
+            if ui_access == PersonaAccessLevel::Blocked {
+                previews.push(PagePersonaPreview {
+                    persona_id: persona.id.clone(),
+                    persona_name: persona.name.clone(),
+                    role: persona.role.clone(),
+                    ui_access,
+                    visible_blocks: 0,
+                    read_only_blocks: 0,
+                    hidden_blocks: blocks.len(),
+                    hidden_reasons: vec!["Surface bloquée dans la matrice d'accès UI".to_owned()],
+                });
+                continue;
+            }
+
+            let mut visible_blocks = 0_usize;
+            let mut read_only_blocks = 0_usize;
+            let mut hidden_blocks = 0_usize;
+            let mut reasons_set: BTreeSet<String> = BTreeSet::new();
+
+            for block in blocks {
+                let objs = self.resolve_block_objects(block);
+                let denied_obj = objs.iter().find(|obj| {
+                    !obj.rls_matrix.is_empty()
+                        && !obj
+                            .rls_matrix
+                            .get(&persona.id)
+                            .copied()
+                            .unwrap_or_default()
+                            .has_any()
+                });
+                let explicitly_hidden = block.hidden_for_personas.contains(&persona.id);
+
+                if explicitly_hidden || denied_obj.is_some() {
+                    hidden_blocks += 1;
+                    if let Some(obj) = denied_obj {
+                        reasons_set.insert(format!("Aucun droit RLS sur `{}`", obj.name));
+                    } else {
+                        reasons_set.insert(format!("Bloc `{}` masqué pour ce rôle", block.label));
+                    }
+                } else {
+                    visible_blocks += 1;
+                    let read_only = objs.iter().any(|obj| {
+                        if obj.rls_matrix.is_empty() {
+                            return false;
+                        }
+                        let perms = obj.rls_matrix.get(&persona.id).copied().unwrap_or_default();
+                        perms.read && !perms.create && !perms.update && !perms.delete
+                    });
+                    if read_only {
+                        read_only_blocks += 1;
+                    }
+                }
+            }
+
+            previews.push(PagePersonaPreview {
+                persona_id: persona.id.clone(),
+                persona_name: persona.name.clone(),
+                role: persona.role.clone(),
+                ui_access,
+                visible_blocks,
+                read_only_blocks,
+                hidden_blocks,
+                hidden_reasons: reasons_set.into_iter().collect(),
+            });
+        }
+        previews
+    }
+
+    fn resolve_block_objects(&self, block: &WireframeBlock) -> Vec<&DomainObject> {
+        block
+            .graph_refs
+            .iter()
+            .filter_map(|ref_id| self.find_object_by_entity(ref_id))
+            .collect()
+    }
+}
+
+fn primary_obj_refs(primary_obj: Option<&PageObjectRanking>) -> Vec<EntityId> {
+    primary_obj.map_or_default(|o| vec![EntityId::from(o.object_id.clone())])
+}
+
+fn push_p1_blocks(
+    blocks: &mut Vec<WireframeBlock>,
+    surface: &Surface,
+    route_pattern: Option<&str>,
+    archetype: SurfaceArchetype,
+    primary_obj: Option<&PageObjectRanking>,
+    must_rules: &[&&BusinessRule],
+    first_outgoing: Option<&(SurfaceId, String)>,
+) {
+    let header_intent = match (primary_obj, route_pattern) {
+        (Some(obj), Some(route)) => format!("Objet pivot : {} · route {route}", obj.name),
+        (Some(obj), None) => format!("Objet pivot : {}", obj.name),
+        (None, Some(route)) => format!("Route {route}"),
+        (None, None) => "En-tête contextuel de la surface".to_owned(),
+    };
+    blocks.push(WireframeBlock {
+        block_type: "header".to_owned(),
+        label: surface.title.clone(),
+        intent: header_intent,
+        priority: ReadingPriority::P1,
+        constraint: None,
+        placement: Some("top".to_owned()),
+        target_surface_id: None,
+        graph_refs: primary_obj_refs(primary_obj),
+        hidden_for_personas: Vec::new(),
+    });
+
+    if !must_rules.is_empty() || surface.states.error == StateCoverage::Missing {
+        let (label, intent, constraint, refs) = if must_rules.is_empty() {
+            (
+                "Gestion d'erreur requise".to_owned(),
+                "Prévoir un message clair et une action de reprise en cas d'échec".to_owned(),
+                None,
+                Vec::new(),
+            )
+        } else {
+            let codes: Vec<&str> = must_rules.iter().map(|r| r.code.as_str()).collect();
+            (
+                format!("Garde-fous ({})", must_rules.len()),
+                format!(
+                    "Règles critiques visibles avant action : {}",
+                    codes.join(", ")
+                ),
+                Some(must_rules[0].title.clone()),
+                must_rules
+                    .iter()
+                    .map(|r| EntityId::from(r.id.clone()))
+                    .collect(),
+            )
+        };
+        blocks.push(WireframeBlock {
+            block_type: "alert_banner".to_owned(),
+            label,
+            intent,
+            priority: ReadingPriority::P1,
+            constraint,
+            placement: Some("top".to_owned()),
+            target_surface_id: None,
+            graph_refs: refs,
+            hidden_for_personas: Vec::new(),
+        });
+    }
+
+    let (cta_intent, cta_target) = first_outgoing.map_or_else(
+        || ("Action métier principale de la surface".to_owned(), None),
+        |(target_id, target_label)| {
+            (
+                format!("Action principale vers {target_label}"),
+                Some(target_id.clone()),
+            )
+        },
+    );
+    blocks.push(WireframeBlock {
+        block_type: "primary_action".to_owned(),
+        label: archetype_primary_cta(archetype).to_owned(),
+        intent: cta_intent,
+        priority: ReadingPriority::P1,
+        constraint: None,
+        placement: Some("header_cta".to_owned()),
+        target_surface_id: cta_target,
+        graph_refs: primary_obj_refs(primary_obj),
+        hidden_for_personas: Vec::new(),
+    });
+}
+
+fn push_p2_blocks(
+    blocks: &mut Vec<WireframeBlock>,
+    surface: &Surface,
+    archetype: SurfaceArchetype,
+    primary_obj: Option<&PageObjectRanking>,
+    satellites: &[&PageObjectRanking],
+) -> bool {
+    let body_type = match archetype {
+        SurfaceArchetype::Dashboard => "kpi_strip",
+        SurfaceArchetype::Editor | SurfaceArchetype::Settings => "form_section",
+        SurfaceArchetype::ConfirmModal => "confirmation_body",
+        SurfaceArchetype::BulkList => "data_table",
+    };
+    let body_label = primary_obj.map_or_else(
+        || "Contenu principal".to_owned(),
+        |o| format!("Vue principale — {}", o.name),
+    );
+    blocks.push(WireframeBlock {
+        block_type: body_type.to_owned(),
+        label: body_label,
+        intent: format!("Contenu cœur pour l'archétype {archetype:?}"),
+        priority: ReadingPriority::P2,
+        constraint: None,
+        placement: Some("main".to_owned()),
+        target_surface_id: None,
+        graph_refs: primary_obj_refs(primary_obj),
+        hidden_for_personas: Vec::new(),
+    });
+
+    let used_satellites = if satellites.len() >= 2 {
+        blocks.push(WireframeBlock {
+            block_type: "detail_panel".to_owned(),
+            label: format!("Données associées ({})", satellites.len()),
+            intent: "Regrouper les objets satellites en onglets sans surcharger le P1".to_owned(),
+            priority: ReadingPriority::P2,
+            constraint: None,
+            placement: Some("tabs".to_owned()),
+            target_surface_id: None,
+            graph_refs: satellites
+                .iter()
+                .map(|o| EntityId::from(o.object_id.clone()))
+                .collect(),
+            hidden_for_personas: Vec::new(),
+        });
+        true
+    } else {
+        false
+    };
+
+    if matches!(
+        surface.states.empty,
+        StateCoverage::Missing | StateCoverage::Draft
+    ) {
+        blocks.push(WireframeBlock {
+            block_type: "empty_state".to_owned(),
+            label: "État vide guidé".to_owned(),
+            intent: "Expliquer l'absence de données et proposer le premier geste utile".to_owned(),
+            priority: ReadingPriority::P2,
+            constraint: None,
+            placement: Some("main".to_owned()),
+            target_surface_id: None,
+            graph_refs: primary_obj_refs(primary_obj),
+            hidden_for_personas: Vec::new(),
+        });
+    }
+
+    used_satellites
+}
+
+fn push_p3_blocks(
+    blocks: &mut Vec<WireframeBlock>,
+    pivots: &[&PageObjectRanking],
+    satellites: &[&PageObjectRanking],
+    technicals: &[&PageObjectRanking],
+    used_satellites: bool,
+    outgoing_pairs: &[(SurfaceId, String)],
+) {
+    let mut drawer_objs: Vec<&PageObjectRanking> = Vec::new();
+    if pivots.len() > 1 {
+        drawer_objs.extend(pivots.iter().skip(1).copied());
+    }
+    if !used_satellites {
+        drawer_objs.extend(satellites.iter().copied());
+    }
+    drawer_objs.extend(technicals.iter().copied());
+
+    if !drawer_objs.is_empty() {
+        let names: Vec<&str> = drawer_objs
+            .iter()
+            .take(4)
+            .map(|o| o.name.as_str())
+            .collect();
+        blocks.push(WireframeBlock {
+            block_type: "drawer".to_owned(),
+            label: format!("Détails techniques & annexes ({})", drawer_objs.len()),
+            intent: format!("Objets secondaires déportés : {}", names.join(", ")),
+            priority: ReadingPriority::P3,
+            constraint: None,
+            placement: Some("drawer".to_owned()),
+            target_surface_id: None,
+            graph_refs: drawer_objs
+                .iter()
+                .map(|o| EntityId::from(o.object_id.clone()))
+                .collect(),
+            hidden_for_personas: Vec::new(),
+        });
+    }
+
+    if outgoing_pairs.len() > 1 {
+        let extra = &outgoing_pairs[1..];
+        let labels: Vec<&str> = extra.iter().take(4).map(|(_, l)| l.as_str()).collect();
+        blocks.push(WireframeBlock {
+            block_type: "detail_panel".to_owned(),
+            label: format!("Navigation secondaire ({})", extra.len()),
+            intent: format!("Accès secondaires : {}", labels.join(", ")),
+            priority: ReadingPriority::P3,
+            constraint: None,
+            placement: Some("drawer".to_owned()),
+            target_surface_id: Some(extra[0].0.clone()),
+            graph_refs: Vec::new(),
+            hidden_for_personas: Vec::new(),
+        });
+    }
+}
+
+fn format_surface_label(surface: &Surface) -> String {
+    surface.code_binding.as_ref().map_or_else(
+        || surface.title.clone(),
+        |binding| format!("{} ({})", surface.title, binding.route_pattern),
+    )
+}
+
+fn normalize_text(input: &str) -> String {
+    input
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'à' | 'â' | 'ä' => 'a',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            other => other,
+        })
+        .collect()
+}
+
+fn infer_archetype(surface: &Surface, route_pattern: Option<&str>) -> SurfaceArchetype {
+    if let Some(explicit) = surface.archetype {
+        return explicit;
+    }
+    let haystack = normalize_text(&format!(
+        "{} {}",
+        route_pattern.unwrap_or(""),
+        surface.title
+    ));
+
+    if ["settings", "reglages", "config", "oauth", "consent"]
+        .iter()
+        .any(|kw| haystack.contains(kw))
+    {
+        return SurfaceArchetype::Settings;
+    }
+    if surface.kind == SurfaceKind::Modal
+        || ["confirm", "modal", "delete", "invitation"]
+            .iter()
+            .any(|kw| haystack.contains(kw))
+    {
+        return SurfaceArchetype::ConfirmModal;
+    }
+    if ["cockpit", "dashboard", "accueil", "home", "ma-journee"]
+        .iter()
+        .any(|kw| haystack.contains(kw))
+    {
+        return SurfaceArchetype::Dashboard;
+    }
+    if ["[id]", "preparer", "edit", "new", "detail"]
+        .iter()
+        .any(|kw| haystack.contains(kw))
+    {
+        return SurfaceArchetype::Editor;
+    }
+    SurfaceArchetype::BulkList
+}
+
+const fn archetype_primary_cta(archetype: SurfaceArchetype) -> &'static str {
+    match archetype {
+        SurfaceArchetype::Dashboard => "Ouvrir le flux prioritaire",
+        SurfaceArchetype::Editor => "Enregistrer",
+        SurfaceArchetype::ConfirmModal => "Confirmer l'action",
+        SurfaceArchetype::Settings => "Enregistrer les réglages",
+        SurfaceArchetype::BulkList => "Créer",
+    }
+}
+
+fn split_identifier_tokens(input: &str) -> Vec<String> {
+    let normalized = normalize_text(input);
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+
+    for ch in input.chars() {
+        if ch.is_alphanumeric() {
+            if ch.is_uppercase()
+                && !current.is_empty()
+                && current.chars().last().is_some_and(char::is_lowercase)
+            {
+                tokens.push(normalize_text(&current));
+                current.clear();
+            }
+            current.push(ch);
+        } else if !current.is_empty() {
+            tokens.push(normalize_text(&current));
+            current.clear();
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(normalize_text(&current));
+    }
+
+    if tokens.is_empty() {
+        normalized
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+            .collect()
+    } else {
+        tokens
+    }
+}
+
+fn canonical_token(token: &str) -> &str {
+    if token.len() >= 4 {
+        token.strip_suffix('s').unwrap_or(token)
+    } else {
+        token
+    }
+}
+
+fn extract_significant_tokens(route: &str, title: &str) -> BTreeSet<String> {
+    let combined = format!("{route} {title}");
+    split_identifier_tokens(&combined)
+        .into_iter()
+        .filter(|t| t.len() >= 3 && !STOP_TOKENS.contains(&t.as_str()))
+        .map(|t| canonical_token(&t).to_owned())
+        .collect()
+}
+
+fn has_technical_token(object: &DomainObject) -> bool {
+    let mut words = split_identifier_tokens(&object.name);
+    if let Some(table) = &object.table_name {
+        words.extend(split_identifier_tokens(table));
+    }
+    words.iter().any(|word| {
+        let stem = canonical_token(word);
+        TECHNICAL_TOKENS
+            .iter()
+            .any(|tech| *tech == word.as_str() || *tech == stem)
+    })
+}
+
+fn shares_significant_token(object: &DomainObject, route_tokens: &BTreeSet<String>) -> bool {
+    if route_tokens.is_empty() {
+        return false;
+    }
+    let mut words = split_identifier_tokens(&object.name);
+    if let Some(table) = &object.table_name {
+        words.extend(split_identifier_tokens(table));
+    }
+    words
+        .iter()
+        .any(|w| w.len() >= 3 && route_tokens.contains(canonical_token(w)))
+}
+
+fn score_object(
+    object: &DomainObject,
+    referenced_by_rule: bool,
+    route_tokens: &BTreeSet<String>,
+    in_scenario: bool,
+) -> PageObjectRanking {
+    let mut score = 0_i32;
+    let mut reasons = Vec::new();
+
+    if referenced_by_rule {
+        score += 100;
+        reasons.push("règle métier liée".to_owned());
+    }
+    if shares_significant_token(object, route_tokens) {
+        score += 80;
+        reasons.push("aligné avec la route/titre".to_owned());
+    }
+    if in_scenario {
+        score += 40;
+        reasons.push("parcours utilisateur actif".to_owned());
+    }
+    if object.fields.len() >= 5 {
+        score += 20;
+        reasons.push(format!("{} champs", object.fields.len()));
+    }
+    if has_technical_token(object) {
+        score -= 50;
+        reasons.push("table technique".to_owned());
+    }
+
+    let role = if score >= 60 {
+        PageObjectRole::Pivot
+    } else if score >= 0 {
+        PageObjectRole::Satellite
+    } else {
+        PageObjectRole::Technical
+    };
+
+    let reason = if reasons.is_empty() {
+        "lié directement à la surface".to_owned()
+    } else {
+        reasons.join(" · ")
+    };
+
+    PageObjectRanking {
+        object_id: object.id.clone(),
+        name: object.name.clone(),
+        table_name: object.table_name.clone(),
+        role,
+        field_count: object.fields.len(),
+        rls_enabled: object.rls_enabled,
+        score,
+        reason,
+    }
+}
+
+fn compute_cognitive_budget(
+    active_blocks: &[WireframeBlock],
+    object_count: usize,
+    outgoing_business_edges: usize,
+    persona_previews: &[PagePersonaPreview],
+) -> PageCognitiveBudget {
+    let p1_blocks = active_blocks
+        .iter()
+        .filter(|b| b.priority == ReadingPriority::P1)
+        .count();
+    let primary_ctas = active_blocks
+        .iter()
+        .filter(|b| b.block_type == "primary_action")
+        .count();
+    let divergent_personas = persona_previews
+        .iter()
+        .filter(|p| p.hidden_blocks > 0 || p.ui_access == PersonaAccessLevel::Blocked)
+        .count();
+
+    let mut score = p1_blocks * 6
+        + object_count.min(25) * 2
+        + outgoing_business_edges.min(10) * 2
+        + divergent_personas.min(4) * 5;
+    if p1_blocks > P1_MAX_BLOCKS {
+        score += (p1_blocks - P1_MAX_BLOCKS) * 15;
+    }
+    if primary_ctas > 1 {
+        score += (primary_ctas - 1) * 20;
+    }
+    let score = score.min(100);
+
+    let level = if score >= 70 || p1_blocks > P1_MAX_BLOCKS || primary_ctas > 1 {
+        "overloaded"
+    } else if score >= 40 {
+        "dense"
+    } else {
+        "calm"
+    }
+    .to_owned();
+
+    let mut warnings = Vec::new();
+    if p1_blocks > P1_MAX_BLOCKS {
+        warnings.push(format!(
+            "Zone P1 surchargée ({p1_blocks} blocs, maximum recommandé : {P1_MAX_BLOCKS})."
+        ));
+    }
+    if primary_ctas > 1 {
+        warnings.push(format!(
+            "{primary_ctas} actions principales concurrentes en P1 (max recommandé : 1)."
+        ));
+    }
+    if object_count > 15 {
+        warnings.push(format!(
+            "{object_count} objets liés : déporter les données annexes dans des onglets ou un tiroir."
+        ));
+    }
+    if outgoing_business_edges > 6 {
+        warnings.push(format!(
+            "{outgoing_business_edges} sorties métier : hiérarchiser le parcours principal."
+        ));
+    }
+    if divergent_personas > 0 {
+        warnings.push(format!(
+            "{divergent_personas} persona(s) voient une version restreinte ou bloquée de la page."
+        ));
+    }
+
+    PageCognitiveBudget {
+        score,
+        level,
+        p1_blocks,
+        p1_max: P1_MAX_BLOCKS,
+        primary_ctas,
+        object_count,
+        outgoing_business_edges,
+        divergent_personas,
+        warnings,
+    }
+}
+
+fn compute_unrepresented(
+    existing_blocks: &[WireframeBlock],
+    linked_rules: &[&BusinessRule],
+    outgoing_pairs: &[(SurfaceId, String)],
+) -> (Vec<String>, Vec<String>) {
+    let represented_refs: BTreeSet<&EntityId> = existing_blocks
+        .iter()
+        .flat_map(|b| b.graph_refs.iter())
+        .collect();
+    let represented_targets: BTreeSet<&SurfaceId> = existing_blocks
+        .iter()
+        .filter_map(|b| b.target_surface_id.as_ref())
+        .collect();
+
+    let unrepresented_rules = linked_rules
+        .iter()
+        .filter(|rule| !represented_refs.contains(&EntityId::from(rule.id.clone())))
+        .map(|rule| format!("{} — {}", rule.code, rule.title))
+        .collect();
+
+    let unrepresented_outgoing = outgoing_pairs
+        .iter()
+        .filter(|(target_id, _)| !represented_targets.contains(target_id))
+        .take(MAX_IO_CONTEXT_ITEMS)
+        .map(|(_, label)| label.clone())
+        .collect();
+
+    (unrepresented_rules, unrepresented_outgoing)
+}
+
+fn build_grill_questions(
+    surface: &Surface,
+    archetype: SurfaceArchetype,
+    budget: &PageCognitiveBudget,
+    linked_rules: &[&BusinessRule],
+) -> Vec<PageGrillQuestion> {
+    let mut questions = Vec::new();
+    let must_count = linked_rules
+        .iter()
+        .filter(|r| r.severity == RuleSeverity::Must)
+        .count();
+
+    if budget.object_count > 15 {
+        questions.push(PageGrillQuestion {
+            id: "ia-density".to_owned(),
+            category: "density".to_owned(),
+            question: "Quels sont les 3 champs ou indicateurs absolument nécessaires au-dessus de la ligne de flottaison (P1) ?".to_owned(),
+            context: format!("{} objets métier sont liés à `{}`.", budget.object_count, surface.title),
+        });
+    }
+
+    if surface.states.empty == StateCoverage::Missing
+        || surface.states.loading == StateCoverage::Missing
+    {
+        questions.push(PageGrillQuestion {
+            id: "ia-states".to_owned(),
+            category: "states".to_owned(),
+            question: "Que doit voir l'utilisateur en cas de liste vide ou de chargement lent (4G / mobile) ?".to_owned(),
+            context: "Les états `empty` et/ou `loading` ne sont pas encore couverts.".to_owned(),
+        });
+    }
+
+    if budget.outgoing_business_edges == 0 {
+        questions.push(PageGrillQuestion {
+            id: "ia-flow".to_owned(),
+            category: "flow".to_owned(),
+            question: "Quelle est la prochaine action naturelle de l'utilisateur après cette page (rebond métier) ?".to_owned(),
+            context: "Aucune arête métier sortante n'est déclarée.".to_owned(),
+        });
+    }
+
+    if budget.divergent_personas > 0 {
+        questions.push(PageGrillQuestion {
+            id: "ia-personas".to_owned(),
+            category: "personas".to_owned(),
+            question: "Les rôles restreints ont-ils besoin d'une vue dédiée simplifiée ou d'un bandeau lecture seule explicite ?".to_owned(),
+            context: format!("{} persona(s) présentent un écart de visibilité.", budget.divergent_personas),
+        });
+    }
+
+    if must_count > 0 {
+        questions.push(PageGrillQuestion {
+            id: "ia-rules".to_owned(),
+            category: "rules".to_owned(),
+            question: "À quel moment exact les garde-fous critiques doivent-ils apparaître avant validation ?".to_owned(),
+            context: format!("{must_count} règle(s) MUST s'appliquent à cette surface."),
+        });
+    }
+
+    if questions.len() < 3 {
+        let (id, question) = archetype_grill_fallback(archetype);
+        questions.push(PageGrillQuestion {
+            id: id.to_owned(),
+            category: "archetype".to_owned(),
+            question: question.to_owned(),
+            context: format!("Archétype inféré : {archetype:?}."),
+        });
+    }
+    if questions.len() < 3 {
+        questions.push(PageGrillQuestion {
+            id: "ia-cta".to_owned(),
+            category: "hierarchy".to_owned(),
+            question: "Si un seul bouton devait rester visible en P1, lequel garder ?".to_owned(),
+            context: format!(
+                "{} action(s) principale(s) détectée(s).",
+                budget.primary_ctas
+            ),
+        });
+    }
+    if questions.len() < 3 {
+        questions.push(PageGrillQuestion {
+            id: "ia-progressive".to_owned(),
+            category: "disclosure".to_owned(),
+            question:
+                "Quels détails peuvent être déplacés dans un tiroir P3 ou un onglet secondaire ?"
+                    .to_owned(),
+            context: format!(
+                "Budget cognitif actuel : {} ({}/100).",
+                budget.level, budget.score
+            ),
+        });
+    }
+
+    questions.truncate(MAX_GRILL_QUESTIONS);
+    questions
+}
+
+const fn archetype_grill_fallback(archetype: SurfaceArchetype) -> (&'static str, &'static str) {
+    match archetype {
+        SurfaceArchetype::Dashboard => (
+            "ia-arch-dashboard",
+            "Quel KPI unique décide si la journée ou la file est sous contrôle ?",
+        ),
+        SurfaceArchetype::Editor => (
+            "ia-arch-editor",
+            "Comment l'utilisateur récupère-t-il son brouillon s'il quitte l'écran avant de sauvegarder ?",
+        ),
+        SurfaceArchetype::ConfirmModal => (
+            "ia-arch-modal",
+            "L'impact irréversible de la confirmation est-il chiffré et lisible en moins de 3 secondes ?",
+        ),
+        SurfaceArchetype::Settings => (
+            "ia-arch-settings",
+            "Quels réglages nécessitent une confirmation ou un redémarrage explicite ?",
+        ),
+        SurfaceArchetype::BulkList => (
+            "ia-arch-list",
+            "Quel filtre par défaut évite à l'utilisateur de parcourir des lignes déjà traitées ?",
+        ),
+    }
+}

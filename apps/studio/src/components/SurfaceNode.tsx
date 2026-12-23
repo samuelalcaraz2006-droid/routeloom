@@ -1,6 +1,6 @@
 import { Handle, Position, useStore, type NodeProps } from "@xyflow/react";
 import { ChevronDown, ChevronUp } from "lucide-react";
-import type { StateCoverage, Surface, SurfaceStateKey } from "../generated";
+import type { PersonaAccessLevel, StateCoverage, Surface, SurfaceStateKey } from "../generated";
 import { Chip, type Tone } from "./ui";
 
 export const SURFACE_STATES: SurfaceStateKey[] = [
@@ -24,9 +24,21 @@ export interface SurfaceNodeData extends Record<string, unknown> {
   isStale: boolean;
   isImpacted: boolean;
   isExpanded: boolean;
+  personaAccess?: PersonaAccessLevel | null;
+  walkthroughState?: "active" | "visited" | "dimmed" | null;
+  walkthroughStepLabel?: string | null;
   onToggleExpand: (id: string) => void;
   onSelect: (id: string) => void;
 }
+
+const PERSONA_ACCESS_BADGE: Record<
+  Exclude<PersonaAccessLevel, "allowed">,
+  { label: string; tone: Tone }
+> = {
+  restricted: { label: "Limité", tone: "info" },
+  paid: { label: "Payant", tone: "brand" },
+  blocked: { label: "Bloqué", tone: "danger" },
+};
 
 function stateDotColor(coverage: StateCoverage): string {
   switch (coverage) {
@@ -73,35 +85,63 @@ function fidelityTone(surface: Surface): Tone {
 export function SurfaceNode({ data, selected }: NodeProps) {
   const nodeData = data as SurfaceNodeData;
   const zoom = useStore((s) => s.transform[2]);
-  const { surface, isStale, isImpacted, isExpanded, onToggleExpand, onSelect } = nodeData;
+  const {
+    surface,
+    isStale,
+    isImpacted,
+    isExpanded,
+    personaAccess,
+    walkthroughState,
+    walkthroughStepLabel,
+    onToggleExpand,
+    onSelect,
+  } = nodeData;
 
   const mode: "macro" | "atelier" | "focus" =
     isExpanded || zoom > 1.1 ? "focus" : zoom <= 0.5 ? "macro" : "atelier";
 
   const highlighted = isStale || isImpacted;
-  const borderColor = highlighted
-    ? "var(--p-warning-600)"
-    : selected
-      ? "var(--p-brand-500)"
-      : "var(--outline-med)";
+  const isWalkthroughActive = walkthroughState === "active";
+  const isBlockedByLens = personaAccess === "blocked";
+  const borderColor = isWalkthroughActive
+    ? "var(--p-brand-500)"
+    : isBlockedByLens
+      ? "var(--danger-border)"
+      : highlighted
+        ? "var(--p-warning-600)"
+        : selected
+          ? "var(--p-brand-500)"
+          : "var(--outline-med)";
 
-  const shadow = highlighted
-    ? "var(--ring-warning), var(--shadow-e2)"
-    : selected
-      ? "var(--ring-primary), var(--shadow-e3)"
-      : "var(--shadow-e2)";
+  const shadow = isWalkthroughActive
+    ? "var(--ring-primary), var(--shadow-e3)"
+    : highlighted
+      ? "var(--ring-warning), var(--shadow-e2)"
+      : selected
+        ? "var(--ring-primary), var(--shadow-e3)"
+        : "var(--shadow-e2)";
+
+  const opacity =
+    walkthroughState === "dimmed"
+      ? 0.48
+      : isBlockedByLens && !isWalkthroughActive
+        ? 0.68
+        : 1;
 
   return (
     <div
       data-surface-id={surface.id}
       data-zoom-mode={mode}
+      data-persona-access={personaAccess ?? undefined}
+      data-walkthrough-state={walkthroughState ?? undefined}
       onClick={() => onSelect(surface.id)}
-      className="relative min-w-56 max-w-68 rounded-[14px] border px-3.5 py-3 text-left"
+      className="relative min-w-56 max-w-68 rounded-[14px] border px-3.5 py-3 text-left transition-opacity duration-200"
       style={{
         backgroundColor: surface.status === "ghost" ? "var(--surface-s1)" : "var(--surface-s0)",
         borderColor,
         borderStyle: surface.status === "ghost" ? "dashed" : "solid",
         boxShadow: shadow,
+        opacity,
       }}
     >
       {/* Target handle */}
@@ -154,6 +194,28 @@ export function SurfaceNode({ data, selected }: NodeProps) {
             >
               {surface.code_binding.route_pattern}
             </code>
+          )}
+
+          {(surface.zone?.trim() ||
+            surface.external_entry ||
+            (surface.kind === "off_app" && surface.channel === "email")) && (
+            <div className="flex flex-wrap items-center gap-1">
+              {surface.zone?.trim() && (
+                <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+                  {surface.zone.trim()}
+                </Chip>
+              )}
+              {surface.external_entry && (
+                <Chip tone="info" dot className="px-1.5 py-0 text-[10px]">
+                  Entrée externe
+                </Chip>
+              )}
+              {surface.kind === "off_app" && surface.channel === "email" && (
+                <Chip tone="brand" className="px-1.5 py-0 text-[10px]">
+                  Email
+                </Chip>
+              )}
+            </div>
           )}
 
           {mode === "atelier" ? (
@@ -224,6 +286,28 @@ export function SurfaceNode({ data, selected }: NodeProps) {
               {isImpacted ? "Impact Blast Radius" : "À réconcilier"}
             </Chip>
           )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {walkthroughStepLabel && (
+              <Chip tone="brand" dot className="tabular-nums px-2 py-0.5 text-[10px]">
+                {walkthroughStepLabel}
+              </Chip>
+            )}
+            {personaAccess && personaAccess !== "allowed" && (
+              <Chip
+                tone={PERSONA_ACCESS_BADGE[personaAccess].tone}
+                dot
+                className="px-2 py-0.5 text-[10px]"
+              >
+                {PERSONA_ACCESS_BADGE[personaAccess].label}
+              </Chip>
+            )}
+            {(surface.wireframe?.blocks.length ?? 0) > 0 && (
+              <Chip tone="neutral" mono className="tabular-nums px-1.5 py-0 text-[10px]">
+                {surface.wireframe?.blocks.length} bloc
+                {(surface.wireframe?.blocks.length ?? 0) > 1 ? "s" : ""}
+              </Chip>
+            )}
+          </div>
         </div>
       )}
 

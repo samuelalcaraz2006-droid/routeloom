@@ -1,7 +1,15 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use chrono::{TimeZone, Utc};
+use routeloom_model::{
+    BusinessRule, DomainObject, ErrorCost, Fidelity, ObjectField, ObjectId, Persona,
+    PersonaAccessLevel, PersonaId, RevHash, RlsPermissions, RuleId, RuleSeverity, Surface,
+    SurfaceId, SurfaceKind, SurfaceStates, SurfaceStatus, TechComfort, UsageFrequency,
+};
+use routeloom_store::RepoStore;
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -75,7 +83,7 @@ fn vertical_slice_init_scan_apply_idempotent_check_and_packs() {
     // 3. Apply scan persists 13 surfaces and wires real navigation edges.
     let applied = run_json(temp.path(), &["scan", "--apply", "--json"]);
     assert_eq!(applied["applied"], true);
-    assert_eq!(applied["apply_summary"]["created"], 13);
+    assert_eq!(applied["apply_summary"]["surfaces_created"], 13);
     assert!(
         applied["apply_summary"]["edges_wired"]
             .as_u64()
@@ -89,9 +97,10 @@ fn vertical_slice_init_scan_apply_idempotent_check_and_packs() {
 
     // 4. Second `--apply` is completely idempotent (0 created, 0 updated, 0 duplicates).
     let second = run_json(temp.path(), &["scan", "--apply", "--json"]);
-    assert_eq!(second["apply_summary"]["created"], 0);
-    assert_eq!(second["apply_summary"]["updated"], 0);
+    assert_eq!(second["apply_summary"]["surfaces_created"], 0);
+    assert_eq!(second["apply_summary"]["surfaces_updated"], 0);
     assert_eq!(second["apply_summary"]["edges_wired"], 0);
+    assert_eq!(second["apply_summary"]["layout_placed"], 0);
     assert_eq!(
         count_toml_files(&temp.path().join(".routeloom/surfaces")),
         13
@@ -138,6 +147,13 @@ fn vertical_slice_init_scan_apply_idempotent_check_and_packs() {
     assert_eq!(entity["kind"], "surface");
     assert_eq!(entity["id"], quotes_id);
     assert_eq!(entity["untrusted"], false);
+
+    // 9. `pack page-ia` returns compact intra-page IA pack within budget.
+    let page_ia = run_json(temp.path(), &["pack", "page-ia", quotes_id, "--json"]);
+    assert_eq!(page_ia["surface_id"], quotes_id);
+    assert!(page_ia["estimated_tokens"].as_u64().expect("tokens") <= 2500);
+    assert!(page_ia["inferred_archetype"].is_string());
+    assert!(page_ia["cognitive_budget"].is_object());
 }
 
 #[test]
@@ -188,7 +204,7 @@ fn cli_mcp_stdio_and_proposal_stage_work_end_to_end() {
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "routeloom-mcp");
     assert_eq!(
         lines[1]["result"]["tools"].as_array().expect("tools").len(),
-        5
+        7
     );
 
     // Emit a proposal in Propose mode, then stage it via `routeloom proposal stage --all`.
@@ -214,4 +230,186 @@ fn cli_mcp_stdio_and_proposal_stage_work_end_to_end() {
 
     let staged = run_json(temp.path(), &["proposal", "stage", "--all", "--json"]);
     assert_eq!(staged["staged"].as_array().expect("staged").len(), 1);
+}
+
+fn seed_security_cli_fixture(root: &Path) {
+    let store = RepoStore::new(root);
+    let ts = Utc.with_ymd_and_hms(2026, 12, 23, 12, 0, 0).unwrap();
+
+    let mut surf = Surface {
+        id: "surf_01j9srf0000000000000000081"
+            .parse::<SurfaceId>()
+            .unwrap(),
+        title: "Quotes".to_owned(),
+        summary: "Liste et édition des devis".to_owned(),
+        kind: SurfaceKind::Page,
+        channel: None,
+        fidelity: Fidelity::LiveMockup,
+        status: SurfaceStatus::Existing,
+        archetype: None,
+        zone: None,
+        external_entry: false,
+        object_refs: Vec::new(),
+        code_binding: None,
+        states: SurfaceStates::default(),
+        edges: Vec::new(),
+        wireframe: None,
+        validated_refs: BTreeMap::new(),
+        created_at: ts,
+        updated_at: ts,
+        rev_hash: "00000000".parse::<RevHash>().unwrap(),
+    };
+    store.save_surface(&mut surf).expect("save surface");
+
+    let mut guest = Persona {
+        id: "pers_01j9prs0000000000000000081"
+            .parse::<PersonaId>()
+            .unwrap(),
+        name: "Invité".to_owned(),
+        role: "guest".to_owned(),
+        plan: "free".to_owned(),
+        context: String::new(),
+        frequency: UsageFrequency::Occasional,
+        tech_comfort: TechComfort::Low,
+        error_cost: ErrorCost::Low,
+        created_at: ts,
+        updated_at: ts,
+        rev_hash: "00000000".parse::<RevHash>().unwrap(),
+        surface_access: BTreeMap::from([(surf.id.clone(), PersonaAccessLevel::Allowed)]),
+        validated_refs: BTreeMap::new(),
+    };
+    store.save_persona(&mut guest).expect("save persona");
+
+    let mut quote_obj = DomainObject {
+        id: "obj_01j90bj0000000000000000081"
+            .parse::<ObjectId>()
+            .unwrap(),
+        name: "Quote".to_owned(),
+        description: "Devis".to_owned(),
+        table_name: None,
+        rls_enabled: None,
+        created_at: ts,
+        updated_at: ts,
+        rev_hash: "00000000".parse::<RevHash>().unwrap(),
+        endpoints: vec!["GET /api/quotes".to_owned()],
+        fields: vec![ObjectField {
+            name: "amount".to_owned(),
+            field_type: "i64".to_owned(),
+            required: true,
+            notes: String::new(),
+        }],
+        raw_policies: Vec::new(),
+        rls_matrix: BTreeMap::from([(
+            guest.id,
+            RlsPermissions {
+                read: false,
+                create: false,
+                update: false,
+                delete: false,
+            },
+        )]),
+        validated_refs: BTreeMap::new(),
+    };
+    store.save_object(&mut quote_obj).expect("save object");
+
+    let mut rule = BusinessRule {
+        id: "rm_01j9rm00000000000000000081".parse::<RuleId>().unwrap(),
+        code: "RM-001".to_owned(),
+        title: "Accès devis".to_owned(),
+        statement: "Vérifier RLS sur Quote.".to_owned(),
+        severity: RuleSeverity::Must,
+        object_id: Some(quote_obj.id),
+        created_at: ts,
+        updated_at: ts,
+        rev_hash: "00000000".parse::<RevHash>().unwrap(),
+        surface_ids: vec![surf.id],
+        validated_refs: BTreeMap::new(),
+    };
+    store.save_rule(&mut rule).expect("save rule");
+}
+
+#[test]
+fn cli_check_security_sarif_and_compile_out_dir_and_stdout() {
+    let temp = TempDir::new().expect("tempdir");
+    let _ = run_json(temp.path(), &["init", "--name", "demo-saas", "--json"]);
+    seed_security_cli_fixture(temp.path());
+
+    // 1. `check --scope security --format sarif` emits valid SARIF 2.1.0 with `rls_ui_asymmetry`.
+    let sarif = run_json(
+        temp.path(),
+        &["check", "--scope", "security", "--format", "sarif"],
+    );
+    assert_eq!(sarif["version"], "2.1.0");
+    assert_eq!(
+        sarif["$schema"],
+        "https://json.schemastore.org/sarif-2.1.0.json"
+    );
+    let results = sarif["runs"][0]["results"]
+        .as_array()
+        .expect("sarif results");
+    assert!(results
+        .iter()
+        .any(|r| r["ruleId"] == "rls_ui_asymmetry" && r["level"] == "warning"));
+
+    // 2. `--format json` matches `--json` backward-compat structure.
+    let check_fmt_json = run_json(
+        temp.path(),
+        &["check", "--scope", "security", "--format", "json"],
+    );
+    assert_eq!(check_fmt_json["report"]["warning_count"], 1);
+
+    // 3. `compile --out-dir <dir> --format all` writes SPEC.md, ROADMAP.md, linear-backlog.json.
+    let out_dir = temp.path().join("compiled-out");
+    let out_arg = out_dir.to_string_lossy().into_owned();
+    let compile_disk = Command::new(bin())
+        .arg("--root")
+        .arg(temp.path())
+        .args(["compile", "--out-dir", &out_arg, "--format", "all"])
+        .output()
+        .expect("run compile out-dir");
+    assert!(
+        compile_disk.status.success(),
+        "compile --out-dir failed: {}",
+        String::from_utf8_lossy(&compile_disk.stderr)
+    );
+    let spec_md = fs::read_to_string(out_dir.join("SPEC.md")).expect("read SPEC.md");
+    let roadmap_md = fs::read_to_string(out_dir.join("ROADMAP.md")).expect("read ROADMAP.md");
+    let linear_raw =
+        fs::read_to_string(out_dir.join("linear-backlog.json")).expect("read linear-backlog.json");
+    assert!(spec_md.contains("RM-001"));
+    assert!(roadmap_md.contains("Jalon 1"));
+    let linear_json: Value = serde_json::from_str(&linear_raw).expect("valid linear json");
+    assert_eq!(linear_json["provider"], "linear");
+    assert!(linear_json["issues"].as_array().expect("issues").len() >= 3);
+
+    // 4. `compile --format linear-json` and `--format markdown` print directly to stdout.
+    let linear_stdout = run_json(temp.path(), &["compile", "--format", "linear-json"]);
+    assert_eq!(linear_stdout["project"], "demo-saas");
+
+    let md_stdout = Command::new(bin())
+        .arg("--root")
+        .arg(temp.path())
+        .args(["compile", "--format", "markdown"])
+        .output()
+        .expect("run compile markdown");
+    assert!(md_stdout.status.success());
+    let md_text = String::from_utf8(md_stdout.stdout).expect("utf8 markdown");
+    assert!(md_text.contains("Spécification Produit"));
+    assert!(md_text.contains("Backlog de tickets"));
+
+    // 5. `pack ingestion` emits compact onboarding JSON within budget.
+    let ingestion = run_json(temp.path(), &["pack", "ingestion", "--json"]);
+    assert!(ingestion["estimated_tokens"].as_u64().expect("tokens") <= 3000);
+    assert_eq!(ingestion["total_objects"], 1);
+
+    // 6. `compile --only-gaps --format linear-json` succeeds and omits already-protected objects.
+    let gaps_json = run_json(
+        temp.path(),
+        &["compile", "--only-gaps", "--format", "linear-json"],
+    );
+    assert_eq!(gaps_json["project"], "demo-saas");
+    assert!(
+        gaps_json["issues"].as_array().expect("issues").len()
+            <= linear_json["issues"].as_array().expect("issues").len()
+    );
 }

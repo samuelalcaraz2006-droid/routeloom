@@ -1,11 +1,16 @@
+use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::decision::DecisionStatus;
 use crate::hash::StaleStatus;
-use crate::ids::{DecisionId, EntityId, ProposalId, SurfaceId};
-use crate::surface::{Fidelity, SurfaceStateKey, SurfaceStatus};
+use crate::ids::{
+    DecisionId, EntityId, ObjectId, PersonaId, ProposalId, RuleId, ScenarioId, SurfaceId,
+};
+use crate::persona::PersonaAccessLevel;
+use crate::rule::RuleSeverity;
+use crate::surface::{Fidelity, SurfaceArchetype, SurfaceStateKey, SurfaceStatus, WireframeBlock};
 
 /// Entry for a Surface in the N1 macro context pack.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
@@ -31,11 +36,60 @@ pub struct MacroDecisionEntry {
     pub stale: bool,
 }
 
+/// Entry for a Persona in the N1 macro context pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct MacroPersonaEntry {
+    pub id: PersonaId,
+    pub name: String,
+    pub role: String,
+    pub plan: String,
+}
+
+/// Entry for a usage Scenario in the N1 macro context pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct MacroScenarioEntry {
+    pub id: ScenarioId,
+    pub code: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub persona_id: Option<PersonaId>,
+    pub step_count: usize,
+    pub stale: bool,
+}
+
+/// Entry for a `BusinessRule` (`RM-XXX`) in the N1 macro context pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct MacroRuleEntry {
+    pub id: RuleId,
+    pub code: String,
+    pub title: String,
+    pub severity: RuleSeverity,
+    pub stale: bool,
+}
+
+/// Entry for a `DomainObject` in the N1 macro context pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct MacroObjectEntry {
+    pub id: ObjectId,
+    pub name: String,
+    pub rls_persona_count: usize,
+    pub stale: bool,
+}
+
 /// Level-1 ultra-light macro index pack (`<= 2 000` tokens target).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct MacroIndexPack {
     pub surfaces: Vec<MacroSurfaceEntry>,
     pub active_decisions: Vec<MacroDecisionEntry>,
+    #[serde(default)]
+    pub personas: Vec<MacroPersonaEntry>,
+    #[serde(default)]
+    pub scenarios: Vec<MacroScenarioEntry>,
+    #[serde(default)]
+    pub rules: Vec<MacroRuleEntry>,
+    #[serde(default)]
+    pub objects: Vec<MacroObjectEntry>,
     pub stale_count: usize,
     pub missing_ref_count: usize,
     pub estimated_tokens: usize,
@@ -106,6 +160,17 @@ pub enum DiagnosticCode {
     DeadEndSurface,
     OrphanSurface,
     MissingState,
+    ScenarioEmpty,
+    ScenarioBlockedStep,
+    ScenarioMissingStepState,
+    ScenarioBrokenTransition,
+    RlsUiAsymmetry,
+    RuleUnbound,
+    ObjectMissingRls,
+    StaleTrackerTicket,
+    SurfaceCognitiveOverload,
+    WireframeUnrepresentedRule,
+    WireframeOrphanBlock,
 }
 
 /// Single diagnostic entry emitted by `routeloom check` or MCP `read_diagnostics`.
@@ -141,4 +206,111 @@ pub enum DaemonEvent {
     ProposalAdded { seq: u64, proposal_id: ProposalId },
     ProposalUpdated { seq: u64, proposal_id: ProposalId },
     ScanCompleted { seq: u64, discovered_count: usize },
+}
+
+/// Layered engineering or product ticket synthesized by the deterministic compiler.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct GeneratedTicket {
+    pub code: String,
+    pub title: String,
+    pub description: String,
+    pub layer: String,
+    pub priority: String,
+    pub entity_ids: Vec<EntityId>,
+    pub labels: Vec<String>,
+}
+
+/// Deterministic offline bundle compiled from the semantic product graph.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct CompiledBundle {
+    pub project_name: String,
+    pub generated_at: DateTime<Utc>,
+    pub spec_markdown: String,
+    pub roadmap_markdown: String,
+    pub tickets: Vec<GeneratedTicket>,
+    pub diagnostic_summary: DiagnosticReport,
+}
+
+/// Information-architecture importance tier for a `DomainObject` on a given Surface.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema, TS,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PageObjectRole {
+    Pivot,
+    Satellite,
+    Technical,
+}
+
+/// Ranked domain object linked to a Surface for intra-page information architecture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct PageObjectRanking {
+    pub object_id: ObjectId,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub table_name: Option<String>,
+    pub role: PageObjectRole,
+    pub field_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rls_enabled: Option<bool>,
+    pub score: i32,
+    pub reason: String,
+}
+
+/// Cognitive load budget summary for a Surface wireframe.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct PageCognitiveBudget {
+    pub score: usize,
+    pub level: String,
+    pub p1_blocks: usize,
+    pub p1_max: usize,
+    pub primary_ctas: usize,
+    pub object_count: usize,
+    pub outgoing_business_edges: usize,
+    pub divergent_personas: usize,
+    pub warnings: Vec<String>,
+}
+
+/// Simulated visibility summary of a Surface's blocks for a single Persona.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct PagePersonaPreview {
+    pub persona_id: PersonaId,
+    pub persona_name: String,
+    pub role: String,
+    pub ui_access: PersonaAccessLevel,
+    pub visible_blocks: usize,
+    pub read_only_blocks: usize,
+    pub hidden_blocks: usize,
+    pub hidden_reasons: Vec<String>,
+}
+
+/// Targeted ergonomic / IA question derived from the graph for a specific Surface.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct PageGrillQuestion {
+    pub id: String,
+    pub category: String,
+    pub question: String,
+    pub context: String,
+}
+
+/// Graph-driven intra-page information architecture blueprint (`P1 / P2 / P3`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct PageIaBlueprint {
+    pub surface_id: SurfaceId,
+    pub surface_title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub route_pattern: Option<String>,
+    pub inferred_archetype: SurfaceArchetype,
+    pub incoming_context: Vec<String>,
+    pub outgoing_targets: Vec<String>,
+    pub ranked_objects: Vec<PageObjectRanking>,
+    pub cognitive_budget: PageCognitiveBudget,
+    pub proposed_blocks: Vec<WireframeBlock>,
+    pub persona_previews: Vec<PagePersonaPreview>,
+    pub grill_questions: Vec<PageGrillQuestion>,
+    pub unrepresented_rules: Vec<String>,
+    pub unrepresented_outgoing: Vec<String>,
 }

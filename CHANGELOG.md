@@ -6,6 +6,62 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce pr
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
+Deuxième version **stable** (`main`, canal `stable`) de RouteLoom — regroupant le **MVP fonctionnel complet**, le **Moteur d'ingestion fidèle (4 lots)** et l'**Atelier Page IA (`P1 / P2 / P3`)**.
+
+### Summary
+
+- **Design, parcours & sécurité live** : Matrice des trous V1, Wireframe sémantique 10 blocs & split loopback, proxy d'authentification `*.localhost` chiffré AEAD (`ChaCha20Poly1305`) avec simulateur 4 états, Personas/Lentille Canvas, Scénarios d'usage & Walkthrough `W` pas-à-pas.
+- **Gouvernance métier & compilation produit** : Règles métier `RM-XXX`, Objets métier & matrice RLS, Passe Sécurité Fonctionnelle (`rls_ui_asymmetry`, `object_missing_rls`, `rule_unbound`, `stale_tracker_ticket`), export CI SARIF 2.1.0, compilateur `SPEC.md` / `ROADMAP.md` / backlog JSON Linear (`--only-gaps` par zone).
+- **Moteur d'ingestion fidèle (`routeloom-scanner-nextjs`, `routeloom-scanner-sql`)** : zones auto-détectées + masquage navigation globale (`navigation_chrome`), détection AST réelle des états & `middleware.ts`, parser SQL chronologique pur Rust avec support des boucles PL/pgSQL `DO $$ FOREACH`, extracteur de rôles TypeScript (`persona_draft`), API routes, Server Actions, surfaces `off-app/email` et Pack d'ingestion MCP (`≤ 3 000` tokens).
+- **Page IA & performance à grande échelle** : classement **`Pivot` / `Satellite` / `Technical`**, pré-composition **`P1 / P2 / P3`**, jauge **Budget Cognitif**, **Lentille Persona intra-wireframe**, **questions Grill-me** ciblées, Pack Page IA MCP (`read_page_ia_pack`), `UpdateWireframe` en quarantaine et pagination complète de l'UI Studio (`Règles`, `Specs`, `Diagnostics`, `Tickets`).
+
+### Added
+
+- **Page IA & Organisateur d'information intra-page V0.7 (`routeloom-model`, `routeloom-graph`, `routeloom-mcp`, `routeloom-server`, `routeloom-cli`, `apps/studio`)** :
+  - `WireframeBlock` enrichi (`placement`, `target_surface_id`, `graph_refs`, `hidden_for_personas`), `ProposalKind::WireframeProposal` / `ProposalPatch::UpdateWireframe` (avec promotion `Intention → Wireframe`), et schéma JSON `page-ia-blueprint.schema.json`.
+  - Moteur déterministe `analyze_page_ia` classant les objets liés en **`Pivot` / `Satellite` / `Technical`**, pré-composant un squelette **`P1 / P2 / P3`** (budget `P1 ≤ 3` blocs, `≤ 1` CTA primaire), calculant le **Budget Cognitif** (`Calme` / `Dense` / `Surchargé`), les aperçus par Persona (`visible` / `lecture seule` / `masqué`), et des **questions Grill-me** ciblées par archétype.
+  - Nouveaux diagnostics d'ergonomie intra-page (`surface_cognitive_overload`, `wireframe_unrepresented_rule`, `wireframe_orphan_block`).
+  - Pack Page IA compact (`≤ 2 500` tokens) exposé en MCP (`read_page_ia_pack`), HTTP (`GET /api/surfaces/{id}/page-ia`, `GET /api/packs/page-ia/{id}`), CLI (`routeloom pack page-ia <surface_id> --json`) et dans le Studio (**Atelier Wireframe** : bandeau Budget Cognitif, **Composer depuis le graphe**, **Lentille Persona intra-wireframe**, panneau **Objets classés & Grill-me**, prévisualisation `wireframe_proposal`).
+- **Support PL/pgSQL `DO $$ FOREACH ... IN ARRAY ... LOOP` (`routeloom-scanner-sql`)** : dépliage générique des boucles dynamiques `EXECUTE format(...)` pour `ENABLE/DISABLE ROW LEVEL SECURITY` et `CREATE POLICY` afin d'éliminer les faux négatifs `RLS désactivée`.
+
+### Changed
+
+- **Signal propre & performance V0.6.3 (`routeloom-graph`, `apps/studio`)** :
+  - Réduction des fausses alertes `rls_ui_asymmetry` sur `via direct object_refs` pour les Personas dont l'accès UI n'est pas encore configuré explicitement ; regroupement des tickets `tests` `rls_ui_asymmetry` par Surface dans `compiler.rs`.
+  - Pagination de la sidebar **Objets métier** (`30` lignes) et recherche/limite `20` surfaces dans `RuleEditor` (`RulesRlsView.tsx`).
+  - Pagination des **Diagnostics** (`25`), **Tickets** (`30`) et du bandeau **Passe Sécurité Fonctionnelle** (`10`).
+
+- **Moteur d'ingestion fidèle V0.6 — Lot 1 : Frontend, zones & navigation globale (`routeloom-scanner-nextjs`, `routeloom-graph`, `routeloom-server`, `apps/studio`)** :
+  - Zones automatiques depuis les *Route Groups* Next.js (`extract_zone`), auto-layout déterministe groupé par zone dans `.routeloom/canvas/layout.toml` (préservant les nœuds déplacés manuellement), pills de filtre par zone et badges `zone` / `Entrée externe` / `Email` sur les cartes Canvas.
+  - Distinction `EdgeKind::NavigationChrome` (liens de `layout.*` et composants de navigation partagée) vs `EdgeKind::Navigation` métier, avec toggle **« Masquer nav globale »** (activé par défaut au-delà de 25 liens chrome).
+  - Détection AST réelle des états & auth : `middleware.{ts,tsx,js,mjs}` / `proxy.{ts,js}` (`MiddlewareAuthInfo`), redirections auth élargies, `<Suspense>`/`Skeleton`/`isLoading`, branches d'état vide (`Empty`/`length === 0`/`isEmpty`), qualification `StateCoverage::Na` sur les pages statiques publiques et d'auth, suppression des faux `OrphanSurface` sur les entrées externes (`[token]`, `[sig]`, `confirm`, `oauth`) et surfaces `off_app`, et titres lisibles sans répétition `Detail Detail`.
+- **Moteur d'ingestion fidèle V0.6 — Lot 2 : Scanner SQL/RLS & rôles candidats (`routeloom-scanner-sql`, `routeloom-server`, `apps/studio`)** :
+  - Nouveau crate pur Rust **lecture seule** (zéro dépendance externe SQL, zéro connexion BDD) rejouant chronologiquement les migrations `.sql` (`CREATE TABLE`, `ALTER TABLE`, `ENABLE`/`DISABLE ROW LEVEL SECURITY`, `CREATE POLICY`/`DROP POLICY`, `CREATE TYPE ... AS ENUM` / `ALTER TYPE`) et extrayant les rôles TypeScript (`oxc_parser`).
+  - Upsert des `DomainObject` (`table_name`, `rls_enabled`, `fields`, `raw_policies`), hydratation automatique de `rls_matrix` via `compute_rls_for_role` et émission de propositions en quarantaine `persona_draft` (`CreatePersona`) validables en 1 clic ou en lot (*« Tout accepter »*) dans `ProposalsDrawer`.
+- **Moteur d'ingestion fidèle V0.6 — Lot 3 : API routes, Server Actions & Surfaces email hors-app (`routeloom-scanner-nextjs`, `routeloom-graph`, `apps/studio`)** :
+  - Scan des routes `app/**/api/**/route.{ts,js}` (`endpoints` rattachés aux `DomainObject`), propagation 2-hop des `'use server'` actions vers `surface.object_refs`, détection directe d'asymétrie `rls_ui_asymmetry` via `object_refs`, et création automatique des surfaces hors-app `email://...` (`OffAppChannel::Email`, `BindingOrigin::ScannerEmail`) reliées aux routes cibles.
+  - Affichage des `Objets métier liés` cliquables dans `InspectorDrawer`.
+- **Moteur d'ingestion fidèle V0.6 — Lot 4 : Pack d'ingestion MCP & compilation delta (`routeloom-graph`, `routeloom-mcp`, `routeloom-cli`, `routeloom-server`, `apps/studio`)** :
+  - Pack d'ingestion compact (`≤ 3 000` tokens) exposé en MCP (`read_ingestion_pack`), HTTP (`GET /api/packs/ingestion`), CLI (`routeloom pack ingestion --json`) et dans le Studio (*« Copier Pack d'ingestion (Agent/MCP) »*), plus validation/application des patches `CreatePersona`, `CreateBusinessRule`, `CreateScenario`.
+  - **Compilation orientée travail restant (`--only-gaps` / `?only_gaps=true`)**, regroupement des tickets `front` du Jalon 2 par zone (`### Zone : ...` + label `zone:<zone>`), et vue lisible structurée React (sans `dangerouslySetInnerHTML`) dans `SpecsExportView`.
+
+### Changed
+
+- **Polish V0.6.1 à grande échelle (`routeloom-scanner-sql`, `routeloom-server`, `apps/studio`)** :
+  - Filtrage par mot entier (`contains_role_word` / `contains_auth_word`) dans `ts_roles.rs` et `sql_parser.rs` + suppression de l'extraction des champs `TSTypeLiteral` et `Record<string, ...>` génériques pour éliminer les faux positifs de `persona_draft`.
+  - Grille auto-layout Canvas élargie à **6 colonnes** (`CARDS_PER_ROW = 6`).
+  - Recherche rapide + filtre **`RLS−`** dans `RulesRlsView` et `SpecReadableView`, filtre **`Trous uniquement`** et pagination initiale à **25 lignes** (*« Afficher tout »*) dans `SpecReadableView`.
+
+- **Matrice des trous V1 (`apps/studio`)** : vue transversale *Surfaces × 5 états* avec KPIs de couverture `tabular-nums`, filtres (recherche, *Trous uniquement*, fidélité, archétype), progression 1-coup des cellules (`missing → draft → covered → n/a`), édition inline de la fidélité/archétype et saut direct vers le Wireframe.
+- **Wireframe sémantique & split côte à côte (`apps/studio`, `routeloom-server`)** : atelier de 10 blocs structurels typés avec squelettes par archétype, silhouettes basse fidélité, édition complète (`label`, `priority`, `intent`, `constraint`), barre de fidélité progressive, prévisualisation locale strictement **loopback** (`http://127.0.0.1:*` / `http://localhost:*`) protégée par validation client et directive CSP `frame-src 'self' http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'`, plus compteur de blocs sur les cartes Canvas et dans l'Inspecteur.
+- **Personas, Lentille Canvas, Scénarios d'usage & Walkthrough `W` (`routeloom-model`, `routeloom-store`, `routeloom-graph`, `routeloom-server`, `apps/studio`)** : stockage TOML canonique dans `.routeloom/personas/` et `.routeloom/scenarios/` (rétro-compatible V0.1), matrice d'accès par Surface (`allowed`/`restricted`/`paid`/`blocked`), Lentille Persona sur le Canvas, linter d'ergonomie `petgraph` (`scenario_empty`, `scenario_blocked_step`, `scenario_missing_step_state`, `scenario_broken_transition`), packs de contexte N1/N2/N3 étendus aux Personas/Scénarios, API REST CRUD `/api/personas` & `/api/scenarios`, onglet **Parcours** et mode **Walkthrough (`W`)** pas-à-pas à rythme humain (`←`/`→`/`Échap`).
+- **Proxy d'authentification `*.localhost` & cookie jar chiffré AEAD (`routeloom-server`, `apps/studio`)** : profils de preview isolés par sous-domaine loopback (`<profil>.localhost:<port>`), coffre-fort de session local chiffré AEAD, connexion assistée `/login`, purge de cookies en 1 clic et simulateur zéro-code à 4 états (`Normal`, `Chargement`, `Erreur 500`, `403`) directement intégré à l'atelier **Wireframe**.
+- **Règles métier `RM-XXX`, Objets/RLS & Passe Sécurité Fonctionnelle (`routeloom-model`, `routeloom-store`, `routeloom-graph`, `routeloom-server`, `apps/studio`)** : gestion CRUD des règles normatives (`must`/`should`/`info`) et des objets métier (champs typés, endpoints, matrice CRUD Personas × RLS), diagnostics automatisés (`rls_ui_asymmetry`, `object_missing_rls`, `rule_unbound`, `stale_tracker_ticket`), protection `dirty` contre les rafraîchissements SSE et raccourcis `RM-XXX` cliquables dans l'Inspecteur et la palette `⌘K`.
+- **Compilateur Specs / Roadmap / Linear & Traçabilité (`routeloom-graph`, `routeloom-server`, `apps/studio`)** : nouvel onglet **Specs & Export** compilant `SPEC.md`, `ROADMAP.md` et un backlog JSON compatible Linear hors-ligne (`dry_run: true`, téléchargement Blob local), gestion des liens de traçabilité `TrackerLink` et badge ambre *« Ticket d'évolution suggéré »* dès qu'une entité liée devient obsolète.
+- **CLI SARIF 2.1.0 & commande `compile` (`routeloom-cli`)** : export des diagnostics produit/sécurité au format SARIF 2.1.0 pour intégration CI/CD et sous-commande `compile` générant de façon déterministe le bundle produit hors-ligne.
+
 ## [0.1.0] - 2026-12-23
 
 Première version **stable** (`main`, canal `stable`) de RouteLoom — *Compilateur de Vérité Produit* Git-natif, local-first et open source (Apache-2.0).

@@ -7,9 +7,14 @@ pub mod hash;
 pub mod ids;
 pub mod layout;
 pub mod manifest;
+pub mod object;
+pub mod persona;
 pub mod proposal;
 pub mod protocol;
+pub mod rule;
+pub mod scenario;
 pub mod surface;
+pub mod tracker;
 
 use std::collections::BTreeMap;
 
@@ -19,25 +24,35 @@ use schemars::schema_for;
 pub use decision::{Decision, DecisionStatus};
 pub use error::ModelError;
 pub use hash::{compute_rev_hash, RevHash, StaleDetail, StaleReason, StaleStatus};
-pub use ids::{DecisionId, EntityId, ProjectId, ProposalId, RelativePath, SurfaceId};
+pub use ids::{
+    DecisionId, EntityId, ObjectId, PersonaId, ProjectId, ProposalId, RelativePath, RuleId,
+    ScenarioId, SurfaceId,
+};
 pub use layout::{CanvasLayout, CanvasNodeLayout};
 pub use manifest::{
-    AiConfig, Manifest, McpDefaultMode, NetworkPolicy, NextjsScannerConfig, ProjectMeta,
-    ScannersConfig, SecurityConfig, TrackersConfig,
+    AiConfig, BackendScannerConfig, Manifest, McpDefaultMode, NetworkPolicy, NextjsScannerConfig,
+    ProjectMeta, ScannersConfig, SecurityConfig, SqlScannerConfig, TrackersConfig,
 };
+pub use object::{DomainObject, ObjectField, RlsPermissions, SqlPolicySummary};
+pub use persona::{ErrorCost, Persona, PersonaAccessLevel, TechComfort, UsageFrequency};
 pub use proposal::{
     Proposal, ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
 };
 pub use protocol::{
-    BlastRadiusReport, ContextItem, ContextPriority, DaemonEvent, DiagnosticCode, DiagnosticItem,
-    DiagnosticReport, DiagnosticSeverity, EntityStatusSummary, FocusedContextPack, ImpactedNode,
-    MacroDecisionEntry, MacroIndexPack, MacroSurfaceEntry,
+    BlastRadiusReport, CompiledBundle, ContextItem, ContextPriority, DaemonEvent, DiagnosticCode,
+    DiagnosticItem, DiagnosticReport, DiagnosticSeverity, EntityStatusSummary, FocusedContextPack,
+    GeneratedTicket, ImpactedNode, MacroDecisionEntry, MacroIndexPack, MacroObjectEntry,
+    MacroPersonaEntry, MacroRuleEntry, MacroScenarioEntry, MacroSurfaceEntry, PageCognitiveBudget,
+    PageGrillQuestion, PageIaBlueprint, PageObjectRanking, PageObjectRole, PagePersonaPreview,
 };
+pub use rule::{BusinessRule, RuleSeverity};
+pub use scenario::{Scenario, ScenarioStep};
 pub use surface::{
     BindingConfidence, BindingOrigin, CodeBinding, EdgeKind, Fidelity, OffAppChannel,
     ReadingPriority, StateCoverage, Surface, SurfaceArchetype, SurfaceEdge, SurfaceKind,
     SurfaceStateKey, SurfaceStates, SurfaceStatus, WireframeBlock, WireframeSpec,
 };
+pub use tracker::{TrackerLink, TrackerLinksFile, TrackerProvider, TrackerTicketStatus};
 
 /// Current canonical schema version written to `.routeloom/manifest.toml`.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -51,10 +66,17 @@ pub fn all_json_schemas() -> BTreeMap<&'static str, RootSchema> {
         ("surface", schema_for!(Surface)),
         ("layout", schema_for!(CanvasLayout)),
         ("proposal", schema_for!(Proposal)),
+        ("persona", schema_for!(Persona)),
+        ("scenario", schema_for!(Scenario)),
+        ("rule", schema_for!(BusinessRule)),
+        ("object", schema_for!(DomainObject)),
+        ("tracker-links", schema_for!(TrackerLinksFile)),
+        ("compiled-bundle", schema_for!(CompiledBundle)),
         ("macro-index-pack", schema_for!(MacroIndexPack)),
         ("focused-context-pack", schema_for!(FocusedContextPack)),
         ("blast-radius-report", schema_for!(BlastRadiusReport)),
         ("diagnostic-report", schema_for!(DiagnosticReport)),
         ("daemon-event", schema_for!(DaemonEvent)),
+        ("page-ia-blueprint", schema_for!(PageIaBlueprint)),
     ])
 }

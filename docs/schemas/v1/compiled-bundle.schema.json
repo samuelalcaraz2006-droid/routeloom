@@ -1,0 +1,176 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CompiledBundle",
+  "description": "Deterministic offline bundle compiled from the semantic product graph.",
+  "type": "object",
+  "required": [
+    "diagnostic_summary",
+    "generated_at",
+    "project_name",
+    "roadmap_markdown",
+    "spec_markdown",
+    "tickets"
+  ],
+  "properties": {
+    "diagnostic_summary": {
+      "$ref": "#/definitions/DiagnosticReport"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "project_name": {
+      "type": "string"
+    },
+    "roadmap_markdown": {
+      "type": "string"
+    },
+    "spec_markdown": {
+      "type": "string"
+    },
+    "tickets": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/GeneratedTicket"
+      }
+    }
+  },
+  "definitions": {
+    "DiagnosticCode": {
+      "description": "Stable machine-readable diagnostic codes.",
+      "type": "string",
+      "enum": [
+        "missing_ref",
+        "decision_cycle",
+        "duplicate_code",
+        "stale_element",
+        "dead_end_surface",
+        "orphan_surface",
+        "missing_state",
+        "scenario_empty",
+        "scenario_blocked_step",
+        "scenario_missing_step_state",
+        "scenario_broken_transition",
+        "rls_ui_asymmetry",
+        "rule_unbound",
+        "object_missing_rls",
+        "stale_tracker_ticket",
+        "surface_cognitive_overload",
+        "wireframe_unrepresented_rule",
+        "wireframe_orphan_block"
+      ]
+    },
+    "DiagnosticItem": {
+      "description": "Single diagnostic entry emitted by `routeloom check` or MCP `read_diagnostics`.",
+      "type": "object",
+      "required": [
+        "code",
+        "message",
+        "severity"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/definitions/DiagnosticCode"
+        },
+        "entity_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EntityId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/definitions/DiagnosticSeverity"
+        }
+      }
+    },
+    "DiagnosticReport": {
+      "description": "Full deterministic diagnostic report.",
+      "type": "object",
+      "required": [
+        "error_count",
+        "items",
+        "warning_count"
+      ],
+      "properties": {
+        "error_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/DiagnosticItem"
+          }
+        },
+        "warning_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        }
+      }
+    },
+    "DiagnosticSeverity": {
+      "description": "Severity level for deterministic diagnostics (`routeloom check`).",
+      "type": "string",
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ]
+    },
+    "EntityId": {
+      "description": "Generic immutable identifier accepting any RouteLoom entity prefix.",
+      "type": "string"
+    },
+    "GeneratedTicket": {
+      "description": "Layered engineering or product ticket synthesized by the deterministic compiler.",
+      "type": "object",
+      "required": [
+        "code",
+        "description",
+        "entity_ids",
+        "labels",
+        "layer",
+        "priority",
+        "title"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "entity_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EntityId"
+          }
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "layer": {
+          "type": "string"
+        },
+        "priority": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -5,10 +5,15 @@ import { CanvasView } from "./components/CanvasView";
 import { CommandPalette } from "./components/CommandPalette";
 import { DecisionsView } from "./components/DecisionsView";
 import { InspectorDrawer } from "./components/InspectorDrawer";
+import { MatrixView } from "./components/MatrixView";
 import { ProposalsDrawer } from "./components/ProposalsDrawer";
+import { RulesRlsView } from "./components/RulesRlsView";
+import { ScenariosView } from "./components/ScenariosView";
+import { SpecsExportView } from "./components/SpecsExportView";
 import { TopBar } from "./components/TopBar";
 import { InfoNote } from "./components/ui";
 import { WelcomeView } from "./components/WelcomeView";
+import { WireframeStudioView } from "./components/WireframeStudioView";
 import { useTheme } from "./hooks/useTheme";
 import { useStudioStore } from "./store/useStudioStore";
 
@@ -20,6 +25,13 @@ export function App() {
   const activeTab = useStudioStore((s) => s.activeTab);
   const surfaces = useStudioStore((s) => s.surfaces);
   const decisions = useStudioStore((s) => s.decisions);
+  const personas = useStudioStore((s) => s.personas);
+  const scenarios = useStudioStore((s) => s.scenarios);
+  const rules = useStudioStore((s) => s.rules);
+  const objects = useStudioStore((s) => s.objects);
+  const walkthroughScenarioId = useStudioStore((s) => s.walkthroughScenarioId);
+  const startWalkthrough = useStudioStore((s) => s.startWalkthrough);
+  const setActiveTab = useStudioStore((s) => s.setActiveTab);
   const loading = useStudioStore((s) => s.loading);
   const error = useStudioStore((s) => s.error);
   const toast = useStudioStore((s) => s.toast);
@@ -38,11 +50,38 @@ export function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCommandPaletteOpen(!commandPaletteOpen);
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) {
+        return;
+      }
+      const target = e.target;
+      const inEditable =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        (target instanceof HTMLElement && target.isContentEditable) ||
+        (target instanceof Element && Boolean(target.closest("dialog[open]")));
+      if (!inEditable && e.key.toLowerCase() === "w" && !walkthroughScenarioId) {
+        const firstWithSteps = scenarios.find((sc) => sc.steps.length > 0);
+        if (firstWithSteps) {
+          e.preventDefault();
+          startWalkthrough(firstWithSteps.id);
+        } else {
+          setActiveTab("scenarios");
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [commandPaletteOpen, setCommandPaletteOpen]);
+  }, [
+    commandPaletteOpen,
+    setCommandPaletteOpen,
+    walkthroughScenarioId,
+    scenarios,
+    startWalkthrough,
+    setActiveTab,
+  ]);
 
   useEffect(() => {
     if (!toast) {
@@ -52,7 +91,14 @@ export function App() {
     return () => window.clearTimeout(id);
   }, [toast, setToast]);
 
-  const isEmpty = !loading && surfaces.length === 0 && decisions.length === 0;
+  const isEmpty =
+    !loading &&
+    surfaces.length === 0 &&
+    decisions.length === 0 &&
+    personas.length === 0 &&
+    scenarios.length === 0 &&
+    rules.length === 0 &&
+    objects.length === 0;
 
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--surface-s1)" }}>
@@ -76,6 +122,16 @@ export function App() {
             <WelcomeView />
           ) : activeTab === "canvas" ? (
             <CanvasView />
+          ) : activeTab === "matrix" ? (
+            <MatrixView />
+          ) : activeTab === "wireframe" ? (
+            <WireframeStudioView />
+          ) : activeTab === "scenarios" ? (
+            <ScenariosView />
+          ) : activeTab === "rules" ? (
+            <RulesRlsView />
+          ) : activeTab === "specs" ? (
+            <SpecsExportView />
           ) : (
             <DecisionsView />
           )}

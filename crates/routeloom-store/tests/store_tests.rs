@@ -6,12 +6,17 @@ use std::thread;
 
 use chrono::{TimeZone, Utc};
 use routeloom_model::{
-    BindingConfidence, BindingOrigin, CanvasLayout, CanvasNodeLayout, CodeBinding, Decision,
-    DecisionId, DecisionStatus, EntityId, Fidelity, Proposal, ProposalId, ProposalKind,
-    ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef, RelativePath, RevHash, Surface,
-    SurfaceId, SurfaceKind, SurfaceStates, SurfaceStatus,
+    BindingConfidence, BindingOrigin, BusinessRule, CanvasLayout, CanvasNodeLayout, CodeBinding,
+    Decision, DecisionId, DecisionStatus, DomainObject, EntityId, ErrorCost, Fidelity, ObjectField,
+    ObjectId, Persona, PersonaAccessLevel, PersonaId, Proposal, ProposalId, ProposalKind,
+    ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef, RelativePath, RevHash,
+    RlsPermissions, RuleId, RuleSeverity, Scenario, ScenarioId, ScenarioStep, Surface, SurfaceId,
+    SurfaceKind, SurfaceStateKey, SurfaceStates, SurfaceStatus, TechComfort, TrackerLink,
+    TrackerLinksFile, TrackerProvider, TrackerTicketStatus, UsageFrequency,
 };
-use routeloom_store::{classify_watch_path, ProposalOrigin, RepoStore, StoreError, WatchKind};
+use routeloom_store::{
+    classify_watch_path, ProposalOrigin, RepoStore, RepoWatcher, StoreError, WatchKind,
+};
 use tempfile::TempDir;
 
 fn sample_time() -> chrono::DateTime<Utc> {
@@ -56,6 +61,9 @@ fn make_surface(id: &str, title: &str, dec_ref: Option<&Decision>) -> Surface {
         fidelity: Fidelity::LiveMockup,
         status: SurfaceStatus::Existing,
         archetype: None,
+        zone: None,
+        external_entry: false,
+        object_refs: Vec::new(),
         code_binding: Some(CodeBinding {
             route_pattern: "/quotes".to_owned(),
             entry_file: "src/app/quotes/page.tsx"
@@ -108,6 +116,11 @@ fn init_creates_canonical_tree_and_refuses_double_init() {
     assert!(store.routeloom_dir().join("canvas/layout.toml").is_file());
     assert!(store.routeloom_dir().join("decisions").is_dir());
     assert!(store.routeloom_dir().join("surfaces").is_dir());
+    assert!(store.routeloom_dir().join("personas").is_dir());
+    assert!(store.routeloom_dir().join("scenarios").is_dir());
+    assert!(store.routeloom_dir().join("rules").is_dir());
+    assert!(store.routeloom_dir().join("objects").is_dir());
+    assert!(store.routeloom_dir().join("tracker").is_dir());
     assert!(store.routeloom_dir().join("staged-proposals").is_dir());
     assert!(store.routeloom_dir().join("local/proposals").is_dir());
     assert_eq!(
@@ -339,4 +352,241 @@ fn watch_classifier_filters_noise_and_routes_expected_kinds() {
         classify_watch_path(root, Path::new("/repo/.routeloom/manifest.toml")),
         Some(WatchKind::GraphChanged)
     );
+    assert_eq!(
+        classify_watch_path(root, Path::new("/repo/.routeloom/personas/pers_1.toml")),
+        Some(WatchKind::GraphChanged)
+    );
+    assert_eq!(
+        classify_watch_path(root, Path::new("/repo/.routeloom/scenarios/scen_1.toml")),
+        Some(WatchKind::GraphChanged)
+    );
+    assert_eq!(
+        classify_watch_path(root, Path::new("/repo/.routeloom/rules/rm_1.toml")),
+        Some(WatchKind::GraphChanged)
+    );
+    assert_eq!(
+        classify_watch_path(root, Path::new("/repo/.routeloom/objects/obj_1.toml")),
+        Some(WatchKind::GraphChanged)
+    );
+    assert_eq!(
+        classify_watch_path(root, Path::new("/repo/.routeloom/tracker/links.toml")),
+        Some(WatchKind::GraphChanged)
+    );
+}
+
+#[test]
+fn saves_loads_deletes_personas_and_scenarios_with_v01_backcompat() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = RepoStore::new(dir.path());
+    store.init("demo-saas", "Fixture repo").expect("init");
+
+    // Simulate a V0.1 repo lacking personas/ and scenarios/ directories.
+    fs::remove_dir_all(store.routeloom_dir().join("personas")).expect("rm personas");
+    fs::remove_dir_all(store.routeloom_dir().join("scenarios")).expect("rm scenarios");
+    let empty_snap = store.load_snapshot().expect("snapshot without dirs");
+    assert!(empty_snap.personas.is_empty());
+    assert!(empty_snap.scenarios.is_empty());
+    assert_eq!(empty_snap.parse_errors, []);
+
+    let surf_id: SurfaceId = "surf_01j9srf0000000000000000001".parse().unwrap();
+    let mut persona = Persona {
+        id: PersonaId::generate(),
+        name: "Invité".to_owned(),
+        role: "guest".to_owned(),
+        plan: "free".to_owned(),
+        context: "Découvre la plateforme".to_owned(),
+        frequency: UsageFrequency::Occasional,
+        tech_comfort: TechComfort::Low,
+        error_cost: ErrorCost::Low,
+        created_at: sample_time(),
+        updated_at: sample_time(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_access: BTreeMap::from([(surf_id.clone(), PersonaAccessLevel::Blocked)]),
+        validated_refs: BTreeMap::new(),
+    };
+    let pers_path = store.save_persona(&mut persona).expect("save persona");
+    assert!(pers_path.is_file());
+
+    let mut scenario = Scenario {
+        id: ScenarioId::generate(),
+        code: "SC-001".to_owned(),
+        title: "Découverte devis".to_owned(),
+        goal: "Tester l'accès invité".to_owned(),
+        persona_id: Some(persona.id.clone()),
+        created_at: sample_time(),
+        updated_at: sample_time(),
+        rev_hash: "00000000".parse().unwrap(),
+        steps: vec![ScenarioStep {
+            surface_id: surf_id,
+            state: SurfaceStateKey::Normal,
+            action: "Ouvrir la page".to_owned(),
+            expected_outcome: "Voir un blocage clair".to_owned(),
+            friction_note: None,
+        }],
+        validated_refs: BTreeMap::new(),
+    };
+    let scen_path = store.save_scenario(&mut scenario).expect("save scenario");
+    assert!(scen_path.is_file());
+
+    let loaded = store.load_snapshot().expect("snapshot with entities");
+    assert_eq!(loaded.parse_errors, []);
+    assert_eq!(loaded.personas.get(&persona.id), Some(&persona));
+    assert_eq!(loaded.scenarios.get(&scenario.id), Some(&scenario));
+
+    assert!(store
+        .delete_scenario(&scenario.id)
+        .expect("delete scenario"));
+    assert!(!store
+        .delete_scenario(&scenario.id)
+        .expect("delete scenario twice"));
+    assert!(store.delete_persona(&persona.id).expect("delete persona"));
+    let after = store.load_snapshot().expect("snapshot after delete");
+    assert!(after.personas.is_empty());
+    assert!(after.scenarios.is_empty());
+}
+
+#[test]
+fn watcher_ignores_reads_and_emits_on_toml_write() {
+    use std::sync::mpsc::TryRecvError;
+    use std::time::Duration;
+
+    let dir = TempDir::new().expect("tempdir");
+    let store = RepoStore::new(dir.path());
+    store.init("demo-saas", "Watcher regression").expect("init");
+
+    let (_watcher, rx) = RepoWatcher::start(dir.path(), 50).expect("start watcher");
+
+    // Repeated read-only snapshot reloads MUST NOT trigger spurious watcher events.
+    for _ in 0..3 {
+        let _ = store.load_snapshot().expect("snapshot reload");
+    }
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+
+    // A real TOML write MUST emit GraphChanged.
+    let mut persona = Persona {
+        id: PersonaId::generate(),
+        name: "Admin".to_owned(),
+        role: "admin".to_owned(),
+        plan: "pro".to_owned(),
+        context: String::new(),
+        frequency: UsageFrequency::Daily,
+        tech_comfort: TechComfort::High,
+        error_cost: ErrorCost::High,
+        created_at: sample_time(),
+        updated_at: sample_time(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_access: BTreeMap::new(),
+        validated_refs: BTreeMap::new(),
+    };
+    store.save_persona(&mut persona).expect("save persona");
+
+    let kind = rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("expected GraphChanged on write");
+    assert_eq!(kind, WatchKind::GraphChanged);
+
+    // Reloading after the write MUST NOT re-trigger the watcher.
+    let _ = store.load_snapshot().expect("snapshot reload after write");
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+}
+
+#[test]
+fn saves_loads_deletes_rules_objects_and_tracker_links_with_v01_backcompat() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = RepoStore::new(dir.path());
+    store.init("demo-saas", "Fixture repo").expect("init");
+
+    // Simulate a V0.1 repo lacking rules/, objects/, and tracker/ directories.
+    for missing_dir in ["rules", "objects", "tracker"] {
+        fs::remove_dir_all(store.routeloom_dir().join(missing_dir)).expect("rm v02 dir");
+    }
+    let empty_snap = store.load_snapshot().expect("snapshot without v02 dirs");
+    assert!(empty_snap.rules.is_empty());
+    assert!(empty_snap.objects.is_empty());
+    assert_eq!(empty_snap.tracker_links.links, []);
+    assert_eq!(empty_snap.parse_errors, []);
+
+    let pers_id = PersonaId::generate();
+    let surf_id: SurfaceId = "surf_01j9srf0000000000000000001".parse().unwrap();
+    let mut object = DomainObject {
+        id: ObjectId::generate(),
+        name: "Quote".to_owned(),
+        description: "Devis commercial".to_owned(),
+        table_name: Some("quotes".to_owned()),
+        rls_enabled: Some(true),
+        created_at: sample_time(),
+        updated_at: sample_time(),
+        rev_hash: "00000000".parse().unwrap(),
+        endpoints: vec!["GET /api/quotes".to_owned(), "POST /api/quotes".to_owned()],
+        fields: vec![ObjectField {
+            name: "total_cents".to_owned(),
+            field_type: "i64".to_owned(),
+            required: true,
+            notes: "Montant TTC".to_owned(),
+        }],
+        raw_policies: Vec::new(),
+        rls_matrix: BTreeMap::from([(
+            pers_id,
+            RlsPermissions {
+                read: true,
+                create: true,
+                update: false,
+                delete: false,
+            },
+        )]),
+        validated_refs: BTreeMap::new(),
+    };
+    assert!(store
+        .save_object(&mut object)
+        .expect("save object")
+        .is_file());
+
+    let mut rule = BusinessRule {
+        id: RuleId::generate(),
+        code: "RM-001".to_owned(),
+        title: "Montant strictement positif".to_owned(),
+        statement: "Un devis ne peut être validé avec un montant <= 0.".to_owned(),
+        severity: RuleSeverity::Must,
+        object_id: Some(object.id.clone()),
+        created_at: sample_time(),
+        updated_at: sample_time(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_ids: vec![surf_id],
+        validated_refs: BTreeMap::new(),
+    };
+    assert!(store.save_rule(&mut rule).expect("save rule").is_file());
+
+    let links = TrackerLinksFile {
+        links: vec![TrackerLink {
+            id: "trk_01".to_owned(),
+            entity_id: EntityId::from(rule.id.clone()),
+            provider: TrackerProvider::Linear,
+            ticket_key: "PROD-12".to_owned(),
+            title: "Implémenter RM-001".to_owned(),
+            url: Some("https://linear.app/acme/issue/PROD-12".to_owned()),
+            layer: "back".to_owned(),
+            status: TrackerTicketStatus::InProgress,
+            created_at: sample_time(),
+            updated_at: sample_time(),
+        }],
+    };
+    assert!(store
+        .save_tracker_links(&links)
+        .expect("save links")
+        .is_file());
+
+    let loaded = store.load_snapshot().expect("snapshot with v02 entities");
+    assert_eq!(loaded.parse_errors, []);
+    assert_eq!(loaded.objects.get(&object.id), Some(&object));
+    assert_eq!(loaded.rules.get(&rule.id), Some(&rule));
+    assert_eq!(loaded.tracker_links, links);
+
+    assert!(store.delete_rule(&rule.id).expect("delete rule"));
+    assert!(!store.delete_rule(&rule.id).expect("delete rule twice"));
+    assert!(store.delete_object(&object.id).expect("delete object"));
+    let after = store.load_snapshot().expect("snapshot after delete");
+    assert!(after.rules.is_empty());
+    assert!(after.objects.is_empty());
 }

@@ -3,4 +3,4 @@
 /**
  * Origin of a `CodeBinding`.
  */
-export type BindingOrigin = "scanner-nextjs" | "manual";
+export type BindingOrigin = "scanner-nextjs" | "scanner-email" | "manual";

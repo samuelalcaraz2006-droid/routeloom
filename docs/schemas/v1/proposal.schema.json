@@ -72,9 +72,14 @@
       "type": "string",
       "enum": [
         "navigation",
+        "navigation_chrome",
         "data_impact",
         "ergonomic_proposal"
       ]
+    },
+    "EntityId": {
+      "description": "Generic immutable identifier accepting any RouteLoom entity prefix.",
+      "type": "string"
     },
     "Fidelity": {
       "description": "Progressive fidelity level of a Surface.",
@@ -86,6 +91,10 @@
         "shipped"
       ]
     },
+    "ObjectId": {
+      "description": "Immutable identifier for a `DomainObject` (`obj_<ulid>`).",
+      "type": "string"
+    },
     "OffAppChannel": {
       "description": "Communication channel required for `off_app` surfaces.",
       "type": "string",
@@ -96,19 +105,27 @@
         "billing"
       ]
     },
+    "PersonaId": {
+      "description": "Immutable identifier for a Persona (`pers_<ulid>`).",
+      "type": "string"
+    },
     "ProposalId": {
       "description": "Immutable identifier for an AI Proposal (`prop_<ulid>`).",
       "type": "string"
     },
     "ProposalKind": {
-      "description": "Category of quarantined AI proposal.",
+      "description": "Category of quarantined AI or scanner proposal.",
       "type": "string",
       "enum": [
         "finding",
         "ghost_surface",
         "decision_draft",
         "edge_proposal",
-        "reconcile_suggestion"
+        "reconcile_suggestion",
+        "persona_draft",
+        "rule_draft",
+        "scenario_draft",
+        "wireframe_proposal"
       ]
     },
     "ProposalLens": {
@@ -351,6 +368,165 @@
               "$ref": "#/definitions/SurfaceId"
             }
           }
+        },
+        {
+          "type": "object",
+          "required": [
+            "name",
+            "op",
+            "role"
+          ],
+          "properties": {
+            "context": {
+              "default": "",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "create_persona"
+              ]
+            },
+            "plan": {
+              "default": "",
+              "type": "string"
+            },
+            "role": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "code",
+            "op",
+            "statement",
+            "title"
+          ],
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "object_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ObjectId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "create_business_rule"
+              ]
+            },
+            "severity": {
+              "default": "must",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/RuleSeverity"
+                }
+              ]
+            },
+            "statement": {
+              "type": "string"
+            },
+            "surface_ids": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/SurfaceId"
+              }
+            },
+            "title": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "code",
+            "op",
+            "title"
+          ],
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "goal": {
+              "default": "",
+              "type": "string"
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "create_scenario"
+              ]
+            },
+            "persona_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/PersonaId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "steps": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/ScenarioStep"
+              }
+            },
+            "title": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
+            "surface_id"
+          ],
+          "properties": {
+            "archetype": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SurfaceArchetype"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "blocks": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/WireframeBlock"
+              }
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "update_wireframe"
+              ]
+            },
+            "surface_id": {
+              "$ref": "#/definitions/SurfaceId"
+            }
+          }
         }
       ]
     },
@@ -386,6 +562,58 @@
               "type": "null"
             }
           ]
+        }
+      }
+    },
+    "ReadingPriority": {
+      "description": "Reading priority of a semantic wireframe block.",
+      "type": "string",
+      "enum": [
+        "P1",
+        "P2",
+        "P3"
+      ]
+    },
+    "RuleSeverity": {
+      "description": "Normative enforcement strength of a `BusinessRule` (`RM-XXX`).",
+      "type": "string",
+      "enum": [
+        "must",
+        "should",
+        "info"
+      ]
+    },
+    "ScenarioStep": {
+      "description": "Ordered step in a human-paced usage Scenario / Walkthrough.",
+      "type": "object",
+      "required": [
+        "action",
+        "surface_id"
+      ],
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "expected_outcome": {
+          "default": "",
+          "type": "string"
+        },
+        "friction_note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "default": "normal",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SurfaceStateKey"
+            }
+          ]
+        },
+        "surface_id": {
+          "$ref": "#/definitions/SurfaceId"
         }
       }
     },
@@ -538,6 +766,64 @@
         "existing",
         "deprecated"
       ]
+    },
+    "WireframeBlock": {
+      "description": "Low-fidelity semantic wireframe block enriched with graph provenance (`Page IA`).\n\nAll new fields are optional scalars/primitive arrays so existing TOML files stay valid and never trigger `ValueAfterTable`.",
+      "type": "object",
+      "required": [
+        "block_type",
+        "intent",
+        "label",
+        "priority"
+      ],
+      "properties": {
+        "block_type": {
+          "type": "string"
+        },
+        "constraint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "graph_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EntityId"
+          }
+        },
+        "hidden_for_personas": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PersonaId"
+          }
+        },
+        "intent": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "placement": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "priority": {
+          "$ref": "#/definitions/ReadingPriority"
+        },
+        "target_surface_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SurfaceId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
     }
   }
 }

@@ -7,8 +7,9 @@ use clap::{Parser, Subcommand, ValueEnum};
 use routeloom_graph::{DiagnosticScope, DEFAULT_FOCUSED_PACK_BUDGET};
 
 use crate::commands::{
-    run_check, run_dev, run_init, run_mcp, run_pack_entity, run_pack_focused, run_pack_macro,
-    run_proposal_stage, run_scan, CliError,
+    format_check_sarif, run_check, run_compile, run_dev, run_init, run_mcp, run_pack_entity,
+    run_pack_focused, run_pack_ingestion, run_pack_macro, run_pack_page_ia, run_proposal_stage,
+    run_scan, CliError, CompileFormat,
 };
 
 #[derive(Debug, Parser)]
@@ -52,8 +53,23 @@ enum Commands {
         /// Strict CI mode (exits non-zero on errors or corrupt TOML files).
         #[arg(long)]
         ci: bool,
+        /// Output format (`text`, `json`, or `sarif`).
+        #[arg(long, value_enum, default_value_t = CheckFormatArg::Text)]
+        format: CheckFormatArg,
         #[arg(long)]
         json: bool,
+    },
+    /// Compile `.routeloom/` offline into specification, roadmap, and layered backlog tickets.
+    Compile {
+        /// Optional output directory (`SPEC.md`, `ROADMAP.md`, `linear-backlog.json`).
+        #[arg(long)]
+        out_dir: Option<PathBuf>,
+        /// Export format (`markdown`, `linear-json`, or `all`).
+        #[arg(long, value_enum, default_value_t = CompileFormatArg::All)]
+        format: CompileFormatArg,
+        /// Omit already-protected objects and already-complete existing surfaces.
+        #[arg(long)]
+        only_gaps: bool,
     },
     /// Emit tiered agent Context Packs (N1 macro, N2 focused, N3 entity).
     Pack {
@@ -114,6 +130,7 @@ enum ScopeArg {
     Stale,
     MissingRefs,
     Ergonomics,
+    Security,
 }
 
 impl From<ScopeArg> for DiagnosticScope {
@@ -123,6 +140,31 @@ impl From<ScopeArg> for DiagnosticScope {
             ScopeArg::Stale => Self::Stale,
             ScopeArg::MissingRefs => Self::MissingRefs,
             ScopeArg::Ergonomics => Self::Ergonomics,
+            ScopeArg::Security => Self::Security,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum CheckFormatArg {
+    Text,
+    Json,
+    Sarif,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CompileFormatArg {
+    Markdown,
+    LinearJson,
+    All,
+}
+
+impl From<CompileFormatArg> for CompileFormat {
+    fn from(value: CompileFormatArg) -> Self {
+        match value {
+            CompileFormatArg::Markdown => Self::Markdown,
+            CompileFormatArg::LinearJson => Self::LinearJson,
+            CompileFormatArg::All => Self::All,
         }
     }
 }
@@ -145,6 +187,17 @@ enum PackCommand {
     /// Build Level-3 complete unit fiche for an entity ID.
     Entity {
         entity_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Build compact onboarding/ingestion pack summarizing zones, objects, personas, and gaps.
+    Ingestion {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Build compact intra-page information architecture pack for a Surface ID.
+    PageIa {
+        surface_id: String,
         #[arg(long)]
         json: bool,
     },
@@ -179,6 +232,17 @@ fn dispatch_pack(root: &std::path::Path, command: PackCommand) -> Result<ExitCod
             let pack = run_pack_entity(root, &entity_id)?;
             println!("{}", serde_json::to_string_pretty(&pack)?);
         }
+        PackCommand::Ingestion { json: _ } => {
+            let pack = run_pack_ingestion(root)?;
+            println!("{}", serde_json::to_string_pretty(&pack)?);
+        }
+        PackCommand::PageIa {
+            surface_id,
+            json: _,
+        } => {
+            let pack = run_pack_page_ia(root, &surface_id)?;
+            println!("{}", serde_json::to_string_pretty(&pack)?);
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -186,26 +250,42 @@ fn dispatch_pack(root: &std::path::Path, command: PackCommand) -> Result<ExitCod
 fn dispatch_check(
     root: &std::path::Path,
     scope: ScopeArg,
+    format: CheckFormatArg,
     json: bool,
 ) -> Result<ExitCode, CliError> {
     let out = run_check(root, scope.into())?;
-    if json {
-        println!("{}", serde_json::to_string_pretty(&out)?);
+    let effective_format = if format == CheckFormatArg::Sarif {
+        CheckFormatArg::Sarif
+    } else if json || format == CheckFormatArg::Json {
+        CheckFormatArg::Json
     } else {
-        println!(
-            "Diagnostics: {} error(s), {} warning(s), {} corrupt file(s)",
-            out.report.error_count,
-            out.report.warning_count,
-            out.parse_errors.len()
-        );
-        for err in &out.parse_errors {
-            println!(
-                "  [corrupt] {} ({:?}:{:?}): {}",
-                err.relative_path, err.line, err.column, err.message
-            );
+        CheckFormatArg::Text
+    };
+
+    match effective_format {
+        CheckFormatArg::Sarif => {
+            let sarif = format_check_sarif(&out);
+            println!("{}", serde_json::to_string_pretty(&sarif)?);
         }
-        for item in &out.report.items {
-            println!("  [{:?}] {:?}: {}", item.severity, item.code, item.message);
+        CheckFormatArg::Json => {
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        CheckFormatArg::Text => {
+            println!(
+                "Diagnostics: {} error(s), {} warning(s), {} corrupt file(s)",
+                out.report.error_count,
+                out.report.warning_count,
+                out.parse_errors.len()
+            );
+            for err in &out.parse_errors {
+                println!(
+                    "  [corrupt] {} ({:?}:{:?}): {}",
+                    err.relative_path, err.line, err.column, err.message
+                );
+            }
+            for item in &out.report.items {
+                println!("  [{:?}] {:?}: {}", item.severity, item.code, item.message);
+            }
         }
     }
     if out.report.error_count > 0 || !out.parse_errors.is_empty() {
@@ -213,6 +293,27 @@ fn dispatch_check(
     } else {
         Ok(ExitCode::SUCCESS)
     }
+}
+
+fn dispatch_compile(
+    root: &std::path::Path,
+    out_dir: Option<&std::path::Path>,
+    format: CompileFormatArg,
+    only_gaps: bool,
+) -> Result<ExitCode, CliError> {
+    let res = run_compile(root, out_dir, format.into(), only_gaps)?;
+    if let Some(content) = res.stdout_content {
+        print!("{content}");
+    } else {
+        println!(
+            "Compiled `{}` ({} ticket(s)):",
+            res.project_name, res.ticket_count
+        );
+        for file in res.written_files {
+            println!("  {file}");
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
@@ -247,8 +348,15 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
                 );
                 if let Some(summary) = &out.apply_summary {
                     println!(
-                        "Applied: {} created, {} updated, {} unchanged, {} edge(s) wired",
-                        summary.created, summary.updated, summary.unchanged, summary.edges_wired
+                        "Applied: {} surface(s) created, {} updated, {} unchanged, {} edge(s) wired, {} object(s) created, {} object(s) updated, {} role(s) proposed, {} layout node(s) placed",
+                        summary.surfaces_created,
+                        summary.surfaces_updated,
+                        summary.surfaces_unchanged,
+                        summary.edges_wired,
+                        summary.objects_created,
+                        summary.objects_updated,
+                        summary.roles_proposed,
+                        summary.layout_placed
                     );
                 } else if let Some(diff) = &out.diff {
                     println!(
@@ -262,7 +370,17 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        Commands::Check { scope, ci: _, json } => dispatch_check(&cli.root, scope, json),
+        Commands::Check {
+            scope,
+            ci: _,
+            format,
+            json,
+        } => dispatch_check(&cli.root, scope, format, json),
+        Commands::Compile {
+            out_dir,
+            format,
+            only_gaps,
+        } => dispatch_compile(&cli.root, out_dir.as_deref(), format, only_gaps),
         Commands::Pack { command } => dispatch_pack(&cli.root, command),
         Commands::Dev {
             port,

@@ -1,20 +1,197 @@
 import { useEffect, useState } from "react";
-import { Check, Eye, GitPullRequestArrow, Info, X } from "lucide-react";
+import { Check, CheckCheck, Eye, GitPullRequestArrow, Info, X } from "lucide-react";
+import { archetypeLabel } from "../data/wireframeCatalog";
+import type { ProposalPatch, Surface } from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
 import { Button, Chip, InfoNote, Kbd } from "./ui";
+
+function ProposalPatchPreview({
+  patch,
+  surfaces,
+}: {
+  patch: ProposalPatch;
+  surfaces: Surface[];
+}) {
+  if (patch.op === "create_persona") {
+    return (
+      <div
+        className="mt-2.5 space-y-1.5 rounded-[10px] border p-2.5 text-[11px]"
+        style={{ backgroundColor: "var(--surface-s2)", borderColor: "var(--outline-low)" }}
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Chip tone="brand" className="px-1.5 py-0 text-[10px]">
+            Nouveau persona
+          </Chip>
+          <span className="font-semibold" style={{ color: "var(--text-high)" }}>
+            {patch.name}
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-x-3 gap-y-0.5" style={{ color: "var(--text-med)" }}>
+          <span>
+            Rôle : <code className="font-mono-code">{patch.role}</code>
+          </span>
+          {patch.plan && (
+            <span>
+              Plan : <code className="font-mono-code">{patch.plan}</code>
+            </span>
+          )}
+        </div>
+        {patch.context && (
+          <p className="leading-snug" style={{ color: "var(--text-med)" }}>
+            {patch.context}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  if (patch.op === "create_business_rule") {
+    return (
+      <div
+        className="mt-2.5 space-y-1.5 rounded-[10px] border p-2.5 text-[11px]"
+        style={{ backgroundColor: "var(--surface-s2)", borderColor: "var(--outline-low)" }}
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+            {patch.code}
+          </Chip>
+          <Chip
+            tone={
+              patch.severity === "must"
+                ? "danger"
+                : patch.severity === "should"
+                  ? "warning"
+                  : "info"
+            }
+            className="px-1.5 py-0 text-[10px]"
+          >
+            {patch.severity.toUpperCase()}
+          </Chip>
+          <span className="font-semibold" style={{ color: "var(--text-high)" }}>
+            {patch.title}
+          </span>
+        </div>
+        <p className="leading-snug" style={{ color: "var(--text-med)" }}>
+          {patch.statement}
+        </p>
+        {(patch.object_id || patch.surface_ids.length > 0) && (
+          <div className="tabular-nums" style={{ color: "var(--text-low)" }}>
+            {patch.object_id ? "1 objet lié" : ""}
+            {patch.object_id && patch.surface_ids.length > 0 ? " · " : ""}
+            {patch.surface_ids.length > 0
+              ? `${patch.surface_ids.length} surface${patch.surface_ids.length > 1 ? "s" : ""} liée${patch.surface_ids.length > 1 ? "s" : ""}`
+              : ""}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (patch.op === "create_scenario") {
+    return (
+      <div
+        className="mt-2.5 space-y-1.5 rounded-[10px] border p-2.5 text-[11px]"
+        style={{ backgroundColor: "var(--surface-s2)", borderColor: "var(--outline-low)" }}
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Chip tone="info" mono className="px-1.5 py-0 text-[10px]">
+            {patch.code}
+          </Chip>
+          <span className="font-semibold" style={{ color: "var(--text-high)" }}>
+            {patch.title}
+          </span>
+          <Chip tone="neutral" mono className="tabular-nums px-1.5 py-0 text-[10px]">
+            {patch.steps.length} étape{patch.steps.length > 1 ? "s" : ""}
+          </Chip>
+        </div>
+        {patch.goal && (
+          <p className="leading-snug" style={{ color: "var(--text-med)" }}>
+            {patch.goal}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  if (patch.op === "update_wireframe") {
+    const p1Count = patch.blocks.filter((b) => b.priority === "P1").length;
+    const p2Count = patch.blocks.filter((b) => b.priority === "P2").length;
+    const p3Count = patch.blocks.filter((b) => b.priority === "P3").length;
+    const targetSurface = surfaces.find((s) => s.id === patch.surface_id);
+    const previewBlocks = patch.blocks.slice(0, 8);
+    const remainingCount = Math.max(0, patch.blocks.length - previewBlocks.length);
+    return (
+      <div
+        className="mt-2.5 space-y-2 rounded-[10px] border p-2.5 text-[11px]"
+        style={{ backgroundColor: "var(--surface-s2)", borderColor: "var(--outline-low)" }}
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Chip tone="brand" className="px-1.5 py-0 text-[10px]">
+            Wireframe IA
+          </Chip>
+          {patch.archetype && (
+            <Chip tone="info" className="px-1.5 py-0 text-[10px]">
+              {archetypeLabel(patch.archetype)}
+            </Chip>
+          )}
+          {targetSurface && (
+            <span className="truncate font-semibold" style={{ color: "var(--text-high)" }}>
+              {targetSurface.title}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
+          <Chip tone="brand" mono className="px-1.5 py-0 text-[10px]">
+            P1 {p1Count}
+          </Chip>
+          <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+            P2 {p2Count}
+          </Chip>
+          <Chip tone="warning" mono className="px-1.5 py-0 text-[10px]">
+            P3 {p3Count}
+          </Chip>
+        </div>
+        {previewBlocks.length > 0 && (
+          <ul className="space-y-0.5" style={{ color: "var(--text-med)" }}>
+            {previewBlocks.map((block, i) => (
+              <li key={`${block.block_type}-${i}`} className="flex items-center gap-1.5">
+                <code className="font-mono-code text-[10px]" style={{ color: "var(--text-low)" }}>
+                  {block.priority}
+                </code>
+                <span className="truncate">{block.label}</span>
+              </li>
+            ))}
+            {remainingCount > 0 && (
+              <li className="text-[10px]" style={{ color: "var(--text-low)" }}>
+                +{remainingCount} autre{remainingCount > 1 ? "s" : ""} bloc
+                {remainingCount > 1 ? "s" : ""}
+              </li>
+            )}
+          </ul>
+        )}
+      </div>
+    );
+  }
+
+  return null;
+}
 
 export function ProposalsDrawer() {
   const proposalsOpen = useStudioStore((s) => s.proposalsOpen);
   const proposals = useStudioStore((s) => s.proposals);
+  const surfaces = useStudioStore((s) => s.surfaces);
   const setProposalsOpen = useStudioStore((s) => s.setProposalsOpen);
   const acceptProposal = useStudioStore((s) => s.acceptProposal);
+  const acceptAllPersonaDrafts = useStudioStore((s) => s.acceptAllPersonaDrafts);
   const rejectProposal = useStudioStore((s) => s.rejectProposal);
   const stageProposal = useStudioStore((s) => s.stageProposal);
   const selectEntity = useStudioStore((s) => s.selectEntity);
   const setActiveTab = useStudioStore((s) => s.setActiveTab);
 
   const pending = proposals.filter((p) => p.state === "pending");
+  const pendingPersonaDrafts = pending.filter((p) => p.kind === "persona_draft");
   const [focusedIndex, setFocusedIndex] = useState(0);
+  const [acceptingAll, setAcceptingAll] = useState(false);
   const active = pending[focusedIndex] ?? pending[0] ?? null;
 
   useEffect(() => {
@@ -95,6 +272,26 @@ export function ProposalsDrawer() {
       </div>
 
       <div className="flex-1 space-y-3 overflow-y-auto p-4">
+        {pendingPersonaDrafts.length >= 2 && (
+          <Button
+            variant="success"
+            size="xs"
+            disabled={acceptingAll}
+            onClick={() => {
+              setAcceptingAll(true);
+              void acceptAllPersonaDrafts().finally(() => setAcceptingAll(false));
+            }}
+            className="w-full justify-center"
+          >
+            <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              {acceptingAll
+                ? "Acceptation en cours..."
+                : `Tout accepter (rôles détectés · ${pendingPersonaDrafts.length})`}
+            </span>
+          </Button>
+        )}
+
         {pending.length === 0 ? (
           <InfoNote
             tone="info"
@@ -137,6 +334,7 @@ export function ProposalsDrawer() {
                 >
                   {prop.rationale}
                 </p>
+                <ProposalPatchPreview patch={prop.patch} surfaces={surfaces} />
                 <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
                   <Button
                     variant="success"

@@ -17,4 +17,7 @@ pub enum PortError {
 
     #[error("scanner error: {0}")]
     Scanner(String),
+
+    #[error("serialization error: {0}")]
+    Serialization(String),
 }

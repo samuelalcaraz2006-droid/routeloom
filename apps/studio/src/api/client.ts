@@ -1,19 +1,61 @@
 import type {
   BlastRadiusReport,
+  BusinessRule,
   CanvasLayout,
+  CompiledBundle,
   DaemonEvent,
   Decision,
   DiagnosticReport,
+  DomainObject,
   EntityStatusSummary,
   FocusedContextPack,
   MacroIndexPack,
+  PageIaBlueprint,
+  Persona,
   Proposal,
+  Scenario,
   Surface,
+  TrackerLink,
 } from "../generated";
+
+export type PreviewSimulationMode =
+  | "normal"
+  | "loading"
+  | "error_500"
+  | "unauthorized_403";
+
+export interface PreviewProfile {
+  id: string;
+  name: string;
+  persona_id?: string | null;
+  upstream_origin: string;
+  simulation_mode: PreviewSimulationMode;
+  cookie_count: number;
+  updated_at: string;
+}
+
+export interface PreviewProfileInput {
+  id: string;
+  name: string;
+  persona_id?: string | null;
+  upstream_origin: string;
+  simulation_mode?: PreviewSimulationMode;
+}
+
+export interface LinearExportResponse {
+  dry_run: true;
+  ticket_count: number;
+  linear_json: unknown;
+}
 
 export interface GraphResponse {
   decisions: Decision[];
   surfaces: Surface[];
+  personas: Persona[];
+  scenarios: Scenario[];
+  rules?: BusinessRule[];
+  objects?: DomainObject[];
+  tracker_links?: TrackerLink[];
   statuses: EntityStatusSummary[];
   missing_refs: string[];
   layout: CanvasLayout;
@@ -23,6 +65,16 @@ export interface GraphResponse {
 export interface ProposalListItem extends Proposal {
   origin: "local" | "staged";
   relative_path: string;
+}
+
+export interface IngestionPack {
+  zones: unknown;
+  objects: unknown;
+  personas: unknown;
+  surfaces_without_intent: unknown;
+  instructions: unknown;
+  estimated_tokens: number;
+  [key: string]: unknown;
 }
 
 export interface ScanResponse {
@@ -46,6 +98,9 @@ export interface ScanResponse {
     missing_from_code: string[];
     unchanged_count: number;
   };
+  applied?: boolean;
+  sql_scan?: unknown;
+  apply_summary?: Record<string, unknown>;
 }
 
 export interface SupersedePayload {
@@ -84,7 +139,10 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   fetchGraph: () => requestJson<GraphResponse>("/api/graph"),
-  runScan: () => requestJson<ScanResponse>("/api/scan", { method: "POST" }),
+  runScan: (apply?: boolean) =>
+    requestJson<ScanResponse>(apply ? "/api/scan?apply=true" : "/api/scan", {
+      method: "POST",
+    }),
   fetchCheck: (scope = "all") =>
     requestJson<DiagnosticReport>(`/api/check?scope=${encodeURIComponent(scope)}`),
 
@@ -123,6 +181,132 @@ export const api = {
     requestJson<Surface>(`/api/surfaces/${encodeURIComponent(surfaceId)}/reconcile`, {
       method: "POST",
     }),
+
+  createPersona: (persona: Persona) =>
+    requestJson<Persona>("/api/personas", {
+      method: "POST",
+      body: JSON.stringify(persona),
+    }),
+  updatePersona: (persona: Persona) =>
+    requestJson<Persona>(`/api/personas/${encodeURIComponent(persona.id)}`, {
+      method: "PUT",
+      body: JSON.stringify(persona),
+    }),
+  deletePersona: (personaId: string) =>
+    requestJson<{ deleted: string }>(`/api/personas/${encodeURIComponent(personaId)}`, {
+      method: "DELETE",
+    }),
+
+  createScenario: (scenario: Scenario) =>
+    requestJson<Scenario>("/api/scenarios", {
+      method: "POST",
+      body: JSON.stringify(scenario),
+    }),
+  updateScenario: (scenario: Scenario) =>
+    requestJson<Scenario>(`/api/scenarios/${encodeURIComponent(scenario.id)}`, {
+      method: "PUT",
+      body: JSON.stringify(scenario),
+    }),
+  deleteScenario: (scenarioId: string) =>
+    requestJson<{ deleted: string }>(`/api/scenarios/${encodeURIComponent(scenarioId)}`, {
+      method: "DELETE",
+    }),
+
+  fetchRules: () => requestJson<BusinessRule[]>("/api/rules"),
+  createRule: (rule: BusinessRule) =>
+    requestJson<BusinessRule>("/api/rules", {
+      method: "POST",
+      body: JSON.stringify(rule),
+    }),
+  updateRule: (rule: BusinessRule) =>
+    requestJson<BusinessRule>(`/api/rules/${encodeURIComponent(rule.id)}`, {
+      method: "PUT",
+      body: JSON.stringify(rule),
+    }),
+  deleteRule: (ruleId: string) =>
+    requestJson<{ deleted: string }>(`/api/rules/${encodeURIComponent(ruleId)}`, {
+      method: "DELETE",
+    }),
+
+  fetchObjects: () => requestJson<DomainObject[]>("/api/objects"),
+  createObject: (object: DomainObject) =>
+    requestJson<DomainObject>("/api/objects", {
+      method: "POST",
+      body: JSON.stringify(object),
+    }),
+  updateObject: (object: DomainObject) =>
+    requestJson<DomainObject>(`/api/objects/${encodeURIComponent(object.id)}`, {
+      method: "PUT",
+      body: JSON.stringify(object),
+    }),
+  deleteObject: (objectId: string) =>
+    requestJson<{ deleted: string }>(`/api/objects/${encodeURIComponent(objectId)}`, {
+      method: "DELETE",
+    }),
+
+  fetchTrackerLinks: () => requestJson<TrackerLink[]>("/api/tracker-links"),
+  createTrackerLink: (link: TrackerLink) =>
+    requestJson<TrackerLink>("/api/tracker-links", {
+      method: "POST",
+      body: JSON.stringify(link),
+    }),
+  updateTrackerLink: (link: TrackerLink) =>
+    requestJson<TrackerLink>(`/api/tracker-links/${encodeURIComponent(link.id)}`, {
+      method: "PUT",
+      body: JSON.stringify(link),
+    }),
+  deleteTrackerLink: (linkId: string) =>
+    requestJson<{ deleted: string }>(`/api/tracker-links/${encodeURIComponent(linkId)}`, {
+      method: "DELETE",
+    }),
+
+  compileSpec: (onlyGaps?: boolean) =>
+    requestJson<CompiledBundle>(
+      onlyGaps === undefined
+        ? "/api/compile"
+        : `/api/compile?only_gaps=${onlyGaps ? "true" : "false"}`,
+    ),
+  fetchCompiledSpec: (onlyGaps = false) =>
+    requestJson<CompiledBundle>(`/api/compile?only_gaps=${onlyGaps ? "true" : "false"}`),
+  fetchIngestionPack: () => requestJson<IngestionPack>("/api/packs/ingestion"),
+  fetchPageIa: (surfaceId: string) =>
+    requestJson<PageIaBlueprint>(`/api/surfaces/${encodeURIComponent(surfaceId)}/page-ia`),
+  fetchPageIaPack: (surfaceId: string) =>
+    requestJson<Record<string, unknown>>(`/api/packs/page-ia/${encodeURIComponent(surfaceId)}`),
+  exportLinearDryRun: () =>
+    requestJson<LinearExportResponse>("/api/export/linear", {
+      method: "POST",
+      body: JSON.stringify({ dry_run: true }),
+    }),
+
+  fetchPreviewProfiles: () => requestJson<PreviewProfile[]>("/api/preview-profiles"),
+  createPreviewProfile: (profile: PreviewProfileInput) =>
+    requestJson<PreviewProfile>("/api/preview-profiles", {
+      method: "POST",
+      body: JSON.stringify(profile),
+    }),
+  updatePreviewProfile: (profile: PreviewProfileInput) =>
+    requestJson<PreviewProfile>(`/api/preview-profiles/${encodeURIComponent(profile.id)}`, {
+      method: "PUT",
+      body: JSON.stringify(profile),
+    }),
+  deletePreviewProfile: (profileId: string) =>
+    requestJson<{ deleted: string }>(`/api/preview-profiles/${encodeURIComponent(profileId)}`, {
+      method: "DELETE",
+    }),
+  simulatePreviewProfile: (profileId: string, mode: PreviewSimulationMode) =>
+    requestJson<PreviewProfile>(
+      `/api/preview-profiles/${encodeURIComponent(profileId)}/simulate`,
+      {
+        method: "POST",
+        body: JSON.stringify({ mode }),
+      },
+    ),
+  clearPreviewCookies: (profileId: string) =>
+    requestJson<PreviewProfile>(
+      `/api/preview-profiles/${encodeURIComponent(profileId)}/clear-cookies`,
+      { method: "POST" },
+    ),
 
   saveLayout: (layout: CanvasLayout) =>
     requestJson<CanvasLayout>("/api/layout", {

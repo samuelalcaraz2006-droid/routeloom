@@ -1,0 +1,384 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PageIaBlueprint",
+  "description": "Graph-driven intra-page information architecture blueprint (`P1 / P2 / P3`).",
+  "type": "object",
+  "required": [
+    "cognitive_budget",
+    "grill_questions",
+    "incoming_context",
+    "inferred_archetype",
+    "outgoing_targets",
+    "persona_previews",
+    "proposed_blocks",
+    "ranked_objects",
+    "surface_id",
+    "surface_title",
+    "unrepresented_outgoing",
+    "unrepresented_rules"
+  ],
+  "properties": {
+    "cognitive_budget": {
+      "$ref": "#/definitions/PageCognitiveBudget"
+    },
+    "grill_questions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/PageGrillQuestion"
+      }
+    },
+    "incoming_context": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "inferred_archetype": {
+      "$ref": "#/definitions/SurfaceArchetype"
+    },
+    "outgoing_targets": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "persona_previews": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/PagePersonaPreview"
+      }
+    },
+    "proposed_blocks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/WireframeBlock"
+      }
+    },
+    "ranked_objects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/PageObjectRanking"
+      }
+    },
+    "route_pattern": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "surface_id": {
+      "$ref": "#/definitions/SurfaceId"
+    },
+    "surface_title": {
+      "type": "string"
+    },
+    "unrepresented_outgoing": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "unrepresented_rules": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "definitions": {
+    "EntityId": {
+      "description": "Generic immutable identifier accepting any RouteLoom entity prefix.",
+      "type": "string"
+    },
+    "ObjectId": {
+      "description": "Immutable identifier for a `DomainObject` (`obj_<ulid>`).",
+      "type": "string"
+    },
+    "PageCognitiveBudget": {
+      "description": "Cognitive load budget summary for a Surface wireframe.",
+      "type": "object",
+      "required": [
+        "divergent_personas",
+        "level",
+        "object_count",
+        "outgoing_business_edges",
+        "p1_blocks",
+        "p1_max",
+        "primary_ctas",
+        "score",
+        "warnings"
+      ],
+      "properties": {
+        "divergent_personas": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "level": {
+          "type": "string"
+        },
+        "object_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "outgoing_business_edges": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "p1_blocks": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "p1_max": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "primary_ctas": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "score": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "PageGrillQuestion": {
+      "description": "Targeted ergonomic / IA question derived from the graph for a specific Surface.",
+      "type": "object",
+      "required": [
+        "category",
+        "context",
+        "id",
+        "question"
+      ],
+      "properties": {
+        "category": {
+          "type": "string"
+        },
+        "context": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        }
+      }
+    },
+    "PageObjectRanking": {
+      "description": "Ranked domain object linked to a Surface for intra-page information architecture.",
+      "type": "object",
+      "required": [
+        "field_count",
+        "name",
+        "object_id",
+        "reason",
+        "role",
+        "score"
+      ],
+      "properties": {
+        "field_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "name": {
+          "type": "string"
+        },
+        "object_id": {
+          "$ref": "#/definitions/ObjectId"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "rls_enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "role": {
+          "$ref": "#/definitions/PageObjectRole"
+        },
+        "score": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "table_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "PageObjectRole": {
+      "description": "Information-architecture importance tier for a `DomainObject` on a given Surface.",
+      "type": "string",
+      "enum": [
+        "pivot",
+        "satellite",
+        "technical"
+      ]
+    },
+    "PagePersonaPreview": {
+      "description": "Simulated visibility summary of a Surface's blocks for a single Persona.",
+      "type": "object",
+      "required": [
+        "hidden_blocks",
+        "hidden_reasons",
+        "persona_id",
+        "persona_name",
+        "read_only_blocks",
+        "role",
+        "ui_access",
+        "visible_blocks"
+      ],
+      "properties": {
+        "hidden_blocks": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "hidden_reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "persona_id": {
+          "$ref": "#/definitions/PersonaId"
+        },
+        "persona_name": {
+          "type": "string"
+        },
+        "read_only_blocks": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "role": {
+          "type": "string"
+        },
+        "ui_access": {
+          "$ref": "#/definitions/PersonaAccessLevel"
+        },
+        "visible_blocks": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        }
+      }
+    },
+    "PersonaAccessLevel": {
+      "description": "Visibility / access level applied when previewing the canvas through a Persona lens.",
+      "type": "string",
+      "enum": [
+        "allowed",
+        "restricted",
+        "paid",
+        "blocked"
+      ]
+    },
+    "PersonaId": {
+      "description": "Immutable identifier for a Persona (`pers_<ulid>`).",
+      "type": "string"
+    },
+    "ReadingPriority": {
+      "description": "Reading priority of a semantic wireframe block.",
+      "type": "string",
+      "enum": [
+        "P1",
+        "P2",
+        "P3"
+      ]
+    },
+    "SurfaceArchetype": {
+      "description": "Ergonomic archetype used to load targeted empathy criteria.",
+      "type": "string",
+      "enum": [
+        "editor",
+        "dashboard",
+        "bulk_list",
+        "confirm_modal",
+        "settings"
+      ]
+    },
+    "SurfaceId": {
+      "description": "Immutable identifier for a Surface (`surf_<ulid>`).",
+      "type": "string"
+    },
+    "WireframeBlock": {
+      "description": "Low-fidelity semantic wireframe block enriched with graph provenance (`Page IA`).\n\nAll new fields are optional scalars/primitive arrays so existing TOML files stay valid and never trigger `ValueAfterTable`.",
+      "type": "object",
+      "required": [
+        "block_type",
+        "intent",
+        "label",
+        "priority"
+      ],
+      "properties": {
+        "block_type": {
+          "type": "string"
+        },
+        "constraint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "graph_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EntityId"
+          }
+        },
+        "hidden_for_personas": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PersonaId"
+          }
+        },
+        "intent": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "placement": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "priority": {
+          "$ref": "#/definitions/ReadingPriority"
+        },
+        "target_surface_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SurfaceId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

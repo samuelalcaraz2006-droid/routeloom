@@ -1,16 +1,18 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::fs;
 use std::path::Path;
 
-use chrono::Utc;
-use routeloom_graph::{DiagnosticScope, ProductGraph};
-use routeloom_model::{
-    CodeBinding, DiagnosticReport, EntityId, Fidelity, RevHash, Surface, SurfaceEdge, SurfaceId,
-    SurfaceStatus,
+use routeloom_graph::{CompileOptions, DiagnosticScope, ProductGraph};
+use routeloom_model::{DiagnosticCode, DiagnosticReport, DiagnosticSeverity, EntityId, SurfaceId};
+use routeloom_ports::{
+    DefaultTrackerExporter, ScanDiff, ScanOptions, ScanResult, ScannerPort, SqlScanResult,
+    TrackerPort,
 };
-use routeloom_ports::{compute_scan_diff, ScanDiff, ScanOptions, ScanResult, ScannerPort};
 use routeloom_scanner_nextjs::NextjsScanner;
+use routeloom_server::{run_full_ingestion, IngestionApplySummary};
 use routeloom_store::{CorruptFileError, RepoStore};
 use serde::Serialize;
+use serde_json::{json, Value};
 use thiserror::Error;
 
 /// Errors returned by CLI commands.
@@ -49,14 +51,6 @@ pub struct InitOutput {
 }
 
 #[derive(Debug, Serialize)]
-pub struct ScanApplySummary {
-    pub created: usize,
-    pub updated: usize,
-    pub unchanged: usize,
-    pub edges_wired: usize,
-}
-
-#[derive(Debug, Serialize)]
 pub struct ScanOutput {
     pub initialized: bool,
     pub applied: bool,
@@ -64,7 +58,9 @@ pub struct ScanOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diff: Option<ScanDiff>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub apply_summary: Option<ScanApplySummary>,
+    pub sql_scan: Option<SqlScanResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub apply_summary: Option<IngestionApplySummary>,
 }
 
 #[derive(Debug, Serialize)]
@@ -117,190 +113,34 @@ pub fn run_scan(root: &Path, apply: bool) -> Result<ScanOutput, CliError> {
     let store = RepoStore::new(root);
     let manifest_exists = store.routeloom_dir().join("manifest.toml").is_file();
 
-    let (snapshot_opt, options) = if manifest_exists {
+    if manifest_exists {
         let snapshot = store.load_snapshot()?;
-        let opts = ScanOptions::from(&snapshot.manifest.scanners.nextjs);
-        (Some(snapshot), opts)
-    } else if apply {
+        let (scan, diff, sql_scan, apply_summary) = run_full_ingestion(&store, &snapshot, apply)?;
+        return Ok(ScanOutput {
+            initialized: true,
+            applied: apply,
+            scan,
+            diff: Some(diff),
+            sql_scan,
+            apply_summary,
+        });
+    }
+
+    if apply {
         return Err(CliError::Store(
             routeloom_store::StoreError::NotInitialized(root.to_path_buf()),
         ));
-    } else {
-        (None, ScanOptions::default())
-    };
-
-    let scan = NextjsScanner.scan(root, &options)?;
-
-    let Some(snapshot) = snapshot_opt else {
-        return Ok(ScanOutput {
-            initialized: false,
-            applied: false,
-            scan,
-            diff: None,
-            apply_summary: None,
-        });
-    };
-
-    let diff = compute_scan_diff(&snapshot.surfaces, &scan);
-    if !apply {
-        return Ok(ScanOutput {
-            initialized: true,
-            applied: false,
-            scan,
-            diff: Some(diff),
-            apply_summary: None,
-        });
     }
 
-    let apply_summary = apply_scan_results(&store, &snapshot.surfaces, &scan)?;
+    let scan = NextjsScanner.scan(root, &ScanOptions::default())?;
     Ok(ScanOutput {
-        initialized: true,
-        applied: true,
+        initialized: false,
+        applied: false,
         scan,
-        diff: Some(diff),
-        apply_summary: Some(apply_summary),
+        diff: None,
+        sql_scan: None,
+        apply_summary: None,
     })
-}
-
-fn apply_scan_results(
-    store: &RepoStore,
-    existing: &BTreeMap<SurfaceId, Surface>,
-    scan: &ScanResult,
-) -> Result<ScanApplySummary, CliError> {
-    let now = Utc::now();
-    let placeholder_hash: RevHash = "00000000".parse()?;
-
-    let mut by_route: BTreeMap<String, SurfaceId> = BTreeMap::new();
-    let mut by_entry: BTreeMap<String, SurfaceId> = BTreeMap::new();
-    for surface in existing.values() {
-        if let Some(binding) = &surface.code_binding {
-            by_route.insert(binding.route_pattern.clone(), surface.id.clone());
-            by_entry.insert(binding.entry_file.as_str().to_owned(), surface.id.clone());
-        }
-    }
-
-    // First pass: assign stable SurfaceIds for every discovered route so edges resolve in-pass.
-    let mut working: BTreeMap<SurfaceId, (Surface, bool, bool)> = BTreeMap::new();
-    let mut route_to_id = by_route.clone();
-    let mut created = 0_usize;
-
-    for discovered in &scan.surfaces {
-        let matched_id = by_route
-            .get(&discovered.route_pattern)
-            .or_else(|| by_entry.get(discovered.entry_file.as_str()))
-            .cloned();
-
-        let binding = CodeBinding {
-            route_pattern: discovered.route_pattern.clone(),
-            entry_file: discovered.entry_file.clone(),
-            fingerprint: discovered.fingerprint.clone(),
-            origin: discovered.origin,
-            confidence: discovered.confidence,
-        };
-
-        if let Some(id) = matched_id {
-            let mut surface = existing[&id].clone();
-            let before_binding = surface.code_binding.clone();
-            let before_states = surface.states.clone();
-            surface.code_binding = Some(binding);
-            surface.status = SurfaceStatus::Existing;
-            surface.states = discovered.states.clone();
-            let changed = before_binding != surface.code_binding || before_states != surface.states;
-            route_to_id.insert(discovered.route_pattern.clone(), id.clone());
-            working.insert(id, (surface, false, changed));
-        } else {
-            let id = SurfaceId::generate();
-            created += 1;
-            let surface = Surface {
-                id: id.clone(),
-                title: discovered.title.clone(),
-                summary: format!("Discovered route `{}`", discovered.route_pattern),
-                kind: discovered.kind,
-                channel: None,
-                fidelity: Fidelity::LiveMockup,
-                status: SurfaceStatus::Existing,
-                archetype: None,
-                code_binding: Some(binding),
-                states: discovered.states.clone(),
-                edges: Vec::new(),
-                wireframe: None,
-                validated_refs: BTreeMap::new(),
-                created_at: now,
-                updated_at: now,
-                rev_hash: placeholder_hash.clone(),
-            };
-            route_to_id.insert(discovered.route_pattern.clone(), id.clone());
-            working.insert(id, (surface, true, true));
-        }
-    }
-
-    let edges_wired = wire_discovered_edges(scan, &route_to_id, &mut working);
-
-    let mut updated = 0_usize;
-    let mut unchanged = 0_usize;
-    for (mut surface, is_new, changed) in working.into_values() {
-        if is_new {
-            store.save_surface(&mut surface)?;
-        } else if changed {
-            surface.updated_at = now;
-            store.save_surface(&mut surface)?;
-            updated += 1;
-        } else {
-            unchanged += 1;
-        }
-    }
-
-    Ok(ScanApplySummary {
-        created,
-        updated,
-        unchanged,
-        edges_wired,
-    })
-}
-
-fn wire_discovered_edges(
-    scan: &ScanResult,
-    route_to_id: &BTreeMap<String, SurfaceId>,
-    working: &mut BTreeMap<SurfaceId, (Surface, bool, bool)>,
-) -> usize {
-    let mut edges_wired = 0_usize;
-    for discovered in &scan.surfaces {
-        let Some(src_id) = route_to_id.get(&discovered.route_pattern).cloned() else {
-            continue;
-        };
-        let Some((surface, _is_new, changed)) = working.get_mut(&src_id) else {
-            continue;
-        };
-
-        let mut existing_edge_keys: BTreeSet<(SurfaceId, routeloom_model::EdgeKind)> = surface
-            .edges
-            .iter()
-            .map(|e| (e.target_id.clone(), e.kind))
-            .collect();
-
-        for edge in &discovered.edges {
-            if edge.target_route == discovered.route_pattern {
-                continue;
-            }
-            let Some(target_id) = route_to_id.get(&edge.target_route) else {
-                continue;
-            };
-            let key = (target_id.clone(), edge.kind);
-            if existing_edge_keys.insert(key) {
-                surface.edges.push(SurfaceEdge {
-                    target_id: target_id.clone(),
-                    kind: edge.kind,
-                    trigger: edge.trigger.clone(),
-                    from_state: None,
-                    to_state: None,
-                    preserves_context: None,
-                });
-                edges_wired += 1;
-                *changed = true;
-            }
-        }
-    }
-    edges_wired
 }
 
 pub fn run_check(root: &Path, scope: DiagnosticScope) -> Result<CheckOutput, CliError> {
@@ -409,4 +249,249 @@ pub fn run_pack_entity(
     let store = RepoStore::new(root);
     let graph = ProductGraph::from_snapshot(store.load_snapshot()?);
     Ok(graph.build_entity_pack(&parsed_id)?)
+}
+
+pub fn run_pack_ingestion(root: &Path) -> Result<Value, CliError> {
+    let store = RepoStore::new(root);
+    let graph = ProductGraph::from_snapshot(store.load_snapshot()?);
+    Ok(graph.build_ingestion_pack())
+}
+
+pub fn run_pack_page_ia(root: &Path, surface_id: &str) -> Result<Value, CliError> {
+    let parsed_id: SurfaceId = surface_id.parse()?;
+    let store = RepoStore::new(root);
+    let graph = ProductGraph::from_snapshot(store.load_snapshot()?);
+    Ok(graph.build_page_ia_pack(&parsed_id)?)
+}
+
+/// Output format selected for `routeloom compile`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompileFormat {
+    Markdown,
+    LinearJson,
+    All,
+}
+
+/// Result returned by `run_compile` (either written files or stdout payload).
+#[derive(Debug)]
+pub struct CompileResult {
+    pub project_name: String,
+    pub ticket_count: usize,
+    pub written_files: Vec<String>,
+    pub stdout_content: Option<String>,
+}
+
+pub fn run_compile(
+    root: &Path,
+    out_dir: Option<&Path>,
+    format: CompileFormat,
+    only_gaps: bool,
+) -> Result<CompileResult, CliError> {
+    let store = RepoStore::new(root);
+    let graph = ProductGraph::from_snapshot(store.load_snapshot()?);
+    let bundle = graph.compile_product_spec_with_options(CompileOptions { only_gaps });
+    let exporter = DefaultTrackerExporter;
+    let ticket_count = bundle.tickets.len();
+    let project_name = bundle.project_name.clone();
+
+    if let Some(dir) = out_dir {
+        fs::create_dir_all(dir)?;
+        let mut written_files = Vec::new();
+        if matches!(format, CompileFormat::Markdown | CompileFormat::All) {
+            let spec_path = dir.join("SPEC.md");
+            fs::write(&spec_path, &bundle.spec_markdown)?;
+            written_files.push(spec_path.display().to_string());
+
+            let roadmap_path = dir.join("ROADMAP.md");
+            fs::write(&roadmap_path, &bundle.roadmap_markdown)?;
+            written_files.push(roadmap_path.display().to_string());
+        }
+        if matches!(format, CompileFormat::LinearJson | CompileFormat::All) {
+            let backlog_json = exporter.export_linear_json(&bundle)?;
+            let linear_path = dir.join("linear-backlog.json");
+            fs::write(&linear_path, backlog_json)?;
+            written_files.push(linear_path.display().to_string());
+        }
+        return Ok(CompileResult {
+            project_name,
+            ticket_count,
+            written_files,
+            stdout_content: None,
+        });
+    }
+
+    let stdout_content = match format {
+        CompileFormat::Markdown | CompileFormat::All => exporter.export_markdown(&bundle),
+        CompileFormat::LinearJson => exporter.export_linear_json(&bundle)?,
+    };
+    Ok(CompileResult {
+        project_name,
+        ticket_count,
+        written_files: Vec::new(),
+        stdout_content: Some(stdout_content),
+    })
+}
+
+/// Formats deterministic `routeloom check` diagnostics as a valid SARIF 2.1.0 document.
+#[must_use]
+pub fn format_check_sarif(out: &CheckOutput) -> Value {
+    let mut rules_map: BTreeMap<&'static str, (&'static str, &'static str)> = BTreeMap::new();
+    let mut results = Vec::new();
+
+    for err in &out.parse_errors {
+        rules_map.insert(
+            "corrupt_toml",
+            ("Corrupt or unreadable TOML file under .routeloom/", "error"),
+        );
+        let uri = format!(".routeloom/{}", err.relative_path);
+        let mut physical = json!({
+            "artifactLocation": { "uri": uri }
+        });
+        if let Some(line) = err.line {
+            let mut region = json!({ "startLine": line });
+            if let Some(col) = err.column {
+                region["startColumn"] = json!(col);
+            }
+            physical["region"] = region;
+        }
+        results.push(json!({
+            "ruleId": "corrupt_toml",
+            "level": "error",
+            "message": { "text": err.message },
+            "locations": [{ "physicalLocation": physical }],
+        }));
+    }
+
+    for item in &out.report.items {
+        let rule_id = diagnostic_code_id(item.code);
+        let level = sarif_level(item.severity);
+        rules_map
+            .entry(rule_id)
+            .or_insert_with(|| (diagnostic_code_summary(item.code), level));
+        let uri = item
+            .entity_id
+            .as_ref()
+            .map_or_else(|| ".routeloom/manifest.toml".to_owned(), entity_sarif_uri);
+        results.push(json!({
+            "ruleId": rule_id,
+            "level": level,
+            "message": { "text": item.message },
+            "locations": [{
+                "physicalLocation": {
+                    "artifactLocation": { "uri": uri }
+                }
+            }],
+        }));
+    }
+
+    let rules: Vec<Value> = rules_map
+        .into_iter()
+        .map(|(id, (desc, level))| {
+            json!({
+                "id": id,
+                "shortDescription": { "text": desc },
+                "defaultConfiguration": { "level": level },
+            })
+        })
+        .collect();
+
+    json!({
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {
+                "driver": {
+                    "name": "RouteLoom",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "informationUri": "https://github.com/samuelalcaraz2006-droid/routeloom",
+                    "rules": rules,
+                }
+            },
+            "results": results,
+        }]
+    })
+}
+
+const fn sarif_level(severity: DiagnosticSeverity) -> &'static str {
+    match severity {
+        DiagnosticSeverity::Error => "error",
+        DiagnosticSeverity::Warning => "warning",
+        DiagnosticSeverity::Info => "note",
+    }
+}
+
+const fn diagnostic_code_id(code: DiagnosticCode) -> &'static str {
+    match code {
+        DiagnosticCode::MissingRef => "missing_ref",
+        DiagnosticCode::DecisionCycle => "decision_cycle",
+        DiagnosticCode::DuplicateCode => "duplicate_code",
+        DiagnosticCode::StaleElement => "stale_element",
+        DiagnosticCode::DeadEndSurface => "dead_end_surface",
+        DiagnosticCode::OrphanSurface => "orphan_surface",
+        DiagnosticCode::MissingState => "missing_state",
+        DiagnosticCode::ScenarioEmpty => "scenario_empty",
+        DiagnosticCode::ScenarioBlockedStep => "scenario_blocked_step",
+        DiagnosticCode::ScenarioMissingStepState => "scenario_missing_step_state",
+        DiagnosticCode::ScenarioBrokenTransition => "scenario_broken_transition",
+        DiagnosticCode::RlsUiAsymmetry => "rls_ui_asymmetry",
+        DiagnosticCode::RuleUnbound => "rule_unbound",
+        DiagnosticCode::ObjectMissingRls => "object_missing_rls",
+        DiagnosticCode::StaleTrackerTicket => "stale_tracker_ticket",
+        DiagnosticCode::SurfaceCognitiveOverload => "surface_cognitive_overload",
+        DiagnosticCode::WireframeUnrepresentedRule => "wireframe_unrepresented_rule",
+        DiagnosticCode::WireframeOrphanBlock => "wireframe_orphan_block",
+    }
+}
+
+const fn diagnostic_code_summary(code: DiagnosticCode) -> &'static str {
+    match code {
+        DiagnosticCode::MissingRef => "Referenced entity does not exist",
+        DiagnosticCode::DecisionCycle => "Normative cycle detected among decisions",
+        DiagnosticCode::DuplicateCode => "Duplicate entity code detected",
+        DiagnosticCode::StaleElement => "Entity requires reconciliation with updated references",
+        DiagnosticCode::DeadEndSurface => "Surface has no outgoing navigation links",
+        DiagnosticCode::OrphanSurface => "Surface has no incoming or outgoing links",
+        DiagnosticCode::MissingState => "Surface is missing required UI state coverage",
+        DiagnosticCode::ScenarioEmpty => "Scenario defines no steps",
+        DiagnosticCode::ScenarioBlockedStep => {
+            "Scenario step accesses a surface blocked for its persona"
+        }
+        DiagnosticCode::ScenarioMissingStepState => "Scenario step targets a missing UI state",
+        DiagnosticCode::ScenarioBrokenTransition => {
+            "Scenario transitions between unlinked surfaces"
+        }
+        DiagnosticCode::RlsUiAsymmetry => {
+            "Asymmetry between UI persona access and DomainObject RLS matrix"
+        }
+        DiagnosticCode::RuleUnbound => "BusinessRule is not bound to any DomainObject or Surface",
+        DiagnosticCode::ObjectMissingRls => {
+            "DomainObject has an empty RLS matrix while personas exist"
+        }
+        DiagnosticCode::StaleTrackerTicket => {
+            "Active tracker ticket points to a stale RouteLoom entity"
+        }
+        DiagnosticCode::SurfaceCognitiveOverload => {
+            "Surface exceeds recommended cognitive load or P1 block budget"
+        }
+        DiagnosticCode::WireframeUnrepresentedRule => {
+            "Surface business rule is not referenced by any wireframe block"
+        }
+        DiagnosticCode::WireframeOrphanBlock => {
+            "Wireframe block references a missing graph entity or persona"
+        }
+    }
+}
+
+fn entity_sarif_uri(id: &EntityId) -> String {
+    let dir = match id.prefix() {
+        "dec" => "decisions",
+        "surf" => "surfaces",
+        "pers" => "personas",
+        "scen" => "scenarios",
+        "rm" => "rules",
+        "obj" => "objects",
+        "prop" => "local/proposals",
+        _ => return ".routeloom/manifest.toml".to_owned(),
+    };
+    format!(".routeloom/{dir}/{}.toml", id.as_str())
 }

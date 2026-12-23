@@ -15,7 +15,14 @@ export function CommandPalette() {
   const setOpen = useStudioStore((s) => s.setCommandPaletteOpen);
   const surfaces = useStudioStore((s) => s.surfaces);
   const decisions = useStudioStore((s) => s.decisions);
+  const personas = useStudioStore((s) => s.personas);
+  const scenarios = useStudioStore((s) => s.scenarios);
+  const rules = useStudioStore((s) => s.rules);
+  const objects = useStudioStore((s) => s.objects);
   const setActiveTab = useStudioStore((s) => s.setActiveTab);
+  const setActivePersonaId = useStudioStore((s) => s.setActivePersonaId);
+  const startWalkthrough = useStudioStore((s) => s.startWalkthrough);
+  const openRule = useStudioStore((s) => s.openRule);
   const selectEntity = useStudioStore((s) => s.selectEntity);
   const copyContextPack = useStudioStore((s) => s.copyContextPack);
   const runScan = useStudioStore((s) => s.runScan);
@@ -88,7 +95,68 @@ export function CommandPalette() {
         meta: "Vue",
         action: () => setActiveTab("decisions"),
       },
+      {
+        id: "action:tab-matrix",
+        label: "Aller à la Matrice des trous",
+        meta: "Vue",
+        action: () => setActiveTab("matrix"),
+      },
+      {
+        id: "action:tab-wireframe",
+        label: "Ouvrir l'atelier Wireframe",
+        meta: "Vue",
+        action: () => setActiveTab("wireframe"),
+      },
+      {
+        id: "action:tab-scenarios",
+        label: "Aller aux Parcours (Personas & Scénarios)",
+        meta: "Vue",
+        action: () => setActiveTab("scenarios"),
+      },
+      {
+        id: "action:tab-rules",
+        label: "Aller aux Règles & RLS",
+        meta: "Vue",
+        action: () => setActiveTab("rules"),
+      },
+      {
+        id: "action:tab-specs",
+        label: "Aller aux Specs & Export",
+        meta: "Vue",
+        action: () => setActiveTab("specs"),
+      },
     ];
+
+    const ruleItems: PaletteItem[] = rules.map((r) => ({
+      id: `rm:${r.id}`,
+      label: `${r.code} — ${r.title}`,
+      meta: `Règle · ${r.severity.toUpperCase()}`,
+      action: () => openRule(r.id),
+    }));
+
+    const objectItems: PaletteItem[] = objects.map((o) => ({
+      id: `obj:${o.id}`,
+      label: o.name,
+      meta: `Objet · ${o.fields.length} champ(s)`,
+      action: () => openRule(o.id),
+    }));
+
+    const personaItems: PaletteItem[] = personas.map((p) => ({
+      id: `pers:${p.id}`,
+      label: `Lentille Persona : ${p.name}`,
+      meta: `${p.role}${p.plan ? ` · ${p.plan}` : ""}`,
+      action: () => {
+        setActiveTab("canvas");
+        setActivePersonaId(p.id);
+      },
+    }));
+
+    const scenarioItems: PaletteItem[] = scenarios.map((sc) => ({
+      id: `scen:${sc.id}`,
+      label: `Walkthrough : ${sc.code} — ${sc.title}`,
+      meta: `${sc.steps.length} étape(s)`,
+      action: () => startWalkthrough(sc.id),
+    }));
 
     const surfaceItems: PaletteItem[] = surfaces.map((s) => ({
       id: `surf:${s.id}`,
@@ -111,14 +179,37 @@ export function CommandPalette() {
     }));
 
     const q = query.trim().toLowerCase();
-    const all = [...actions, ...surfaceItems, ...decisionItems];
+    const all = [
+      ...actions,
+      ...scenarioItems,
+      ...personaItems,
+      ...ruleItems,
+      ...objectItems,
+      ...surfaceItems,
+      ...decisionItems,
+    ];
     if (!q) {
       return all;
     }
     return all.filter(
       (i) => i.label.toLowerCase().includes(q) || i.meta.toLowerCase().includes(q),
     );
-  }, [surfaces, decisions, query, runScan, copyContextPack, setActiveTab, selectEntity]);
+  }, [
+    surfaces,
+    decisions,
+    personas,
+    scenarios,
+    rules,
+    objects,
+    query,
+    runScan,
+    copyContextPack,
+    setActiveTab,
+    setActivePersonaId,
+    startWalkthrough,
+    openRule,
+    selectEntity,
+  ]);
 
   return (
     <dialog

@@ -17,6 +17,16 @@ pub struct ReadMacroIndexParams {}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ReadIngestionPackParams {}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadPageIaPackParams {
+    pub surface_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ReadContextPackParams {
     pub target_id: String,
     #[serde(default)]
@@ -78,6 +88,32 @@ pub fn validate_proposal_patch(patch: &ProposalPatch) -> Result<(), String> {
         } if code.trim().is_empty() || title.trim().is_empty() || statement.trim().is_empty() => {
             Err("decision code, title, and statement cannot be empty".to_owned())
         }
+        ProposalPatch::CreatePersona { name, role, .. }
+            if name.trim().is_empty() || role.trim().is_empty() =>
+        {
+            Err("persona name and role cannot be empty".to_owned())
+        }
+        ProposalPatch::CreateBusinessRule {
+            code,
+            title,
+            statement,
+            ..
+        } if code.trim().is_empty() || title.trim().is_empty() || statement.trim().is_empty() => {
+            Err("business rule code, title, and statement cannot be empty".to_owned())
+        }
+        ProposalPatch::CreateScenario { code, title, .. }
+            if code.trim().is_empty() || title.trim().is_empty() =>
+        {
+            Err("scenario code and title cannot be empty".to_owned())
+        }
+        ProposalPatch::UpdateWireframe { blocks, .. } if blocks.is_empty() => {
+            Err("wireframe update must contain at least one block".to_owned())
+        }
+        ProposalPatch::UpdateWireframe { blocks, .. }
+            if blocks.iter().any(|b| b.label.trim().is_empty()) =>
+        {
+            Err("wireframe block label cannot be empty".to_owned())
+        }
         _ => Ok(()),
     }
 }
@@ -92,13 +128,23 @@ pub fn tool_definitions(mode: McpMode) -> Value {
             "inputSchema": schema_for!(ReadMacroIndexParams),
         }),
         json!({
+            "name": "read_ingestion_pack",
+            "description": "Returns a compact onboarding/ingestion pack summarizing zones, objects, personas, and surfaces without intent (<= 3 000 tokens target).",
+            "inputSchema": schema_for!(ReadIngestionPackParams),
+        }),
+        json!({
+            "name": "read_page_ia_pack",
+            "description": "Returns a compact intra-page information architecture pack for a Surface (archetype, cognitive budget, ranked objects, grill questions, persona divergences; <= 2 500 tokens target).",
+            "inputSchema": schema_for!(ReadPageIaPackParams),
+        }),
+        json!({
             "name": "read_context_pack",
             "description": "Returns a Level-2 focused context pack scoped around target_id (active decisions only, P1/P2/P3).",
             "inputSchema": schema_for!(ReadContextPackParams),
         }),
         json!({
             "name": "read_entity",
-            "description": "Returns the Level-3 complete unit fiche for a Decision, Surface, or Proposal.",
+            "description": "Returns the Level-3 complete unit fiche for a Decision, Surface, Persona, Scenario, BusinessRule, DomainObject, or Proposal.",
             "inputSchema": schema_for!(ReadEntityParams),
         }),
         json!({

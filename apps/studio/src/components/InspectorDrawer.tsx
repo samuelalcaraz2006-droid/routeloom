@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
-import { AlertTriangle, CheckCircle2, ClipboardCopy, Link2, X } from "lucide-react";
-import type { StateCoverage, SurfaceStateKey } from "../generated";
+import { AlertTriangle, CheckCircle2, ClipboardCopy, LayoutGrid, Link2, X } from "lucide-react";
+import { ARCHETYPE_OPTIONS, FIDELITY_OPTIONS } from "../data/wireframeCatalog";
+import type { Fidelity, StateCoverage, SurfaceArchetype, SurfaceStateKey } from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
 import { SURFACE_STATES } from "./SurfaceNode";
 import { Button, Chip, InfoNote } from "./ui";
@@ -51,10 +52,16 @@ export function InspectorDrawer() {
   const selectedId = useStudioStore((s) => s.selectedId);
   const surfaces = useStudioStore((s) => s.surfaces);
   const decisions = useStudioStore((s) => s.decisions);
+  const rules = useStudioStore((s) => s.rules);
+  const objects = useStudioStore((s) => s.objects);
+  const trackerLinks = useStudioStore((s) => s.trackerLinks);
   const statuses = useStudioStore((s) => s.statuses);
   const setInspectorOpen = useStudioStore((s) => s.setInspectorOpen);
   const updateSurface = useStudioStore((s) => s.updateSurface);
   const reconcileSurface = useStudioStore((s) => s.reconcileSurface);
+  const openWireframeForSurface = useStudioStore((s) => s.openWireframeForSurface);
+  const openRule = useStudioStore((s) => s.openRule);
+  const openObject = useStudioStore((s) => s.openObject);
   const copyContextPack = useStudioStore((s) => s.copyContextPack);
 
   const [selectedDecisionId, setSelectedDecisionId] = useState("");
@@ -81,6 +88,21 @@ export function InspectorDrawer() {
       states: { ...surface.states, [key]: value },
     });
   }
+
+  const linkedRules = surface
+    ? rules.filter((r) => r.surface_ids.includes(surface.id))
+    : [];
+
+  const linkedObjects = surface
+    ? (surface.object_refs ?? []).map((objId) => ({
+        id: objId,
+        object: objects.find((o) => o.id === objId) ?? null,
+      }))
+    : [];
+
+  const linkedTickets = surface
+    ? trackerLinks.filter((t) => t.entity_id === surface.id)
+    : [];
 
   const linkedDecisions = surface
     ? Object.entries(surface.validated_refs)
@@ -209,6 +231,20 @@ export function InspectorDrawer() {
               >
                 {surface.code_binding?.route_pattern ?? "Non liée au code"}
               </code>
+              {(surface.zone?.trim() || surface.external_entry) && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {surface.zone?.trim() && (
+                    <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+                      Zone : {surface.zone.trim()}
+                    </Chip>
+                  )}
+                  {surface.external_entry && (
+                    <Chip tone="info" dot className="px-1.5 py-0 text-[10px]">
+                      Entrée externe
+                    </Chip>
+                  )}
+                </div>
+              )}
             </div>
 
             {surface.summary && (
@@ -227,6 +263,80 @@ export function InspectorDrawer() {
                 </p>
               </div>
             )}
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label
+                  htmlFor="inspector-fidelity"
+                  className="block text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--text-low)" }}
+                >
+                  Fidélité
+                </label>
+                <select
+                  id="inspector-fidelity"
+                  value={surface.fidelity}
+                  onChange={(e) =>
+                    void updateSurface({
+                      ...surface,
+                      fidelity: e.target.value as Fidelity,
+                    })
+                  }
+                  className="at-input mt-1.5 w-full px-2 py-1.5 text-xs"
+                >
+                  {FIDELITY_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="inspector-archetype"
+                  className="block text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--text-low)" }}
+                >
+                  Archétype
+                </label>
+                <select
+                  id="inspector-archetype"
+                  value={surface.archetype ?? ""}
+                  onChange={(e) =>
+                    void updateSurface({
+                      ...surface,
+                      archetype:
+                        e.target.value === ""
+                          ? undefined
+                          : (e.target.value as SurfaceArchetype),
+                    })
+                  }
+                  className="at-input mt-1.5 w-full px-2 py-1.5 text-xs"
+                >
+                  <option value="">Aucun</option>
+                  {ARCHETYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              className="w-full"
+              onClick={() => openWireframeForSurface(surface.id)}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="tabular-nums">
+                Ouvrir le Wireframe
+                {(surface.wireframe?.blocks.length ?? 0) > 0
+                  ? ` (${surface.wireframe?.blocks.length} bloc${(surface.wireframe?.blocks.length ?? 0) > 1 ? "s" : ""})`
+                  : ""}
+              </span>
+            </Button>
 
             <div>
               <p
@@ -380,6 +490,99 @@ export function InspectorDrawer() {
                 </div>
               )}
             </div>
+
+            {linkedRules.length > 0 && (
+              <div>
+                <p
+                  className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--text-low)" }}
+                >
+                  Règles métier ({linkedRules.length})
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {linkedRules.map((rule) => (
+                    <button
+                      key={rule.id}
+                      type="button"
+                      onClick={() => openRule(rule.id)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-[7px] border px-2 py-0.5 text-[11px] font-medium font-mono-code transition-colors hover:bg-[var(--brand-tint)]"
+                      style={{
+                        backgroundColor: "var(--surface-s1)",
+                        borderColor: "var(--outline-med)",
+                        color: "var(--brand-text)",
+                      }}
+                      title={rule.title}
+                    >
+                      {rule.code}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {linkedObjects.length > 0 && (
+              <div>
+                <p
+                  className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--text-low)" }}
+                >
+                  Objets métier liés ({linkedObjects.length})
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {linkedObjects.map(({ id, object }) =>
+                    object ? (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => openObject(object.id)}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-[7px] border px-2 py-0.5 text-[11px] font-medium transition-colors hover:bg-[var(--brand-tint)]"
+                        style={{
+                          backgroundColor: "var(--surface-s1)",
+                          borderColor: "var(--outline-med)",
+                          color: "var(--text-high)",
+                        }}
+                        title={object.table_name ?? object.description}
+                      >
+                        <span>{object.name}</span>
+                        {object.table_name && (
+                          <code className="font-mono-code text-[10px]" style={{ color: "var(--text-med)" }}>
+                            {object.table_name}
+                          </code>
+                        )}
+                      </button>
+                    ) : (
+                      <Chip key={id} tone="neutral" mono className="px-1.5 py-0.5 text-[10px]">
+                        {id}
+                      </Chip>
+                    ),
+                  )}
+                </div>
+              </div>
+            )}
+
+            {linkedTickets.length > 0 && (
+              <div>
+                <p
+                  className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--text-low)" }}
+                >
+                  Tickets Linear ({linkedTickets.length})
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {linkedTickets.map((link) => (
+                    <Chip
+                      key={link.id}
+                      tone={isStale ? "warning" : "neutral"}
+                      mono
+                      dot={isStale}
+                      className="px-1.5 py-0.5 text-[10px]"
+                    >
+                      {link.ticket_key} · {link.status}
+                    </Chip>
+                  ))}
+                </div>
+              </div>
+            )}
           </>
         )}
 

@@ -15,6 +15,7 @@ use tokio::task::JoinHandle;
 
 use crate::daemon_info::{generate_session_token, write_daemon_info, DaemonInfo, DaemonInfoGuard};
 use crate::error::ServerError;
+use crate::preview_proxy;
 use crate::routes;
 use crate::security::security_middleware;
 use crate::state::AppState;
@@ -33,6 +34,7 @@ pub struct ServerConfig {
     pub fallback_random_port: bool,
     pub offline: bool,
     pub no_ai: bool,
+    pub data_dir_override: Option<PathBuf>,
 }
 
 impl ServerConfig {
@@ -44,6 +46,7 @@ impl ServerConfig {
             fallback_random_port: true,
             offline: false,
             no_ai: false,
+            data_dir_override: None,
         }
     }
 }
@@ -94,10 +97,28 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(routes::list_surfaces).post(routes::create_surface),
         )
         .route("/surfaces/{id}", put(routes::update_surface))
+        .route("/surfaces/{id}/page-ia", get(routes::get_surface_page_ia))
         .route(
             "/surfaces/{id}/reconcile",
             post(routes::post_reconcile_surface),
         )
+        .route(
+            "/personas",
+            get(routes::list_personas).post(routes::create_persona),
+        )
+        .route(
+            "/personas/{id}",
+            put(routes::update_persona).delete(routes::delete_persona),
+        )
+        .route(
+            "/scenarios",
+            get(routes::list_scenarios).post(routes::create_scenario),
+        )
+        .route(
+            "/scenarios/{id}",
+            put(routes::update_scenario).delete(routes::delete_scenario),
+        )
+        .merge(domain_api_routes())
         .route("/layout", put(routes::put_layout))
         .route(
             "/proposals",
@@ -109,6 +130,25 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/packs/macro", get(routes::get_macro_pack))
         .route("/packs/focused", get(routes::get_focused_pack))
         .route("/packs/entity/{id}", get(routes::get_entity_pack))
+        .route("/packs/ingestion", get(routes::get_ingestion_pack))
+        .route("/packs/page-ia/{id}", get(routes::get_page_ia_pack))
+        .route(
+            "/preview-profiles",
+            get(preview_proxy::list_preview_profiles).post(preview_proxy::create_preview_profile),
+        )
+        .route(
+            "/preview-profiles/{id}",
+            put(preview_proxy::update_preview_profile)
+                .delete(preview_proxy::delete_preview_profile),
+        )
+        .route(
+            "/preview-profiles/{id}/simulate",
+            post(preview_proxy::simulate_preview_profile),
+        )
+        .route(
+            "/preview-profiles/{id}/clear-cookies",
+            post(preview_proxy::clear_preview_profile_cookies),
+        )
         .route("/events", get(routes::get_events))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn_with_state(
@@ -119,7 +159,38 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .nest("/api", api)
         .fallback(crate::studio_assets::serve_studio_asset)
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            preview_proxy::preview_proxy_middleware,
+        ))
         .with_state(state)
+}
+
+fn domain_api_routes() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/rules", get(routes::list_rules).post(routes::create_rule))
+        .route(
+            "/rules/{id}",
+            put(routes::update_rule).delete(routes::delete_rule),
+        )
+        .route(
+            "/objects",
+            get(routes::list_objects).post(routes::create_object),
+        )
+        .route(
+            "/objects/{id}",
+            put(routes::update_object).delete(routes::delete_object),
+        )
+        .route(
+            "/tracker-links",
+            get(routes::list_tracker_links).post(routes::create_tracker_link),
+        )
+        .route(
+            "/tracker-links/{id}",
+            put(routes::update_tracker_link).delete(routes::delete_tracker_link),
+        )
+        .route("/compile", get(routes::get_compile))
+        .route("/export/linear", post(routes::post_export_linear))
 }
 
 /// Binds strictly on `127.0.0.1`, writes `daemon.json` (`0600`), starts the debounced watcher,
@@ -130,12 +201,13 @@ pub async fn spawn_server(config: ServerConfig) -> Result<RunningServer, ServerE
     let addr = listener.local_addr()?;
     let token = generate_session_token();
 
-    let state = Arc::new(AppState::new(
+    let state = Arc::new(AppState::new_with_data_dir(
         store.clone(),
         addr.port(),
         token.clone(),
         config.offline,
         config.no_ai,
+        config.data_dir_override,
     )?);
 
     let daemon_info = DaemonInfo {

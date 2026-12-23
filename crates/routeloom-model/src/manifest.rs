@@ -60,6 +60,62 @@ fn default_locale() -> String {
 pub struct ScannersConfig {
     #[serde(default)]
     pub nextjs: NextjsScannerConfig,
+    #[serde(default)]
+    pub sql: SqlScannerConfig,
+    #[serde(default)]
+    pub backend: BackendScannerConfig,
+}
+
+/// Static SQL / migrations scanner configuration (Postgres / Supabase).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct SqlScannerConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_migration_dirs")]
+    pub migration_dirs: Vec<String>,
+}
+
+impl Default for SqlScannerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            migration_dirs: default_migration_dirs(),
+        }
+    }
+}
+
+fn default_migration_dirs() -> Vec<String> {
+    vec![
+        "supabase/migrations".to_owned(),
+        "migrations".to_owned(),
+        "db/migrations".to_owned(),
+        "drizzle".to_owned(),
+    ]
+}
+
+/// Static backend (API routes, Server Actions) and email template scanner configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct BackendScannerConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub scan_api_routes: bool,
+    #[serde(default = "default_true")]
+    pub scan_emails: bool,
+}
+
+impl Default for BackendScannerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            scan_api_routes: true,
+            scan_emails: true,
+        }
+    }
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 /// Static Next.js App Router scanner configuration.

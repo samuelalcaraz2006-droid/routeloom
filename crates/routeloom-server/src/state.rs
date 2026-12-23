@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
 
@@ -8,6 +9,8 @@ use routeloom_store::RepoStore;
 use tokio::sync::broadcast;
 
 use crate::error::ServerError;
+use crate::preview_profiles::PreviewProfileStore;
+use crate::preview_proxy::{build_proxy_client, ProxyHttpClient};
 
 const MAX_EVENT_HISTORY: usize = 128;
 
@@ -16,6 +19,8 @@ pub struct AppState {
     pub store: RepoStore,
     pub graph: RwLock<ProductGraph>,
     pub events_tx: broadcast::Sender<DaemonEvent>,
+    pub preview_profiles: PreviewProfileStore,
+    pub proxy_client: ProxyHttpClient,
     history: RwLock<VecDeque<DaemonEvent>>,
     seq: AtomicU64,
     pub port: u16,
@@ -33,7 +38,24 @@ impl AppState {
         offline: bool,
         no_ai: bool,
     ) -> Result<Self, ServerError> {
+        Self::new_with_data_dir(store, port, token, offline, no_ai, None)
+    }
+
+    /// Initializes daemon state with an optional override for the off-repo preview data directory.
+    pub fn new_with_data_dir(
+        store: RepoStore,
+        port: u16,
+        token: String,
+        offline: bool,
+        no_ai: bool,
+        data_dir_override: Option<PathBuf>,
+    ) -> Result<Self, ServerError> {
         let snapshot = store.load_snapshot()?;
+        let project_id = snapshot.manifest.project.id.as_str().to_owned();
+        let preview_profiles = match data_dir_override {
+            Some(base_dir) => PreviewProfileStore::new_at(base_dir, &project_id)?,
+            None => PreviewProfileStore::for_project(&project_id)?,
+        };
         let graph = ProductGraph::from_snapshot(snapshot);
         let (events_tx, _) = broadcast::channel(256);
 
@@ -41,6 +63,8 @@ impl AppState {
             store,
             graph: RwLock::new(graph),
             events_tx,
+            preview_profiles,
+            proxy_client: build_proxy_client(),
             history: RwLock::new(VecDeque::new()),
             seq: AtomicU64::new(0),
             port,

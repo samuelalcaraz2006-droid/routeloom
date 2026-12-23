@@ -1,0 +1,168 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "DomainObject",
+  "description": "Canonical data entity owned by the product along with its RLS matrix and endpoints.\n\nScalar fields and primitive arrays (`endpoints`) precede array-of-tables (`fields`, `raw_policies`) and map tables (`rls_matrix`, `validated_refs`) so TOML serialization never triggers `ValueAfterTable`.",
+  "type": "object",
+  "required": [
+    "created_at",
+    "id",
+    "name",
+    "rev_hash",
+    "updated_at"
+  ],
+  "properties": {
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "description": {
+      "default": "",
+      "type": "string"
+    },
+    "endpoints": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "fields": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ObjectField"
+      }
+    },
+    "id": {
+      "$ref": "#/definitions/ObjectId"
+    },
+    "name": {
+      "type": "string"
+    },
+    "raw_policies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/SqlPolicySummary"
+      }
+    },
+    "rev_hash": {
+      "$ref": "#/definitions/RevHash"
+    },
+    "rls_enabled": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "rls_matrix": {
+      "default": {},
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/RlsPermissions"
+      }
+    },
+    "table_name": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "validated_refs": {
+      "default": {},
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/RevHash"
+      }
+    }
+  },
+  "definitions": {
+    "ObjectField": {
+      "description": "Attribute declared on a [`DomainObject`].",
+      "type": "object",
+      "required": [
+        "field_type",
+        "name"
+      ],
+      "properties": {
+        "field_type": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "notes": {
+          "default": "",
+          "type": "string"
+        },
+        "required": {
+          "default": false,
+          "type": "boolean"
+        }
+      }
+    },
+    "ObjectId": {
+      "description": "Immutable identifier for a `DomainObject` (`obj_<ulid>`).",
+      "type": "string"
+    },
+    "RevHash": {
+      "description": "Short semantic revision hash: first 8 lowercase hex characters of `blake3`.",
+      "type": "string"
+    },
+    "RlsPermissions": {
+      "description": "Row-Level Security CRUD permissions granted to a Persona on a [`DomainObject`].",
+      "type": "object",
+      "properties": {
+        "create": {
+          "default": false,
+          "type": "boolean"
+        },
+        "delete": {
+          "default": false,
+          "type": "boolean"
+        },
+        "read": {
+          "default": false,
+          "type": "boolean"
+        },
+        "update": {
+          "default": false,
+          "type": "boolean"
+        }
+      }
+    },
+    "SqlPolicySummary": {
+      "description": "Summary of a raw SQL RLS policy discovered by static migration replay.\n\nScalar/primitive-array fields precede struct/table fields for TOML safety.",
+      "type": "object",
+      "required": [
+        "commands",
+        "name"
+      ],
+      "properties": {
+        "app_roles": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "commands": {
+          "$ref": "#/definitions/RlsPermissions"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sql_roles": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

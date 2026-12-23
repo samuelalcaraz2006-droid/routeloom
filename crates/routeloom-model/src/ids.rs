@@ -140,6 +140,26 @@ define_prefixed_id!(
     "prop",
     "Immutable identifier for an AI Proposal (`prop_<ulid>`)."
 );
+define_prefixed_id!(
+    PersonaId,
+    "pers",
+    "Immutable identifier for a Persona (`pers_<ulid>`)."
+);
+define_prefixed_id!(
+    ScenarioId,
+    "scen",
+    "Immutable identifier for a Scenario (`scen_<ulid>`)."
+);
+define_prefixed_id!(
+    RuleId,
+    "rm",
+    "Immutable identifier for a `BusinessRule` (`rm_<ulid>`)."
+);
+define_prefixed_id!(
+    ObjectId,
+    "obj",
+    "Immutable identifier for a `DomainObject` (`obj_<ulid>`)."
+);
 
 /// Generic immutable identifier accepting any RouteLoom entity prefix.
 #[derive(
@@ -202,6 +222,30 @@ impl From<SurfaceId> for EntityId {
 
 impl From<ProposalId> for EntityId {
     fn from(value: ProposalId) -> Self {
+        Self(value.0)
+    }
+}
+
+impl From<PersonaId> for EntityId {
+    fn from(value: PersonaId) -> Self {
+        Self(value.0)
+    }
+}
+
+impl From<ScenarioId> for EntityId {
+    fn from(value: ScenarioId) -> Self {
+        Self(value.0)
+    }
+}
+
+impl From<RuleId> for EntityId {
+    fn from(value: RuleId) -> Self {
+        Self(value.0)
+    }
+}
+
+impl From<ObjectId> for EntityId {
+    fn from(value: ObjectId) -> Self {
         Self(value.0)
     }
 }

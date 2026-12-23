@@ -7,7 +7,12 @@ use ts_rs::TS;
 
 use crate::error::ModelError;
 use crate::hash::{compute_rev_hash, RevHash};
-use crate::ids::{EntityId, RelativePath, SurfaceId};
+use crate::ids::{EntityId, ObjectId, PersonaId, RelativePath, SurfaceId};
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
 
 /// Container kind represented by a Surface card on the canvas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
@@ -91,6 +96,7 @@ pub enum SurfaceStateKey {
 #[serde(rename_all = "kebab-case")]
 pub enum BindingOrigin {
     ScannerNextjs,
+    ScannerEmail,
     Manual,
 }
 
@@ -137,6 +143,7 @@ pub struct SurfaceStates {
 #[serde(rename_all = "snake_case")]
 pub enum EdgeKind {
     Navigation,
+    NavigationChrome,
     DataImpact,
     ErgonomicProposal,
 }
@@ -170,7 +177,10 @@ pub enum ReadingPriority {
     P3,
 }
 
-/// Low-fidelity semantic wireframe block (forward-compatible slot for V0.2).
+/// Low-fidelity semantic wireframe block enriched with graph provenance (`Page IA`).
+///
+/// All new fields are optional scalars/primitive arrays so existing TOML files stay valid and
+/// never trigger `ValueAfterTable`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct WireframeBlock {
     pub block_type: String,
@@ -180,6 +190,16 @@ pub struct WireframeBlock {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub constraint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub placement: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub target_surface_id: Option<SurfaceId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub graph_refs: Vec<EntityId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_for_personas: Vec<PersonaId>,
 }
 
 /// Semantic wireframe specification attached to a Surface (optional in V0.1).
@@ -207,6 +227,13 @@ pub struct Surface {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub archetype: Option<SurfaceArchetype>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub zone: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub external_entry: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub object_refs: Vec<ObjectId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub code_binding: Option<CodeBinding>,
@@ -266,10 +293,12 @@ impl Surface {
         Ok(&self.rev_hash)
     }
 
-    /// Normalizes ordering of edges for deterministic serialization.
+    /// Normalizes ordering of edges and object references for deterministic serialization.
     pub fn normalize(&mut self) {
         self.edges.sort();
         self.edges.dedup();
+        self.object_refs.sort();
+        self.object_refs.dedup();
     }
 
     /// Validates domain invariants (e.g. `off_app` surfaces must specify a channel).

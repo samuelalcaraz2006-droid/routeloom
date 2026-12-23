@@ -3,10 +3,12 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::ids::{DecisionId, ProposalId, SurfaceId};
+use crate::ids::{DecisionId, ObjectId, PersonaId, ProposalId, SurfaceId};
+use crate::rule::RuleSeverity;
+use crate::scenario::ScenarioStep;
 use crate::surface::{
     Fidelity, OffAppChannel, SurfaceArchetype, SurfaceEdge, SurfaceKind, SurfaceStates,
-    SurfaceStatus,
+    SurfaceStatus, WireframeBlock,
 };
 
 /// Analysis lens used when emitting a Proposal.
@@ -19,7 +21,7 @@ pub enum ProposalLens {
     Security,
 }
 
-/// Category of quarantined AI proposal.
+/// Category of quarantined AI or scanner proposal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum ProposalKind {
@@ -28,6 +30,10 @@ pub enum ProposalKind {
     DecisionDraft,
     EdgeProposal,
     ReconcileSuggestion,
+    PersonaDraft,
+    RuleDraft,
+    ScenarioDraft,
+    WireframeProposal,
 }
 
 /// Review state of a Proposal.
@@ -110,6 +116,45 @@ pub enum ProposalPatch {
     ReconcileSurface {
         surface_id: SurfaceId,
         note: String,
+    },
+    CreatePersona {
+        name: String,
+        role: String,
+        #[serde(default)]
+        plan: String,
+        #[serde(default)]
+        context: String,
+    },
+    CreateBusinessRule {
+        code: String,
+        title: String,
+        statement: String,
+        #[serde(default)]
+        severity: RuleSeverity,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        object_id: Option<ObjectId>,
+        #[serde(default)]
+        surface_ids: Vec<SurfaceId>,
+    },
+    CreateScenario {
+        code: String,
+        title: String,
+        #[serde(default)]
+        goal: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        persona_id: Option<PersonaId>,
+        #[serde(default)]
+        steps: Vec<ScenarioStep>,
+    },
+    UpdateWireframe {
+        surface_id: SurfaceId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        archetype: Option<SurfaceArchetype>,
+        #[serde(default)]
+        blocks: Vec<WireframeBlock>,
     },
 }
 

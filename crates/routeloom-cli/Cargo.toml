@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+publish = false
 description = "Minimal RouteLoom CLI (init, scan, check, pack) for V0.1 vertical slice."
 
 [[bin]]
@@ -22,6 +23,7 @@ routeloom-mcp.workspace = true
 routeloom-model.workspace = true
 routeloom-ports.workspace = true
 routeloom-scanner-nextjs.workspace = true
+routeloom-scanner-sql.workspace = true
 routeloom-server.workspace = true
 routeloom-store.workspace = true
 serde.workspace = true

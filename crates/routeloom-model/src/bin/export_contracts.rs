@@ -3,8 +3,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use routeloom_model::{
-    all_json_schemas, BlastRadiusReport, CanvasLayout, DaemonEvent, Decision, DiagnosticReport,
-    EntityStatusSummary, FocusedContextPack, MacroIndexPack, Manifest, Proposal, Surface,
+    all_json_schemas, BlastRadiusReport, BusinessRule, CanvasLayout, CompiledBundle, DaemonEvent,
+    Decision, DiagnosticReport, DomainObject, EntityStatusSummary, FocusedContextPack,
+    MacroIndexPack, Manifest, PageIaBlueprint, Persona, Proposal, Scenario, Surface,
+    TrackerLinksFile,
 };
 use ts_rs::TS;
 
@@ -51,12 +53,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Surface::export_all_to(&ts_dir)?;
     CanvasLayout::export_all_to(&ts_dir)?;
     Proposal::export_all_to(&ts_dir)?;
+    Persona::export_all_to(&ts_dir)?;
+    Scenario::export_all_to(&ts_dir)?;
+    BusinessRule::export_all_to(&ts_dir)?;
+    DomainObject::export_all_to(&ts_dir)?;
+    TrackerLinksFile::export_all_to(&ts_dir)?;
+    CompiledBundle::export_all_to(&ts_dir)?;
     MacroIndexPack::export_all_to(&ts_dir)?;
     FocusedContextPack::export_all_to(&ts_dir)?;
     BlastRadiusReport::export_all_to(&ts_dir)?;
     DiagnosticReport::export_all_to(&ts_dir)?;
     EntityStatusSummary::export_all_to(&ts_dir)?;
     DaemonEvent::export_all_to(&ts_dir)?;
+    PageIaBlueprint::export_all_to(&ts_dir)?;
 
     // Emit a deterministic barrel file re-exporting all generated types.
     let mut stems = Vec::new();

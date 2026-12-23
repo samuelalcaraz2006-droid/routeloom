@@ -6,10 +6,12 @@ use petgraph::stable_graph::StableDiGraph;
 use petgraph::visit::EdgeRef;
 use petgraph::Direction;
 use routeloom_model::{
-    BlastRadiusReport, CanvasLayout, Decision, DecisionId, DecisionStatus, DiagnosticCode,
-    DiagnosticItem, DiagnosticReport, DiagnosticSeverity, EdgeKind, EntityId, EntityStatusSummary,
-    ImpactedNode, ProposalId, StaleDetail, StaleReason, StaleStatus, StateCoverage, Surface,
-    SurfaceId, SurfaceStateKey, SurfaceStatus,
+    BlastRadiusReport, BusinessRule, CanvasLayout, Decision, DecisionId, DecisionStatus,
+    DiagnosticCode, DiagnosticItem, DiagnosticReport, DiagnosticSeverity, DomainObject, EdgeKind,
+    EntityId, EntityStatusSummary, ImpactedNode, ObjectId, Persona, PersonaAccessLevel, PersonaId,
+    ProposalId, ReadingPriority, RevHash, RuleId, RuleSeverity, Scenario, ScenarioId, StaleDetail,
+    StaleReason, StaleStatus, StateCoverage, Surface, SurfaceId, SurfaceKind, SurfaceStateKey,
+    SurfaceStatus, TrackerLinksFile, TrackerTicketStatus,
 };
 use routeloom_store::{CorruptFileError, LoadedProposal, RepoSnapshot};
 
@@ -20,6 +22,10 @@ use crate::error::GraphError;
 pub enum GraphNode {
     Decision(DecisionId),
     Surface(SurfaceId),
+    Persona(PersonaId),
+    Scenario(ScenarioId),
+    Rule(RuleId),
+    Object(ObjectId),
     MissingRef(EntityId),
 }
 
@@ -34,13 +40,28 @@ pub enum GraphEdge {
     SupersededBy,
     /// Topological link between Surfaces (cycles are valid and never flagged as normative errors).
     SurfaceLink(EdgeKind),
+    /// Visibility/access declaration from a Persona to a Surface.
+    PersonaAccess,
+    /// Usage Scenario references a Persona.
+    ScenarioUsesPersona,
+    /// Usage Scenario step visits a Surface.
+    ScenarioVisitsSurface,
+    /// `BusinessRule` enforces constraints on a `DomainObject`.
+    RuleAppliesToObject,
+    /// `BusinessRule` applies to a Surface.
+    RuleAppliesToSurface,
+    /// `DomainObject` declares RLS permissions for a Persona.
+    ObjectRlsPersona,
 }
 
 impl GraphEdge {
     /// Returns `true` when this edge represents a normative constraint.
     #[must_use]
     pub const fn is_normative(self) -> bool {
-        !matches!(self, Self::SurfaceLink(_))
+        matches!(
+            self,
+            Self::DecisionDependsOn | Self::ValidatedRef | Self::SupersededBy
+        )
     }
 }
 
@@ -52,6 +73,7 @@ pub enum DiagnosticScope {
     Stale,
     MissingRefs,
     Ergonomics,
+    Security,
 }
 
 /// In-memory semantic product graph built from a [`RepoSnapshot`].
@@ -71,82 +93,14 @@ impl ProductGraph {
     /// and computes every entity's [`StaleStatus`] strictly in RAM.
     #[must_use]
     pub fn from_snapshot(snapshot: RepoSnapshot) -> Self {
-        fn ensure_target(
-            graph: &mut StableDiGraph<GraphNode, GraphEdge>,
-            indices: &mut BTreeMap<EntityId, NodeIndex>,
-            missing_refs: &mut BTreeSet<EntityId>,
-            target: &EntityId,
-        ) -> NodeIndex {
-            if let Some(&idx) = indices.get(target) {
-                idx
-            } else {
-                missing_refs.insert(target.clone());
-                let idx = graph.add_node(GraphNode::MissingRef(target.clone()));
-                indices.insert(target.clone(), idx);
-                idx
-            }
-        }
-
         let mut graph = StableDiGraph::new();
         let mut indices = BTreeMap::new();
         let mut missing_refs = BTreeSet::new();
 
-        for id in snapshot.decisions.keys() {
-            let entity_id = EntityId::from(id.clone());
-            let idx = graph.add_node(GraphNode::Decision(id.clone()));
-            indices.insert(entity_id, idx);
-        }
-
-        for id in snapshot.surfaces.keys() {
-            let entity_id = EntityId::from(id.clone());
-            let idx = graph.add_node(GraphNode::Surface(id.clone()));
-            indices.insert(entity_id, idx);
-        }
-
-        // Wire Decision edges.
-        for decision in snapshot.decisions.values() {
-            let src_entity = EntityId::from(decision.id.clone());
-            let src_idx = indices[&src_entity];
-
-            for dep in &decision.depends_on {
-                let target_entity = EntityId::from(dep.clone());
-                let dst_idx =
-                    ensure_target(&mut graph, &mut indices, &mut missing_refs, &target_entity);
-                graph.add_edge(src_idx, dst_idx, GraphEdge::DecisionDependsOn);
-            }
-
-            if let Some(superseded_by) = &decision.superseded_by {
-                let target_entity = EntityId::from(superseded_by.clone());
-                let dst_idx =
-                    ensure_target(&mut graph, &mut indices, &mut missing_refs, &target_entity);
-                graph.add_edge(src_idx, dst_idx, GraphEdge::SupersededBy);
-            }
-
-            for target_entity in decision.validated_refs.keys() {
-                let dst_idx =
-                    ensure_target(&mut graph, &mut indices, &mut missing_refs, target_entity);
-                graph.add_edge(src_idx, dst_idx, GraphEdge::ValidatedRef);
-            }
-        }
-
-        // Wire Surface edges.
-        for surface in snapshot.surfaces.values() {
-            let src_entity = EntityId::from(surface.id.clone());
-            let src_idx = indices[&src_entity];
-
-            for edge in &surface.edges {
-                let target_entity = EntityId::from(edge.target_id.clone());
-                let dst_idx =
-                    ensure_target(&mut graph, &mut indices, &mut missing_refs, &target_entity);
-                graph.add_edge(src_idx, dst_idx, GraphEdge::SurfaceLink(edge.kind));
-            }
-
-            for target_entity in surface.validated_refs.keys() {
-                let dst_idx =
-                    ensure_target(&mut graph, &mut indices, &mut missing_refs, target_entity);
-                graph.add_edge(src_idx, dst_idx, GraphEdge::ValidatedRef);
-            }
-        }
+        register_nodes(&snapshot, &mut graph, &mut indices);
+        wire_decisions_and_surfaces(&snapshot, &mut graph, &mut indices, &mut missing_refs);
+        wire_personas_and_scenarios(&snapshot, &mut graph, &mut indices, &mut missing_refs);
+        wire_rules_and_objects(&snapshot, &mut graph, &mut indices, &mut missing_refs);
 
         let mut this = Self {
             snapshot,
@@ -164,78 +118,131 @@ impl ProductGraph {
 
         for decision in self.snapshot.decisions.values() {
             let entity_id = EntityId::from(decision.id.clone());
-            let status = self.compute_stale_for_refs(&decision.validated_refs);
-            statuses.insert(entity_id, status);
+            statuses.insert(
+                entity_id,
+                self.compute_stale_for_refs(&decision.validated_refs),
+            );
         }
 
         for surface in self.snapshot.surfaces.values() {
             let entity_id = EntityId::from(surface.id.clone());
-            let status = self.compute_stale_for_refs(&surface.validated_refs);
-            statuses.insert(entity_id, status);
+            statuses.insert(
+                entity_id,
+                self.compute_stale_for_refs(&surface.validated_refs),
+            );
+        }
+
+        for persona in self.snapshot.personas.values() {
+            let entity_id = EntityId::from(persona.id.clone());
+            statuses.insert(
+                entity_id,
+                self.compute_stale_for_refs(&persona.validated_refs),
+            );
+        }
+
+        for scenario in self.snapshot.scenarios.values() {
+            let entity_id = EntityId::from(scenario.id.clone());
+            statuses.insert(
+                entity_id,
+                self.compute_stale_for_refs(&scenario.validated_refs),
+            );
+        }
+
+        for rule in self.snapshot.rules.values() {
+            let entity_id = EntityId::from(rule.id.clone());
+            statuses.insert(entity_id, self.compute_stale_for_refs(&rule.validated_refs));
+        }
+
+        for object in self.snapshot.objects.values() {
+            let entity_id = EntityId::from(object.id.clone());
+            statuses.insert(
+                entity_id,
+                self.compute_stale_for_refs(&object.validated_refs),
+            );
         }
 
         self.stale_statuses = statuses;
     }
 
-    fn compute_stale_for_refs(
-        &self,
-        validated_refs: &BTreeMap<EntityId, routeloom_model::RevHash>,
-    ) -> StaleStatus {
-        let mut reasons = Vec::new();
-
-        for (target_id, validated_rev) in validated_refs {
-            if let Some(target_dec) = self.find_decision_by_entity(target_id) {
-                match target_dec.status {
-                    DecisionStatus::Superseded => {
-                        reasons.push(StaleDetail {
-                            target_id: target_id.clone(),
-                            reason: StaleReason::TargetSuperseded,
-                            validated_rev: validated_rev.clone(),
-                            current_rev: Some(target_dec.rev_hash.clone()),
-                        });
-                    }
-                    DecisionStatus::Deprecated => {
-                        reasons.push(StaleDetail {
-                            target_id: target_id.clone(),
-                            reason: StaleReason::TargetDeprecated,
-                            validated_rev: validated_rev.clone(),
-                            current_rev: Some(target_dec.rev_hash.clone()),
-                        });
-                    }
-                    DecisionStatus::Active if target_dec.rev_hash != *validated_rev => {
-                        reasons.push(StaleDetail {
-                            target_id: target_id.clone(),
-                            reason: StaleReason::HashMismatch,
-                            validated_rev: validated_rev.clone(),
-                            current_rev: Some(target_dec.rev_hash.clone()),
-                        });
-                    }
-                    DecisionStatus::Active => {}
-                }
-            } else if let Some(target_surf) = self.find_surface_by_entity(target_id) {
-                if target_surf.status == SurfaceStatus::Deprecated {
-                    reasons.push(StaleDetail {
-                        target_id: target_id.clone(),
-                        reason: StaleReason::TargetDeprecated,
-                        validated_rev: validated_rev.clone(),
-                        current_rev: Some(target_surf.rev_hash.clone()),
-                    });
-                } else if target_surf.rev_hash != *validated_rev {
-                    reasons.push(StaleDetail {
-                        target_id: target_id.clone(),
-                        reason: StaleReason::HashMismatch,
-                        validated_rev: validated_rev.clone(),
-                        current_rev: Some(target_surf.rev_hash.clone()),
-                    });
-                }
-            }
-        }
+    fn compute_stale_for_refs(&self, validated_refs: &BTreeMap<EntityId, RevHash>) -> StaleStatus {
+        let reasons: Vec<StaleDetail> = validated_refs
+            .iter()
+            .filter_map(|(target_id, validated_rev)| {
+                self.check_target_staleness(target_id, validated_rev)
+            })
+            .collect();
 
         if reasons.is_empty() {
             StaleStatus::Fresh
         } else {
             StaleStatus::Stale { reasons }
         }
+    }
+
+    fn check_target_staleness(
+        &self,
+        target_id: &EntityId,
+        validated_rev: &RevHash,
+    ) -> Option<StaleDetail> {
+        if let Some(target_dec) = self.find_decision_by_entity(target_id) {
+            return match target_dec.status {
+                DecisionStatus::Superseded => Some(StaleDetail {
+                    target_id: target_id.clone(),
+                    reason: StaleReason::TargetSuperseded,
+                    validated_rev: validated_rev.clone(),
+                    current_rev: Some(target_dec.rev_hash.clone()),
+                }),
+                DecisionStatus::Deprecated => Some(StaleDetail {
+                    target_id: target_id.clone(),
+                    reason: StaleReason::TargetDeprecated,
+                    validated_rev: validated_rev.clone(),
+                    current_rev: Some(target_dec.rev_hash.clone()),
+                }),
+                DecisionStatus::Active if target_dec.rev_hash != *validated_rev => {
+                    Some(StaleDetail {
+                        target_id: target_id.clone(),
+                        reason: StaleReason::HashMismatch,
+                        validated_rev: validated_rev.clone(),
+                        current_rev: Some(target_dec.rev_hash.clone()),
+                    })
+                }
+                DecisionStatus::Active => None,
+            };
+        }
+
+        if let Some(target_surf) = self.find_surface_by_entity(target_id) {
+            if target_surf.status == SurfaceStatus::Deprecated {
+                return Some(StaleDetail {
+                    target_id: target_id.clone(),
+                    reason: StaleReason::TargetDeprecated,
+                    validated_rev: validated_rev.clone(),
+                    current_rev: Some(target_surf.rev_hash.clone()),
+                });
+            }
+            if target_surf.rev_hash != *validated_rev {
+                return Some(StaleDetail {
+                    target_id: target_id.clone(),
+                    reason: StaleReason::HashMismatch,
+                    validated_rev: validated_rev.clone(),
+                    current_rev: Some(target_surf.rev_hash.clone()),
+                });
+            }
+            return None;
+        }
+
+        let current_rev = self
+            .find_persona_by_entity(target_id)
+            .map(|p| &p.rev_hash)
+            .or_else(|| self.find_scenario_by_entity(target_id).map(|s| &s.rev_hash))
+            .or_else(|| self.find_rule_by_entity(target_id).map(|r| &r.rev_hash))
+            .or_else(|| self.find_object_by_entity(target_id).map(|o| &o.rev_hash))?;
+
+        (*current_rev != *validated_rev).then(|| StaleDetail {
+            target_id: target_id.clone(),
+            reason: StaleReason::HashMismatch,
+            validated_rev: validated_rev.clone(),
+            current_rev: Some(current_rev.clone()),
+        })
     }
 
     /// Returns the underlying snapshot reference.
@@ -256,6 +263,30 @@ impl ProductGraph {
         self.snapshot.surfaces.get(id)
     }
 
+    /// Returns a Persona by typed identifier.
+    #[must_use]
+    pub fn persona(&self, id: &PersonaId) -> Option<&Persona> {
+        self.snapshot.personas.get(id)
+    }
+
+    /// Returns a Scenario by typed identifier.
+    #[must_use]
+    pub fn scenario(&self, id: &ScenarioId) -> Option<&Scenario> {
+        self.snapshot.scenarios.get(id)
+    }
+
+    /// Returns a `BusinessRule` by typed identifier.
+    #[must_use]
+    pub fn rule(&self, id: &RuleId) -> Option<&BusinessRule> {
+        self.snapshot.rules.get(id)
+    }
+
+    /// Returns a `DomainObject` by typed identifier.
+    #[must_use]
+    pub fn object(&self, id: &ObjectId) -> Option<&DomainObject> {
+        self.snapshot.objects.get(id)
+    }
+
     /// Returns all Decisions sorted deterministically by ID.
     #[must_use]
     pub const fn decisions(&self) -> &BTreeMap<DecisionId, Decision> {
@@ -266,6 +297,36 @@ impl ProductGraph {
     #[must_use]
     pub const fn surfaces(&self) -> &BTreeMap<SurfaceId, Surface> {
         &self.snapshot.surfaces
+    }
+
+    /// Returns all Personas sorted deterministically by ID.
+    #[must_use]
+    pub const fn personas(&self) -> &BTreeMap<PersonaId, Persona> {
+        &self.snapshot.personas
+    }
+
+    /// Returns all Scenarios sorted deterministically by ID.
+    #[must_use]
+    pub const fn scenarios(&self) -> &BTreeMap<ScenarioId, Scenario> {
+        &self.snapshot.scenarios
+    }
+
+    /// Returns all `BusinessRule` entries sorted deterministically by ID.
+    #[must_use]
+    pub const fn rules(&self) -> &BTreeMap<RuleId, BusinessRule> {
+        &self.snapshot.rules
+    }
+
+    /// Returns all `DomainObject` entries sorted deterministically by ID.
+    #[must_use]
+    pub const fn objects(&self) -> &BTreeMap<ObjectId, DomainObject> {
+        &self.snapshot.objects
+    }
+
+    /// Returns persisted external tracker traceability links.
+    #[must_use]
+    pub const fn tracker_links(&self) -> &TrackerLinksFile {
+        &self.snapshot.tracker_links
     }
 
     /// Returns all loaded Proposals (local and staged).
@@ -426,6 +487,10 @@ impl ProductGraph {
                 let entity_id = match &self.graph[src_idx] {
                     GraphNode::Decision(id) => EntityId::from(id.clone()),
                     GraphNode::Surface(id) => EntityId::from(id.clone()),
+                    GraphNode::Persona(id) => EntityId::from(id.clone()),
+                    GraphNode::Scenario(id) => EntityId::from(id.clone()),
+                    GraphNode::Rule(id) => EntityId::from(id.clone()),
+                    GraphNode::Object(id) => EntityId::from(id.clone()),
                     GraphNode::MissingRef(_) => continue,
                 };
                 if entity_id == root_entity {
@@ -467,6 +532,7 @@ impl ProductGraph {
         let include_stale = matches!(scope, DiagnosticScope::All | DiagnosticScope::Stale);
         let include_ergonomics =
             matches!(scope, DiagnosticScope::All | DiagnosticScope::Ergonomics);
+        let include_security = matches!(scope, DiagnosticScope::All | DiagnosticScope::Security);
         let include_structural = matches!(scope, DiagnosticScope::All);
 
         if include_missing {
@@ -481,40 +547,7 @@ impl ProductGraph {
         }
 
         if include_structural {
-            for cycle in self.find_decision_cycles() {
-                let joined = cycle
-                    .iter()
-                    .map(DecisionId::as_str)
-                    .collect::<Vec<_>>()
-                    .join(" -> ");
-                items.push(DiagnosticItem {
-                    code: DiagnosticCode::DecisionCycle,
-                    severity: DiagnosticSeverity::Error,
-                    entity_id: cycle.first().cloned().map(EntityId::from),
-                    message: format!("Normative decision cycle detected: {joined}"),
-                });
-            }
-
-            let mut by_code: BTreeMap<&str, Vec<&DecisionId>> = BTreeMap::new();
-            for dec in self.snapshot.decisions.values() {
-                if dec.status == DecisionStatus::Active {
-                    by_code.entry(dec.code.as_str()).or_default().push(&dec.id);
-                }
-            }
-            for (code, ids) in by_code {
-                if ids.len() > 1 {
-                    let first = EntityId::from(ids[0].clone());
-                    items.push(DiagnosticItem {
-                        code: DiagnosticCode::DuplicateCode,
-                        severity: DiagnosticSeverity::Error,
-                        entity_id: Some(first),
-                        message: format!(
-                            "Active decision code `{code}` is duplicated across {} decisions",
-                            ids.len()
-                        ),
-                    });
-                }
-            }
+            self.collect_structural_diagnostics(&mut items);
         }
 
         if include_stale {
@@ -537,6 +570,10 @@ impl ProductGraph {
             self.collect_ergonomics_diagnostics(&mut items);
         }
 
+        if include_security {
+            self.collect_security_diagnostics(&mut items);
+        }
+
         let error_count = items
             .iter()
             .filter(|i| i.severity == DiagnosticSeverity::Error)
@@ -550,6 +587,260 @@ impl ProductGraph {
             items,
             error_count,
             warning_count,
+        }
+    }
+
+    fn collect_structural_diagnostics(&self, items: &mut Vec<DiagnosticItem>) {
+        for cycle in self.find_decision_cycles() {
+            let joined = cycle
+                .iter()
+                .map(DecisionId::as_str)
+                .collect::<Vec<_>>()
+                .join(" -> ");
+            items.push(DiagnosticItem {
+                code: DiagnosticCode::DecisionCycle,
+                severity: DiagnosticSeverity::Error,
+                entity_id: cycle.first().cloned().map(EntityId::from),
+                message: format!("Normative decision cycle detected: {joined}"),
+            });
+        }
+
+        let mut by_code: BTreeMap<&str, Vec<&DecisionId>> = BTreeMap::new();
+        for dec in self.snapshot.decisions.values() {
+            if dec.status == DecisionStatus::Active {
+                by_code.entry(dec.code.as_str()).or_default().push(&dec.id);
+            }
+        }
+        for (code, ids) in by_code {
+            if ids.len() > 1 {
+                let first = EntityId::from(ids[0].clone());
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::DuplicateCode,
+                    severity: DiagnosticSeverity::Error,
+                    entity_id: Some(first),
+                    message: format!(
+                        "Active decision code `{code}` is duplicated across {} decisions",
+                        ids.len()
+                    ),
+                });
+            }
+        }
+
+        let mut scen_by_code: BTreeMap<&str, Vec<&ScenarioId>> = BTreeMap::new();
+        for scen in self.snapshot.scenarios.values() {
+            scen_by_code
+                .entry(scen.code.as_str())
+                .or_default()
+                .push(&scen.id);
+        }
+        for (code, ids) in scen_by_code {
+            if ids.len() > 1 {
+                let first = EntityId::from(ids[0].clone());
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::DuplicateCode,
+                    severity: DiagnosticSeverity::Error,
+                    entity_id: Some(first),
+                    message: format!(
+                        "Scenario code `{code}` is duplicated across {} scenarios",
+                        ids.len()
+                    ),
+                });
+            }
+        }
+
+        let mut rule_by_code: BTreeMap<&str, Vec<&RuleId>> = BTreeMap::new();
+        for rule in self.snapshot.rules.values() {
+            rule_by_code
+                .entry(rule.code.as_str())
+                .or_default()
+                .push(&rule.id);
+        }
+        for (code, ids) in rule_by_code {
+            if ids.len() > 1 {
+                let first = EntityId::from(ids[0].clone());
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::DuplicateCode,
+                    severity: DiagnosticSeverity::Error,
+                    entity_id: Some(first),
+                    message: format!(
+                        "Business rule code `{code}` is duplicated across {} rules",
+                        ids.len()
+                    ),
+                });
+            }
+        }
+    }
+
+    fn collect_security_diagnostics(&self, items: &mut Vec<DiagnosticItem>) {
+        self.collect_rls_ui_asymmetries(items);
+
+        for object in self.snapshot.objects.values() {
+            if object.rls_enabled == Some(false) {
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::ObjectMissingRls,
+                    severity: DiagnosticSeverity::Warning,
+                    entity_id: Some(EntityId::from(object.id.clone())),
+                    message: format!(
+                        "Domain object `{}` has SQL Row-Level Security explicitly disabled",
+                        object.name
+                    ),
+                });
+            } else if !self.snapshot.personas.is_empty() && object.rls_matrix.is_empty() {
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::ObjectMissingRls,
+                    severity: DiagnosticSeverity::Warning,
+                    entity_id: Some(EntityId::from(object.id.clone())),
+                    message: format!(
+                        "Domain object `{}` defines no RLS permissions while {} persona(s) exist",
+                        object.name,
+                        self.snapshot.personas.len()
+                    ),
+                });
+            }
+        }
+
+        for rule in self.snapshot.rules.values() {
+            if rule.object_id.is_none() && rule.surface_ids.is_empty() {
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::RuleUnbound,
+                    severity: DiagnosticSeverity::Info,
+                    entity_id: Some(EntityId::from(rule.id.clone())),
+                    message: format!(
+                        "Business rule `{}` ({}) is unbound (no DomainObject and no Surface)",
+                        rule.code, rule.title
+                    ),
+                });
+            }
+        }
+
+        for link in &self.snapshot.tracker_links.links {
+            if matches!(
+                link.status,
+                TrackerTicketStatus::InProgress | TrackerTicketStatus::Done
+            ) && self.is_stale(&link.entity_id)
+            {
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::StaleTrackerTicket,
+                    severity: DiagnosticSeverity::Warning,
+                    entity_id: Some(link.entity_id.clone()),
+                    message: format!(
+                        "Tracker ticket `{}` ({}) points to stale entity `{}`",
+                        link.ticket_key, link.title, link.entity_id
+                    ),
+                });
+            }
+        }
+    }
+
+    fn collect_rls_ui_asymmetries(&self, items: &mut Vec<DiagnosticItem>) {
+        let mut seen_pairs: BTreeSet<(SurfaceId, ObjectId, PersonaId)> = BTreeSet::new();
+
+        for rule in self.snapshot.rules.values() {
+            let Some(object_id) = &rule.object_id else {
+                continue;
+            };
+            let Some(object) = self.object(object_id) else {
+                continue;
+            };
+            if object.rls_matrix.is_empty() {
+                continue;
+            }
+
+            let context_label = format!("via {}", rule.code);
+            for surface_id in &rule.surface_ids {
+                let Some(surface) = self.surface(surface_id) else {
+                    continue;
+                };
+                if surface.status == SurfaceStatus::Deprecated {
+                    continue;
+                }
+                self.push_rls_ui_asymmetries_for(
+                    surface,
+                    object,
+                    &context_label,
+                    &mut seen_pairs,
+                    items,
+                );
+            }
+        }
+
+        for surface in self.snapshot.surfaces.values() {
+            if surface.status == SurfaceStatus::Deprecated {
+                continue;
+            }
+            for object_id in &surface.object_refs {
+                let Some(object) = self.object(object_id) else {
+                    continue;
+                };
+                if object.rls_matrix.is_empty() {
+                    continue;
+                }
+                self.push_rls_ui_asymmetries_for(
+                    surface,
+                    object,
+                    "via direct object_refs",
+                    &mut seen_pairs,
+                    items,
+                );
+            }
+        }
+    }
+
+    fn push_rls_ui_asymmetries_for(
+        &self,
+        surface: &Surface,
+        object: &DomainObject,
+        context_label: &str,
+        seen_pairs: &mut BTreeSet<(SurfaceId, ObjectId, PersonaId)>,
+        items: &mut Vec<DiagnosticItem>,
+    ) {
+        for persona in self.snapshot.personas.values() {
+            if !seen_pairs.insert((surface.id.clone(), object.id.clone(), persona.id.clone())) {
+                continue;
+            }
+            let explicit_ui = persona.surface_access.get(&surface.id);
+            let rls = object
+                .rls_matrix
+                .get(&persona.id)
+                .copied()
+                .unwrap_or_default();
+
+            let (allowed_no_rls, blocked_with_mutate) = match explicit_ui {
+                Some(&PersonaAccessLevel::Allowed) => (!rls.has_any(), false),
+                Some(&PersonaAccessLevel::Blocked) => (false, rls.can_mutate_existing()),
+                Some(_) => (false, false),
+                None if context_label == "via direct object_refs" => (
+                    object.rls_matrix.contains_key(&persona.id) && !rls.has_any(),
+                    false,
+                ),
+                None => (
+                    persona.access_for(&surface.id) == PersonaAccessLevel::Allowed
+                        && !rls.has_any(),
+                    false,
+                ),
+            };
+
+            if allowed_no_rls {
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::RlsUiAsymmetry,
+                    severity: DiagnosticSeverity::Warning,
+                    entity_id: Some(EntityId::from(surface.id.clone())),
+                    message: format!(
+                        "RLS/UI asymmetry on `{}` {context_label}: persona `{}` is allowed in UI but has no RLS rights on `{}`",
+                        surface.title, persona.name, object.name
+                    ),
+                });
+            } else if blocked_with_mutate {
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::RlsUiAsymmetry,
+                    severity: DiagnosticSeverity::Warning,
+                    entity_id: Some(EntityId::from(surface.id.clone())),
+                    message: format!(
+                        "RLS/UI asymmetry on `{}` {context_label}: persona `{}` is blocked in UI but holds update/delete RLS rights on `{}`",
+                        surface.title, persona.name, object.name
+                    ),
+                });
+            }
         }
     }
 
@@ -586,7 +877,11 @@ impl ProductGraph {
                         message: format!("Surface `{}` has no outgoing links", surface.title),
                     });
                 }
-                if surface.edges.is_empty() && !incoming_surfaces.contains(&surface.id) {
+                if surface.edges.is_empty()
+                    && !incoming_surfaces.contains(&surface.id)
+                    && !surface.external_entry
+                    && surface.kind != SurfaceKind::OffApp
+                {
                     items.push(DiagnosticItem {
                         code: DiagnosticCode::OrphanSurface,
                         severity: DiagnosticSeverity::Warning,
@@ -604,7 +899,7 @@ impl ProductGraph {
                 items.push(DiagnosticItem {
                     code: DiagnosticCode::MissingState,
                     severity: DiagnosticSeverity::Info,
-                    entity_id: Some(entity_id),
+                    entity_id: Some(entity_id.clone()),
                     message: format!(
                         "Surface `{}` has {} missing state(s)",
                         surface.title,
@@ -612,7 +907,225 @@ impl ProductGraph {
                     ),
                 });
             }
+
+            self.collect_surface_wireframe_diagnostics(surface, &entity_id, items);
         }
+
+        self.collect_scenario_ergonomics_diagnostics(items);
+    }
+
+    fn collect_surface_wireframe_diagnostics(
+        &self,
+        surface: &Surface,
+        entity_id: &EntityId,
+        items: &mut Vec<DiagnosticItem>,
+    ) {
+        let active_blocks = surface
+            .wireframe
+            .as_ref()
+            .filter(|wf| !wf.blocks.is_empty())
+            .map(|wf| wf.blocks.as_slice());
+
+        let Some(blocks) = active_blocks else {
+            if surface.object_refs.len() > 20 {
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::SurfaceCognitiveOverload,
+                    severity: DiagnosticSeverity::Info,
+                    entity_id: Some(entity_id.clone()),
+                    message: format!(
+                        "Surface `{}` links {} objects without a structured wireframe",
+                        surface.title,
+                        surface.object_refs.len()
+                    ),
+                });
+            }
+            return;
+        };
+
+        let p1_blocks = blocks
+            .iter()
+            .filter(|b| b.priority == ReadingPriority::P1)
+            .count();
+        let primary_ctas = blocks
+            .iter()
+            .filter(|b| b.block_type == "primary_action")
+            .count();
+        if p1_blocks > 3 || primary_ctas > 1 {
+            items.push(DiagnosticItem {
+                code: DiagnosticCode::SurfaceCognitiveOverload,
+                severity: DiagnosticSeverity::Warning,
+                entity_id: Some(entity_id.clone()),
+                message: format!(
+                    "Surface `{}` wireframe exceeds P1 budget ({p1_blocks} P1 block(s), {primary_ctas} primary CTA(s))",
+                    surface.title
+                ),
+            });
+        }
+
+        let represented_refs: BTreeSet<&EntityId> =
+            blocks.iter().flat_map(|b| b.graph_refs.iter()).collect();
+        let linked_rules: Vec<&BusinessRule> = self
+            .snapshot
+            .rules
+            .values()
+            .filter(|r| r.surface_ids.contains(&surface.id))
+            .collect();
+
+        for rule in &linked_rules {
+            if rule.severity == RuleSeverity::Must
+                && !represented_refs.contains(&EntityId::from(rule.id.clone()))
+            {
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::WireframeUnrepresentedRule,
+                    severity: DiagnosticSeverity::Warning,
+                    entity_id: Some(entity_id.clone()),
+                    message: format!(
+                        "MUST rule `{}` ({}) is not represented in `{}` wireframe blocks",
+                        rule.code, rule.title, surface.title
+                    ),
+                });
+            }
+        }
+
+        let has_domain_links = !surface.object_refs.is_empty() || !linked_rules.is_empty();
+        if has_domain_links {
+            for block in blocks {
+                if block.graph_refs.is_empty() && block.target_surface_id.is_none() {
+                    items.push(DiagnosticItem {
+                        code: DiagnosticCode::WireframeOrphanBlock,
+                        severity: DiagnosticSeverity::Info,
+                        entity_id: Some(entity_id.clone()),
+                        message: format!(
+                            "Wireframe block `{}` on `{}` has no graph_refs or target_surface_id",
+                            block.label, surface.title
+                        ),
+                    });
+                }
+            }
+        }
+    }
+
+    pub(crate) fn collect_scenario_ergonomics_diagnostics(&self, items: &mut Vec<DiagnosticItem>) {
+        for scenario in self.snapshot.scenarios.values() {
+            items.extend(self.diagnostics_for_scenario(scenario));
+        }
+    }
+
+    /// Runs the `petgraph` ergonomics linter rules for a single usage Scenario.
+    #[must_use]
+    pub fn diagnostics_for_scenario(&self, scenario: &Scenario) -> Vec<DiagnosticItem> {
+        let mut items = Vec::new();
+        let scen_entity = EntityId::from(scenario.id.clone());
+
+        if scenario.steps.is_empty() {
+            items.push(DiagnosticItem {
+                code: DiagnosticCode::ScenarioEmpty,
+                severity: DiagnosticSeverity::Info,
+                entity_id: Some(scen_entity),
+                message: format!(
+                    "Scenario `{}` ({}) has no steps yet",
+                    scenario.code, scenario.title
+                ),
+            });
+            return items;
+        }
+
+        let persona = scenario.persona_id.as_ref().and_then(|id| self.persona(id));
+
+        for (idx, step) in scenario.steps.iter().enumerate() {
+            let step_num = idx + 1;
+            let surface = self.surface(&step.surface_id);
+
+            if let Some(p) = persona {
+                if p.access_for(&step.surface_id) == PersonaAccessLevel::Blocked
+                    && step.state != SurfaceStateKey::Unauthorized
+                {
+                    let surf_label = surface.map_or(step.surface_id.as_str(), |s| s.title.as_str());
+                    items.push(DiagnosticItem {
+                        code: DiagnosticCode::ScenarioBlockedStep,
+                        severity: DiagnosticSeverity::Warning,
+                        entity_id: Some(scen_entity.clone()),
+                        message: format!(
+                            "{} étape {step_num}: Surface `{surf_label}` bloquée pour le persona `{}` (état `{}` au lieu de `unauthorized`)",
+                            scenario.code,
+                            p.name,
+                            state_key_label(step.state)
+                        ),
+                    });
+                }
+            }
+
+            if let Some(surf) = surface {
+                if state_coverage(surf, step.state) == StateCoverage::Missing {
+                    items.push(DiagnosticItem {
+                        code: DiagnosticCode::ScenarioMissingStepState,
+                        severity: DiagnosticSeverity::Warning,
+                        entity_id: Some(scen_entity.clone()),
+                        message: format!(
+                            "{} étape {step_num}: état `{}` manquant sur la Surface `{}`",
+                            scenario.code,
+                            state_key_label(step.state),
+                            surf.title
+                        ),
+                    });
+                }
+            }
+
+            if idx > 0 {
+                let prev = &scenario.steps[idx - 1];
+                if prev.surface_id != step.surface_id {
+                    if let (Some(prev_surf), Some(next_surf)) =
+                        (self.surface(&prev.surface_id), surface)
+                    {
+                        if !self.has_surface_link(&prev.surface_id, &step.surface_id) {
+                            items.push(DiagnosticItem {
+                                code: DiagnosticCode::ScenarioBrokenTransition,
+                                severity: DiagnosticSeverity::Warning,
+                                entity_id: Some(scen_entity.clone()),
+                                message: format!(
+                                    "{} étapes {idx}→{step_num}: aucun lien déclaré de `{}` vers `{}`",
+                                    scenario.code, prev_surf.title, next_surf.title
+                                ),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        items
+    }
+
+    /// Returns `true` when `self.graph` contains a directed `SurfaceLink` from `from` to `to`.
+    #[must_use]
+    pub fn has_surface_link(&self, from: &SurfaceId, to: &SurfaceId) -> bool {
+        let from_entity = EntityId::from(from.clone());
+        let to_entity = EntityId::from(to.clone());
+        let (Some(&from_idx), Some(&to_idx)) =
+            (self.indices.get(&from_entity), self.indices.get(&to_entity))
+        else {
+            return false;
+        };
+        self.graph
+            .edges_directed(from_idx, Direction::Outgoing)
+            .any(|edge_ref| {
+                edge_ref.target() == to_idx
+                    && matches!(edge_ref.weight(), GraphEdge::SurfaceLink(_))
+            })
+    }
+
+    pub(crate) fn find_persona_by_entity(&self, id: &EntityId) -> Option<&Persona> {
+        id.as_str()
+            .parse::<PersonaId>()
+            .ok()
+            .and_then(|pers_id| self.snapshot.personas.get(&pers_id))
+    }
+
+    pub(crate) fn find_scenario_by_entity(&self, id: &EntityId) -> Option<&Scenario> {
+        id.as_str()
+            .parse::<ScenarioId>()
+            .ok()
+            .and_then(|scen_id| self.snapshot.scenarios.get(&scen_id))
     }
 
     pub(crate) fn find_decision_by_entity(&self, id: &EntityId) -> Option<&Decision> {
@@ -629,12 +1142,42 @@ impl ProductGraph {
             .and_then(|surf_id| self.snapshot.surfaces.get(&surf_id))
     }
 
+    /// Resolves a [`BusinessRule`] from a generic [`EntityId`] if the prefix matches `rm_`.
+    #[must_use]
+    pub fn find_rule_by_entity(&self, id: &EntityId) -> Option<&BusinessRule> {
+        id.as_str()
+            .parse::<RuleId>()
+            .ok()
+            .and_then(|rule_id| self.snapshot.rules.get(&rule_id))
+    }
+
+    /// Resolves a [`DomainObject`] from a generic [`EntityId`] if the prefix matches `obj_`.
+    #[must_use]
+    pub fn find_object_by_entity(&self, id: &EntityId) -> Option<&DomainObject> {
+        id.as_str()
+            .parse::<ObjectId>()
+            .ok()
+            .and_then(|obj_id| self.snapshot.objects.get(&obj_id))
+    }
+
     pub(crate) fn entity_title(&self, id: &EntityId) -> String {
         if let Some(dec) = self.find_decision_by_entity(id) {
             return dec.title.clone();
         }
         if let Some(surf) = self.find_surface_by_entity(id) {
             return surf.title.clone();
+        }
+        if let Some(pers) = self.find_persona_by_entity(id) {
+            return pers.name.clone();
+        }
+        if let Some(scen) = self.find_scenario_by_entity(id) {
+            return format!("{} — {}", scen.code, scen.title);
+        }
+        if let Some(rule) = self.find_rule_by_entity(id) {
+            return format!("{} — {}", rule.code, rule.title);
+        }
+        if let Some(obj) = self.find_object_by_entity(id) {
+            return obj.name.clone();
         }
         id.to_string()
     }
@@ -665,6 +1208,200 @@ impl ProductGraph {
             }
         }
         neighbors
+    }
+}
+
+fn register_nodes(
+    snapshot: &RepoSnapshot,
+    graph: &mut StableDiGraph<GraphNode, GraphEdge>,
+    indices: &mut BTreeMap<EntityId, NodeIndex>,
+) {
+    for id in snapshot.decisions.keys() {
+        let idx = graph.add_node(GraphNode::Decision(id.clone()));
+        indices.insert(EntityId::from(id.clone()), idx);
+    }
+    for id in snapshot.surfaces.keys() {
+        let idx = graph.add_node(GraphNode::Surface(id.clone()));
+        indices.insert(EntityId::from(id.clone()), idx);
+    }
+    for id in snapshot.personas.keys() {
+        let idx = graph.add_node(GraphNode::Persona(id.clone()));
+        indices.insert(EntityId::from(id.clone()), idx);
+    }
+    for id in snapshot.scenarios.keys() {
+        let idx = graph.add_node(GraphNode::Scenario(id.clone()));
+        indices.insert(EntityId::from(id.clone()), idx);
+    }
+    for id in snapshot.rules.keys() {
+        let idx = graph.add_node(GraphNode::Rule(id.clone()));
+        indices.insert(EntityId::from(id.clone()), idx);
+    }
+    for id in snapshot.objects.keys() {
+        let idx = graph.add_node(GraphNode::Object(id.clone()));
+        indices.insert(EntityId::from(id.clone()), idx);
+    }
+}
+
+fn wire_decisions_and_surfaces(
+    snapshot: &RepoSnapshot,
+    graph: &mut StableDiGraph<GraphNode, GraphEdge>,
+    indices: &mut BTreeMap<EntityId, NodeIndex>,
+    missing_refs: &mut BTreeSet<EntityId>,
+) {
+    for decision in snapshot.decisions.values() {
+        let src_idx = indices[&EntityId::from(decision.id.clone())];
+
+        for dep in &decision.depends_on {
+            let target_entity = EntityId::from(dep.clone());
+            let dst_idx = ensure_node_target(graph, indices, missing_refs, &target_entity);
+            graph.add_edge(src_idx, dst_idx, GraphEdge::DecisionDependsOn);
+        }
+        if let Some(superseded_by) = &decision.superseded_by {
+            let target_entity = EntityId::from(superseded_by.clone());
+            let dst_idx = ensure_node_target(graph, indices, missing_refs, &target_entity);
+            graph.add_edge(src_idx, dst_idx, GraphEdge::SupersededBy);
+        }
+        for target_entity in decision.validated_refs.keys() {
+            let dst_idx = ensure_node_target(graph, indices, missing_refs, target_entity);
+            graph.add_edge(src_idx, dst_idx, GraphEdge::ValidatedRef);
+        }
+    }
+
+    for surface in snapshot.surfaces.values() {
+        let src_idx = indices[&EntityId::from(surface.id.clone())];
+
+        for edge in &surface.edges {
+            let target_entity = EntityId::from(edge.target_id.clone());
+            let dst_idx = ensure_node_target(graph, indices, missing_refs, &target_entity);
+            graph.add_edge(src_idx, dst_idx, GraphEdge::SurfaceLink(edge.kind));
+        }
+        for target_entity in surface.validated_refs.keys() {
+            let dst_idx = ensure_node_target(graph, indices, missing_refs, target_entity);
+            graph.add_edge(src_idx, dst_idx, GraphEdge::ValidatedRef);
+        }
+    }
+}
+
+fn wire_rules_and_objects(
+    snapshot: &RepoSnapshot,
+    graph: &mut StableDiGraph<GraphNode, GraphEdge>,
+    indices: &mut BTreeMap<EntityId, NodeIndex>,
+    missing_refs: &mut BTreeSet<EntityId>,
+) {
+    for rule in snapshot.rules.values() {
+        let src_idx = indices[&EntityId::from(rule.id.clone())];
+
+        if let Some(object_id) = &rule.object_id {
+            let target_entity = EntityId::from(object_id.clone());
+            let dst_idx = ensure_node_target(graph, indices, missing_refs, &target_entity);
+            graph.add_edge(src_idx, dst_idx, GraphEdge::RuleAppliesToObject);
+        }
+        for surface_id in &rule.surface_ids {
+            let target_entity = EntityId::from(surface_id.clone());
+            let dst_idx = ensure_node_target(graph, indices, missing_refs, &target_entity);
+            graph.add_edge(src_idx, dst_idx, GraphEdge::RuleAppliesToSurface);
+        }
+        for target_entity in rule.validated_refs.keys() {
+            let dst_idx = ensure_node_target(graph, indices, missing_refs, target_entity);
+            graph.add_edge(src_idx, dst_idx, GraphEdge::ValidatedRef);
+        }
+    }
+
+    for object in snapshot.objects.values() {
+        let src_idx = indices[&EntityId::from(object.id.clone())];
+
+        for persona_id in object.rls_matrix.keys() {
+            let target_entity = EntityId::from(persona_id.clone());
+            let dst_idx = ensure_node_target(graph, indices, missing_refs, &target_entity);
+            graph.add_edge(src_idx, dst_idx, GraphEdge::ObjectRlsPersona);
+        }
+        for target_entity in object.validated_refs.keys() {
+            let dst_idx = ensure_node_target(graph, indices, missing_refs, target_entity);
+            graph.add_edge(src_idx, dst_idx, GraphEdge::ValidatedRef);
+        }
+    }
+}
+
+fn ensure_node_target(
+    graph: &mut StableDiGraph<GraphNode, GraphEdge>,
+    indices: &mut BTreeMap<EntityId, NodeIndex>,
+    missing_refs: &mut BTreeSet<EntityId>,
+    target: &EntityId,
+) -> NodeIndex {
+    if let Some(&idx) = indices.get(target) {
+        idx
+    } else {
+        missing_refs.insert(target.clone());
+        let idx = graph.add_node(GraphNode::MissingRef(target.clone()));
+        indices.insert(target.clone(), idx);
+        idx
+    }
+}
+
+fn wire_personas_and_scenarios(
+    snapshot: &RepoSnapshot,
+    graph: &mut StableDiGraph<GraphNode, GraphEdge>,
+    indices: &mut BTreeMap<EntityId, NodeIndex>,
+    missing_refs: &mut BTreeSet<EntityId>,
+) {
+    for persona in snapshot.personas.values() {
+        let src_entity = EntityId::from(persona.id.clone());
+        let src_idx = indices[&src_entity];
+
+        for surf_id in persona.surface_access.keys() {
+            let target_entity = EntityId::from(surf_id.clone());
+            let dst_idx = ensure_node_target(graph, indices, missing_refs, &target_entity);
+            graph.add_edge(src_idx, dst_idx, GraphEdge::PersonaAccess);
+        }
+
+        for target_entity in persona.validated_refs.keys() {
+            let dst_idx = ensure_node_target(graph, indices, missing_refs, target_entity);
+            graph.add_edge(src_idx, dst_idx, GraphEdge::ValidatedRef);
+        }
+    }
+
+    for scenario in snapshot.scenarios.values() {
+        let src_entity = EntityId::from(scenario.id.clone());
+        let src_idx = indices[&src_entity];
+
+        if let Some(persona_id) = &scenario.persona_id {
+            let target_entity = EntityId::from(persona_id.clone());
+            let dst_idx = ensure_node_target(graph, indices, missing_refs, &target_entity);
+            graph.add_edge(src_idx, dst_idx, GraphEdge::ScenarioUsesPersona);
+        }
+
+        for step in &scenario.steps {
+            let target_entity = EntityId::from(step.surface_id.clone());
+            let dst_idx = ensure_node_target(graph, indices, missing_refs, &target_entity);
+            graph.add_edge(src_idx, dst_idx, GraphEdge::ScenarioVisitsSurface);
+        }
+
+        for target_entity in scenario.validated_refs.keys() {
+            let dst_idx = ensure_node_target(graph, indices, missing_refs, target_entity);
+            graph.add_edge(src_idx, dst_idx, GraphEdge::ValidatedRef);
+        }
+    }
+}
+
+/// Returns the coverage level for a specific [`SurfaceStateKey`] on `surface`.
+#[must_use]
+pub const fn state_coverage(surface: &Surface, key: SurfaceStateKey) -> StateCoverage {
+    match key {
+        SurfaceStateKey::Normal => surface.states.normal,
+        SurfaceStateKey::Empty => surface.states.empty,
+        SurfaceStateKey::Loading => surface.states.loading,
+        SurfaceStateKey::Error => surface.states.error,
+        SurfaceStateKey::Unauthorized => surface.states.unauthorized,
+    }
+}
+
+const fn state_key_label(key: SurfaceStateKey) -> &'static str {
+    match key {
+        SurfaceStateKey::Normal => "normal",
+        SurfaceStateKey::Empty => "empty",
+        SurfaceStateKey::Loading => "loading",
+        SurfaceStateKey::Error => "error",
+        SurfaceStateKey::Unauthorized => "unauthorized",
     }
 }
 

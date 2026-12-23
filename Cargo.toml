@@ -6,13 +6,14 @@ members = [
     "crates/routeloom-graph",
     "crates/routeloom-ports",
     "crates/routeloom-scanner-nextjs",
+    "crates/routeloom-scanner-sql",
     "crates/routeloom-server",
     "crates/routeloom-mcp",
     "crates/routeloom-cli",
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/samuelalcaraz2006-droid/routeloom"
@@ -34,10 +35,12 @@ routeloom-store = { path = "crates/routeloom-store" }
 routeloom-graph = { path = "crates/routeloom-graph" }
 routeloom-ports = { path = "crates/routeloom-ports" }
 routeloom-scanner-nextjs = { path = "crates/routeloom-scanner-nextjs" }
+routeloom-scanner-sql = { path = "crates/routeloom-scanner-sql" }
 routeloom-server = { path = "crates/routeloom-server" }
 routeloom-mcp = { path = "crates/routeloom-mcp" }
 axum = "0.8"
 blake3 = "1"
+chacha20poly1305 = "0.10"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.6", features = ["derive"] }
 fs2 = "0.4"
@@ -48,7 +51,6 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 ignore = "0.4"
 mime_guess = "2"
 notify = "8"
-notify-debouncer-mini = "0.6"
 oxc_allocator = "0.164"
 oxc_ast = "0.164"
 oxc_ast_visit = "0.164"

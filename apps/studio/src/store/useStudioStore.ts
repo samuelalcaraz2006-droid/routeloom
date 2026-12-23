@@ -1,20 +1,54 @@
 import { create } from "zustand";
 import type {
   BlastRadiusReport,
+  BusinessRule,
   CanvasLayout,
+  CompiledBundle,
   DaemonEvent,
   Decision,
   DiagnosticReport,
+  DomainObject,
+  PageIaBlueprint,
+  Persona,
+  Scenario,
   StaleStatus,
   Surface,
+  TrackerLink,
 } from "../generated";
-import { api, type ProposalListItem, type ScanResponse, type SupersedePayload } from "../api/client";
+import {
+  api,
+  type IngestionPack,
+  type LinearExportResponse,
+  type PreviewProfile,
+  type PreviewProfileInput,
+  type PreviewSimulationMode,
+  type ProposalListItem,
+  type ScanResponse,
+  type SupersedePayload,
+} from "../api/client";
 
-export type ActiveTab = "canvas" | "decisions";
+export type ActiveTab =
+  | "canvas"
+  | "decisions"
+  | "matrix"
+  | "wireframe"
+  | "scenarios"
+  | "rules"
+  | "specs";
 
 export interface StudioState {
   decisions: Decision[];
   surfaces: Surface[];
+  personas: Persona[];
+  scenarios: Scenario[];
+  rules: BusinessRule[];
+  objects: DomainObject[];
+  trackerLinks: TrackerLink[];
+  previewProfiles: PreviewProfile[];
+  compiledBundle: CompiledBundle | null;
+  compileOnlyGaps: boolean;
+  activePreviewProfileId: string | null;
+  focusedRuleId: string | null;
   statuses: Record<string, StaleStatus>;
   missingRefs: string[];
   layout: CanvasLayout;
@@ -26,6 +60,9 @@ export interface StudioState {
   proposalsOpen: boolean;
   commandPaletteOpen: boolean;
   blastRadius: BlastRadiusReport | null;
+  activePersonaId: string | null;
+  walkthroughScenarioId: string | null;
+  walkthroughStepIndex: number;
   expandedSurfaceIds: Record<string, boolean>;
   lastScanResult: ScanResponse | null;
   toast: string | null;
@@ -35,26 +72,64 @@ export interface StudioState {
   loadAll: () => Promise<void>;
   refreshGraph: () => Promise<void>;
   refreshProposals: () => Promise<void>;
+  refreshPreviewProfiles: () => Promise<void>;
   handleSseEvent: (event: DaemonEvent) => void;
   setActiveTab: (tab: ActiveTab) => void;
+  openWireframeForSurface: (surfaceId: string) => void;
+  openRule: (ruleId: string) => void;
+  openObject: (objectId: string) => void;
+  clearFocusedRule: () => void;
+  setActivePreviewProfileId: (profileId: string | null) => void;
   selectEntity: (id: string | null, openInspector?: boolean) => void;
   setInspectorOpen: (open: boolean) => void;
   setProposalsOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
+  setActivePersonaId: (id: string | null) => void;
+  startWalkthrough: (scenarioId: string) => void;
+  stepWalkthrough: (delta: -1 | 1) => void;
+  setWalkthroughStepIndex: (index: number) => void;
+  stopWalkthrough: () => void;
   toggleSurfaceExpanded: (id: string) => void;
   setToast: (message: string | null) => void;
 
-  runScan: () => Promise<ScanResponse | null>;
+  runScan: (apply?: boolean) => Promise<ScanResponse | null>;
   updateNodePosition: (id: string, x: number, y: number) => Promise<void>;
   createSurface: (surface: Surface) => Promise<Surface>;
   updateSurface: (surface: Surface) => Promise<Surface>;
   reconcileSurface: (id: string) => Promise<void>;
+  createPersona: (persona: Persona) => Promise<Persona>;
+  updatePersona: (persona: Persona) => Promise<Persona>;
+  deletePersona: (id: string) => Promise<void>;
+  createScenario: (scenario: Scenario) => Promise<Scenario>;
+  updateScenario: (scenario: Scenario) => Promise<Scenario>;
+  deleteScenario: (id: string) => Promise<void>;
+  createRule: (rule: BusinessRule) => Promise<BusinessRule>;
+  updateRule: (rule: BusinessRule) => Promise<BusinessRule>;
+  deleteRule: (id: string) => Promise<void>;
+  createObject: (object: DomainObject) => Promise<DomainObject>;
+  updateObject: (object: DomainObject) => Promise<DomainObject>;
+  deleteObject: (id: string) => Promise<void>;
+  createTrackerLink: (link: TrackerLink) => Promise<TrackerLink>;
+  updateTrackerLink: (link: TrackerLink) => Promise<TrackerLink>;
+  deleteTrackerLink: (id: string) => Promise<void>;
+  compileSpec: (onlyGaps?: boolean) => Promise<CompiledBundle | null>;
+  fetchCompiledSpec: (onlyGaps?: boolean) => Promise<CompiledBundle | null>;
+  fetchIngestionPack: () => Promise<IngestionPack | null>;
+  fetchPageIa: (surfaceId: string) => Promise<PageIaBlueprint | null>;
+  fetchPageIaPack: (surfaceId: string) => Promise<Record<string, unknown> | null>;
+  exportLinearDryRun: () => Promise<LinearExportResponse | null>;
+  createPreviewProfile: (profile: PreviewProfileInput) => Promise<PreviewProfile>;
+  updatePreviewProfile: (profile: PreviewProfileInput) => Promise<PreviewProfile>;
+  deletePreviewProfile: (id: string) => Promise<void>;
+  simulatePreviewProfile: (id: string, mode: PreviewSimulationMode) => Promise<PreviewProfile>;
+  clearPreviewCookies: (id: string) => Promise<PreviewProfile>;
   createDecision: (decision: Decision) => Promise<Decision>;
   updateDecision: (decision: Decision) => Promise<Decision>;
   simulateBlastRadius: (decisionId: string) => Promise<void>;
   clearBlastRadius: () => void;
   supersedeDecision: (decisionId: string, payload: SupersedePayload) => Promise<void>;
   acceptProposal: (proposalId: string) => Promise<void>;
+  acceptAllPersonaDrafts: () => Promise<number>;
   rejectProposal: (proposalId: string, reason?: string) => Promise<void>;
   stageProposal: (proposalId: string) => Promise<void>;
   copyContextPack: (targetId?: string | null) => Promise<void>;
@@ -62,7 +137,9 @@ export interface StudioState {
 
 const CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz";
 
-export function generateUlidId(prefix: "dec" | "surf" | "prop"): string {
+export function generateUlidId(
+  prefix: "dec" | "surf" | "prop" | "pers" | "scen" | "rm" | "obj" | "trk",
+): string {
   // First char 0..7 keeps the 128-bit ULID valid.
   let out = "01j9";
   const bytes = new Uint8Array(22);
@@ -82,6 +159,16 @@ export function generateUlidId(prefix: "dec" | "surf" | "prop"): string {
 export const useStudioStore = create<StudioState>((set, get) => ({
   decisions: [],
   surfaces: [],
+  personas: [],
+  scenarios: [],
+  rules: [],
+  objects: [],
+  trackerLinks: [],
+  previewProfiles: [],
+  compiledBundle: null,
+  compileOnlyGaps: false,
+  activePreviewProfileId: null,
+  focusedRuleId: null,
   statuses: {},
   missingRefs: [],
   layout: { nodes: {} },
@@ -93,6 +180,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   proposalsOpen: false,
   commandPaletteOpen: false,
   blastRadius: null,
+  activePersonaId: null,
+  walkthroughScenarioId: null,
+  walkthroughStepIndex: 0,
   expandedSurfaceIds: {},
   lastScanResult: null,
   toast: null,
@@ -102,10 +192,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   loadAll: async () => {
     set({ loading: true, error: null });
     try {
-      const [graph, proposals, diagnostics] = await Promise.all([
+      const [graph, proposals, diagnostics, previewProfiles] = await Promise.all([
         api.fetchGraph(),
         api.fetchProposals(),
         api.fetchCheck("all"),
+        Promise.resolve()
+          .then(() => api.fetchPreviewProfiles())
+          .catch(() => [] as PreviewProfile[]),
       ]);
       const statuses: Record<string, StaleStatus> = {};
       for (const s of graph.statuses) {
@@ -114,6 +207,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       set({
         decisions: graph.decisions,
         surfaces: graph.surfaces,
+        personas: graph.personas ?? [],
+        scenarios: graph.scenarios ?? [],
+        rules: graph.rules ?? [],
+        objects: graph.objects ?? [],
+        trackerLinks: graph.tracker_links ?? [],
+        previewProfiles: Array.isArray(previewProfiles) ? previewProfiles : [],
         statuses,
         missingRefs: graph.missing_refs,
         layout: graph.layout,
@@ -142,10 +241,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       set({
         decisions: graph.decisions,
         surfaces: graph.surfaces,
+        personas: graph.personas ?? [],
+        scenarios: graph.scenarios ?? [],
+        rules: graph.rules ?? [],
+        objects: graph.objects ?? [],
+        trackerLinks: graph.tracker_links ?? [],
         statuses,
         missingRefs: graph.missing_refs,
         layout: graph.layout,
         diagnostics,
+        error: null,
       });
     } catch (err) {
       set({ error: err instanceof Error ? err.message : "Erreur de synchronisation" });
@@ -161,6 +266,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
   },
 
+  refreshPreviewProfiles: async () => {
+    try {
+      const previewProfiles = await api.fetchPreviewProfiles();
+      set({ previewProfiles: Array.isArray(previewProfiles) ? previewProfiles : [] });
+    } catch {
+      // Preview proxy profiles may be unavailable in older/mocked environments.
+    }
+  },
+
   handleSseEvent: (event) => {
     if (event.type === "graph_updated" || event.type === "layout_updated") {
       void get().refreshGraph();
@@ -173,11 +287,67 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   setActiveTab: (activeTab) => set({ activeTab }),
+  openWireframeForSurface: (surfaceId) =>
+    set({ selectedId: surfaceId, activeTab: "wireframe", inspectorOpen: false }),
+  openRule: (ruleId) =>
+    set({ focusedRuleId: ruleId, activeTab: "rules", inspectorOpen: false }),
+  openObject: (objectId) =>
+    set({ focusedRuleId: objectId, activeTab: "rules", inspectorOpen: false }),
+  clearFocusedRule: () => set({ focusedRuleId: null }),
+  setActivePreviewProfileId: (activePreviewProfileId) => set({ activePreviewProfileId }),
   selectEntity: (selectedId, openInspector = true) =>
     set({ selectedId, inspectorOpen: Boolean(selectedId && openInspector) }),
   setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),
   setProposalsOpen: (proposalsOpen) => set({ proposalsOpen }),
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+  setActivePersonaId: (activePersonaId) => set({ activePersonaId }),
+  startWalkthrough: (scenarioId) => {
+    const scenario = get().scenarios.find((s) => s.id === scenarioId);
+    if (!scenario) {
+      return;
+    }
+    if (scenario.steps.length === 0) {
+      set({
+        toast: `Le scénario ${scenario.code} n'a pas encore d'étapes.`,
+        activeTab: "scenarios",
+      });
+      return;
+    }
+    set((state) => ({
+      activeTab: "canvas",
+      inspectorOpen: false,
+      walkthroughScenarioId: scenarioId,
+      walkthroughStepIndex: 0,
+      activePersonaId: scenario.persona_id ?? state.activePersonaId,
+      toast: `Walkthrough ${scenario.code} démarré (← / → pour avancer, Échap pour quitter).`,
+    }));
+  },
+  stepWalkthrough: (delta) =>
+    set((state) => {
+      if (!state.walkthroughScenarioId) {
+        return state;
+      }
+      const scenario = state.scenarios.find((s) => s.id === state.walkthroughScenarioId);
+      if (!scenario || scenario.steps.length === 0) {
+        return { walkthroughScenarioId: null, walkthroughStepIndex: 0 };
+      }
+      const next = Math.max(
+        0,
+        Math.min(scenario.steps.length - 1, state.walkthroughStepIndex + delta),
+      );
+      return { walkthroughStepIndex: next };
+    }),
+  setWalkthroughStepIndex: (index) =>
+    set((state) => {
+      const scenario = state.scenarios.find((s) => s.id === state.walkthroughScenarioId);
+      if (!scenario || scenario.steps.length === 0) {
+        return { walkthroughStepIndex: 0 };
+      }
+      return {
+        walkthroughStepIndex: Math.max(0, Math.min(scenario.steps.length - 1, index)),
+      };
+    }),
+  stopWalkthrough: () => set({ walkthroughScenarioId: null, walkthroughStepIndex: 0 }),
   toggleSurfaceExpanded: (id) =>
     set((state) => ({
       expandedSurfaceIds: {
@@ -187,12 +357,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     })),
   setToast: (toast) => set({ toast }),
 
-  runScan: async () => {
+  runScan: async (apply = false) => {
     try {
-      const res = await api.runScan();
+      const res = await api.runScan(apply);
+      if (apply) {
+        await Promise.all([get().refreshGraph(), get().refreshProposals()]);
+      }
       set({
         lastScanResult: res,
-        toast: `Scan terminé : ${res.scan.surfaces.length} route(s) détectée(s).`,
+        toast: apply
+          ? `Scan appliqué : ${res.scan.surfaces.length} route(s) synchronisée(s).`
+          : `Scan terminé : ${res.scan.surfaces.length} route(s) détectée(s).`,
       });
       return res;
     } catch (err) {
@@ -243,6 +418,228 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set({ toast: `Surface « ${saved.title} » réconciliée.` });
   },
 
+  createPersona: async (persona) => {
+    const saved = await api.createPersona(persona);
+    await get().refreshGraph();
+    set({ toast: `Persona « ${saved.name} » créé.` });
+    return saved;
+  },
+
+  updatePersona: async (persona) => {
+    const saved = await api.updatePersona(persona);
+    await get().refreshGraph();
+    set({ toast: `Persona « ${saved.name} » enregistré.` });
+    return saved;
+  },
+
+  deletePersona: async (id) => {
+    await api.deletePersona(id);
+    if (get().activePersonaId === id) {
+      set({ activePersonaId: null });
+    }
+    await get().refreshGraph();
+    set({ toast: "Persona supprimé." });
+  },
+
+  createScenario: async (scenario) => {
+    const saved = await api.createScenario(scenario);
+    await get().refreshGraph();
+    set({ toast: `Scénario ${saved.code} créé.` });
+    return saved;
+  },
+
+  updateScenario: async (scenario) => {
+    const saved = await api.updateScenario(scenario);
+    await get().refreshGraph();
+    set({ toast: `Scénario ${saved.code} enregistré.` });
+    return saved;
+  },
+
+  deleteScenario: async (id) => {
+    await api.deleteScenario(id);
+    if (get().walkthroughScenarioId === id) {
+      set({ walkthroughScenarioId: null, walkthroughStepIndex: 0 });
+    }
+    await get().refreshGraph();
+    set({ toast: "Scénario supprimé." });
+  },
+
+  createRule: async (rule) => {
+    const saved = await api.createRule(rule);
+    await get().refreshGraph();
+    set({ toast: `Règle ${saved.code} créée.` });
+    return saved;
+  },
+
+  updateRule: async (rule) => {
+    const saved = await api.updateRule(rule);
+    await get().refreshGraph();
+    set({ toast: `Règle ${saved.code} enregistrée.` });
+    return saved;
+  },
+
+  deleteRule: async (id) => {
+    await api.deleteRule(id);
+    if (get().focusedRuleId === id) {
+      set({ focusedRuleId: null });
+    }
+    await get().refreshGraph();
+    set({ toast: "Règle métier supprimée." });
+  },
+
+  createObject: async (object) => {
+    const saved = await api.createObject(object);
+    await get().refreshGraph();
+    set({ toast: `Objet « ${saved.name} » créé.` });
+    return saved;
+  },
+
+  updateObject: async (object) => {
+    const saved = await api.updateObject(object);
+    await get().refreshGraph();
+    set({ toast: `Objet « ${saved.name} » enregistré.` });
+    return saved;
+  },
+
+  deleteObject: async (id) => {
+    await api.deleteObject(id);
+    await get().refreshGraph();
+    set({ toast: "Objet métier supprimé." });
+  },
+
+  createTrackerLink: async (link) => {
+    const saved = await api.createTrackerLink(link);
+    await get().refreshGraph();
+    set({ toast: `Ticket ${saved.ticket_key} lié.` });
+    return saved;
+  },
+
+  updateTrackerLink: async (link) => {
+    const saved = await api.updateTrackerLink(link);
+    await get().refreshGraph();
+    set({ toast: `Ticket ${saved.ticket_key} mis à jour.` });
+    return saved;
+  },
+
+  deleteTrackerLink: async (id) => {
+    await api.deleteTrackerLink(id);
+    await get().refreshGraph();
+    set({ toast: "Lien de traçabilité supprimé." });
+  },
+
+  fetchCompiledSpec: async (onlyGaps) => {
+    const effectiveOnlyGaps = onlyGaps ?? get().compileOnlyGaps;
+    try {
+      const bundle = await api.fetchCompiledSpec(effectiveOnlyGaps);
+      set({
+        compiledBundle: bundle,
+        compileOnlyGaps: effectiveOnlyGaps,
+        error: null,
+      });
+      return bundle;
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : "Échec de la compilation" });
+      return null;
+    }
+  },
+
+  compileSpec: async (onlyGaps) => get().fetchCompiledSpec(onlyGaps),
+
+  fetchIngestionPack: async () => {
+    try {
+      const pack = await api.fetchIngestionPack();
+      set({ error: null });
+      return pack;
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : "Échec du chargement du Pack d'ingestion",
+      });
+      return null;
+    }
+  },
+
+  fetchPageIa: async (surfaceId) => {
+    try {
+      return await api.fetchPageIa(surfaceId);
+    } catch {
+      return null;
+    }
+  },
+
+  fetchPageIaPack: async (surfaceId) => {
+    try {
+      const pack = await api.fetchPageIaPack(surfaceId);
+      set({ error: null });
+      return pack;
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : "Échec du chargement du Pack Page IA",
+      });
+      return null;
+    }
+  },
+
+  exportLinearDryRun: async () => {
+    try {
+      const res = await api.exportLinearDryRun();
+      set({
+        toast: `Export Linear prêt (${res.ticket_count} ticket${res.ticket_count > 1 ? "s" : ""}).`,
+        error: null,
+      });
+      return res;
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : "Échec de l'export Linear" });
+      return null;
+    }
+  },
+
+  createPreviewProfile: async (profile) => {
+    const saved = await api.createPreviewProfile(profile);
+    set((state) => ({
+      previewProfiles: [...state.previewProfiles.filter((p) => p.id !== saved.id), saved],
+      activePreviewProfileId: saved.id,
+      toast: `Profil de preview « ${saved.name} » créé.`,
+    }));
+    return saved;
+  },
+
+  updatePreviewProfile: async (profile) => {
+    const saved = await api.updatePreviewProfile(profile);
+    set((state) => ({
+      previewProfiles: state.previewProfiles.map((p) => (p.id === saved.id ? saved : p)),
+      toast: `Profil « ${saved.name} » mis à jour.`,
+    }));
+    return saved;
+  },
+
+  deletePreviewProfile: async (id) => {
+    await api.deletePreviewProfile(id);
+    set((state) => ({
+      previewProfiles: state.previewProfiles.filter((p) => p.id !== id),
+      activePreviewProfileId:
+        state.activePreviewProfileId === id ? null : state.activePreviewProfileId,
+      toast: "Profil de preview supprimé.",
+    }));
+  },
+
+  simulatePreviewProfile: async (id, mode) => {
+    const saved = await api.simulatePreviewProfile(id, mode);
+    set((state) => ({
+      previewProfiles: state.previewProfiles.map((p) => (p.id === saved.id ? saved : p)),
+      toast: `Simulation : ${mode}`,
+    }));
+    return saved;
+  },
+
+  clearPreviewCookies: async (id) => {
+    const saved = await api.clearPreviewCookies(id);
+    set((state) => ({
+      previewProfiles: state.previewProfiles.map((p) => (p.id === saved.id ? saved : p)),
+      toast: "Session du profil effacée.",
+    }));
+    return saved;
+  },
+
   createDecision: async (decision) => {
     const saved = await api.createDecision(decision);
     await get().refreshGraph();
@@ -278,6 +675,43 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     await api.acceptProposal(proposalId);
     await Promise.all([get().refreshProposals(), get().refreshGraph()]);
     set({ toast: "Proposition acceptée et intégrée." });
+  },
+
+  acceptAllPersonaDrafts: async () => {
+    const personaDrafts = get().proposals.filter(
+      (p) => p.state === "pending" && p.kind === "persona_draft",
+    );
+    if (personaDrafts.length === 0) {
+      return 0;
+    }
+    let accepted = 0;
+    const errors: string[] = [];
+    for (const draft of personaDrafts) {
+      try {
+        await api.acceptProposal(draft.id);
+        accepted += 1;
+      } catch (err) {
+        errors.push(
+          `${draft.title}: ${err instanceof Error ? err.message : "échec d'acceptation"}`,
+        );
+      }
+    }
+    await Promise.all([get().refreshProposals(), get().refreshGraph()]);
+    if (errors.length > 0) {
+      set({
+        error: `Certains rôles n'ont pas pu être acceptés (${errors.length}) : ${errors[0]}`,
+        toast:
+          accepted > 0
+            ? `${accepted} rôle(s) accepté(s), ${errors.length} erreur(s).`
+            : null,
+      });
+    } else {
+      set({
+        toast: `${accepted} rôle${accepted > 1 ? "s" : ""} détecté${accepted > 1 ? "s" : ""} accepté${accepted > 1 ? "s" : ""}.`,
+        error: null,
+      });
+    }
+    return accepted;
   },
 
   rejectProposal: async (proposalId, reason) => {

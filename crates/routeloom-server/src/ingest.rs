@@ -1,0 +1,801 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use chrono::{DateTime, Utc};
+use routeloom_model::{
+    CanvasLayout, CanvasNodeLayout, CodeBinding, DomainObject, EdgeKind, EntityId, Fidelity,
+    ObjectId, Persona, Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch,
+    ProposalState, ProposalTargetRef, RevHash, SqlPolicySummary, StateCoverage, Surface,
+    SurfaceEdge, SurfaceId, SurfaceStates, SurfaceStatus,
+};
+use routeloom_ports::{
+    compute_scan_diff, DiscoveredEdge, DiscoveredRlsPolicy, DomainScannerPort, ScanDiff,
+    ScanOptions, ScanResult, ScannerPort, SqlScanOptions, SqlScanResult,
+};
+use routeloom_scanner_nextjs::{scan_api_endpoints, NextjsScanner};
+use routeloom_scanner_sql::{compute_rls_for_role, SqlDomainScanner};
+use routeloom_store::{RepoSnapshot, RepoStore};
+use serde::{Deserialize, Serialize};
+
+use crate::error::ServerError;
+
+const CARDS_PER_ROW: usize = 6;
+const LAYOUT_DX: f64 = 310.0;
+const LAYOUT_DY: f64 = 200.0;
+const LAYOUT_ZONE_GAP: f64 = 150.0;
+
+/// Summary counts produced when [`run_full_ingestion`] persists discovered artifacts (`apply = true`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IngestionApplySummary {
+    pub surfaces_created: usize,
+    pub surfaces_updated: usize,
+    pub surfaces_unchanged: usize,
+    pub edges_wired: usize,
+    pub objects_created: usize,
+    pub objects_updated: usize,
+    pub roles_proposed: usize,
+    pub layout_placed: usize,
+}
+
+/// Runs Next.js, API route, and SQL domain scanners in read-only mode and optionally applies
+/// discovered objects, surfaces, navigation edges, zone auto-layout, and quarantined persona drafts.
+pub fn run_full_ingestion(
+    store: &RepoStore,
+    existing: &RepoSnapshot,
+    apply: bool,
+) -> Result<
+    (
+        ScanResult,
+        ScanDiff,
+        Option<SqlScanResult>,
+        Option<IngestionApplySummary>,
+    ),
+    ServerError,
+> {
+    let repo_root = store.repo_root();
+    let nextjs_opts = ScanOptions::from(&existing.manifest.scanners.nextjs);
+    let scan = NextjsScanner.scan(repo_root, &nextjs_opts)?;
+    let diff = compute_scan_diff(&existing.surfaces, &scan);
+
+    let table_endpoints = if existing.manifest.scanners.backend.enabled
+        && existing.manifest.scanners.backend.scan_api_routes
+    {
+        collect_table_endpoints(repo_root, &nextjs_opts)?
+    } else {
+        BTreeMap::new()
+    };
+
+    let sql_scan = if existing.manifest.scanners.sql.enabled {
+        let sql_opts = SqlScanOptions {
+            migration_dirs: existing.manifest.scanners.sql.migration_dirs.clone(),
+            ..SqlScanOptions::default()
+        };
+        Some(SqlDomainScanner.scan_domain(repo_root, &sql_opts)?)
+    } else {
+        None
+    };
+
+    if !apply {
+        return Ok((scan, diff, sql_scan, None));
+    }
+
+    let now = Utc::now();
+    let placeholder_hash: RevHash = "00000000".parse()?;
+    let mut summary = IngestionApplySummary::default();
+
+    let (object_lookup, objects_created, objects_updated) = upsert_domain_objects(
+        store,
+        existing,
+        sql_scan.as_ref(),
+        &table_endpoints,
+        now,
+        &placeholder_hash,
+    )?;
+    summary.objects_created = objects_created;
+    summary.objects_updated = objects_updated;
+
+    let surface_outcome = upsert_surfaces(
+        store,
+        &existing.surfaces,
+        &scan,
+        &object_lookup,
+        now,
+        &placeholder_hash,
+    )?;
+    summary.surfaces_created = surface_outcome.created;
+    summary.surfaces_updated = surface_outcome.updated;
+    summary.surfaces_unchanged = surface_outcome.unchanged;
+    summary.edges_wired = surface_outcome.edges_wired;
+
+    summary.layout_placed = auto_layout_new_surfaces(
+        store,
+        &existing.layout,
+        &existing.surfaces,
+        &surface_outcome.saved,
+    )?;
+
+    if let Some(sql_res) = sql_scan.as_ref() {
+        summary.roles_proposed = quarantine_persona_drafts(store, existing, sql_res, now)?;
+    }
+
+    Ok((scan, diff, sql_scan, Some(summary)))
+}
+
+/// Recomputes and persists `DomainObject.rls_matrix` entries for a single newly created persona
+/// across all objects that carry `raw_policies`.
+///
+/// Existing entries are left untouched when `compute_rls_for_role` returns `None`.
+pub fn hydrate_objects_for_persona(
+    store: &RepoStore,
+    persona: &Persona,
+) -> Result<usize, ServerError> {
+    let snapshot = store.load_snapshot()?;
+    let now = Utc::now();
+    let mut updated_count = 0_usize;
+
+    for mut obj in snapshot.objects.into_values() {
+        if obj.raw_policies.is_empty() {
+            continue;
+        }
+        if let Some(perms) = compute_rls_for_role(&persona.role, &obj.raw_policies) {
+            if obj.rls_matrix.get(&persona.id).copied() != Some(perms) {
+                obj.rls_matrix.insert(persona.id.clone(), perms);
+                obj.updated_at = now;
+                store.save_object(&mut obj)?;
+                updated_count += 1;
+            }
+        }
+    }
+
+    Ok(updated_count)
+}
+
+fn collect_table_endpoints(
+    repo_root: &std::path::Path,
+    nextjs_opts: &ScanOptions,
+) -> Result<BTreeMap<String, BTreeSet<String>>, ServerError> {
+    let discovered = scan_api_endpoints(repo_root, nextjs_opts)?;
+    let mut map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for ep in discovered {
+        let formatted = format!("{} {}", ep.method, ep.path);
+        for table in ep.tables {
+            let key = normalize_table_key(&table);
+            if !key.is_empty() {
+                map.entry(key).or_default().insert(formatted.clone());
+            }
+        }
+    }
+    Ok(map)
+}
+
+fn upsert_domain_objects(
+    store: &RepoStore,
+    existing: &RepoSnapshot,
+    sql_scan: Option<&SqlScanResult>,
+    table_endpoints: &BTreeMap<String, BTreeSet<String>>,
+    now: DateTime<Utc>,
+    placeholder_hash: &RevHash,
+) -> Result<(BTreeMap<String, ObjectId>, usize, usize), ServerError> {
+    let mut object_lookup: BTreeMap<String, ObjectId> = BTreeMap::new();
+    let mut existing_by_table: BTreeMap<String, ObjectId> = BTreeMap::new();
+    let mut existing_by_name: BTreeMap<String, ObjectId> = BTreeMap::new();
+
+    for obj in existing.objects.values() {
+        let name_key = normalize_table_key(&obj.name);
+        if !name_key.is_empty() {
+            object_lookup.insert(name_key.clone(), obj.id.clone());
+            existing_by_name.insert(name_key, obj.id.clone());
+        }
+        if let Some(table_name) = &obj.table_name {
+            let table_key = normalize_table_key(table_name);
+            if !table_key.is_empty() {
+                object_lookup.insert(table_key.clone(), obj.id.clone());
+                existing_by_table.insert(table_key, obj.id.clone());
+            }
+        }
+    }
+
+    let Some(sql_res) = sql_scan else {
+        return Ok((object_lookup, 0, 0));
+    };
+
+    let mut created = 0_usize;
+    let mut updated = 0_usize;
+
+    for disc in &sql_res.objects {
+        let table_key = normalize_table_key(&disc.table_name);
+        let display_key = normalize_table_key(&disc.display_name);
+        let matched_id = existing_by_table
+            .get(&table_key)
+            .or_else(|| existing_by_name.get(&table_key))
+            .or_else(|| existing_by_name.get(&display_key))
+            .cloned();
+
+        let raw_policies: Vec<SqlPolicySummary> =
+            disc.policies.iter().map(to_policy_summary).collect();
+        let discovered_eps = table_endpoints.get(&table_key);
+
+        if let Some(id) = matched_id {
+            let before = existing.objects[&id].clone();
+            let mut obj = before.clone();
+            obj.table_name = Some(disc.table_name.clone());
+            obj.rls_enabled = Some(disc.rls_enabled);
+            obj.fields.clone_from(&disc.fields);
+            obj.raw_policies = raw_policies;
+            if let Some(eps) = discovered_eps {
+                obj.endpoints.extend(eps.iter().cloned());
+            }
+            hydrate_rls_for_all_personas(&mut obj, &existing.personas);
+
+            if object_changed(&before, &obj) {
+                obj.updated_at = now;
+                store.save_object(&mut obj)?;
+                updated += 1;
+            }
+            register_object_lookup(&mut object_lookup, &obj);
+        } else {
+            let mut obj = DomainObject {
+                id: ObjectId::generate(),
+                name: disc.display_name.clone(),
+                description: format!("Discovered table `{}`", disc.table_name),
+                table_name: Some(disc.table_name.clone()),
+                rls_enabled: Some(disc.rls_enabled),
+                created_at: now,
+                updated_at: now,
+                rev_hash: placeholder_hash.clone(),
+                endpoints: discovered_eps.map_or_default(|eps| eps.iter().cloned().collect()),
+                fields: disc.fields.clone(),
+                raw_policies,
+                rls_matrix: BTreeMap::new(),
+                validated_refs: BTreeMap::new(),
+            };
+            hydrate_rls_for_all_personas(&mut obj, &existing.personas);
+            store.save_object(&mut obj)?;
+            created += 1;
+            register_object_lookup(&mut object_lookup, &obj);
+        }
+    }
+
+    Ok((object_lookup, created, updated))
+}
+
+fn register_object_lookup(lookup: &mut BTreeMap<String, ObjectId>, obj: &DomainObject) {
+    let name_key = normalize_table_key(&obj.name);
+    if !name_key.is_empty() {
+        lookup.insert(name_key, obj.id.clone());
+    }
+    if let Some(table_name) = &obj.table_name {
+        let table_key = normalize_table_key(table_name);
+        if !table_key.is_empty() {
+            lookup.insert(table_key, obj.id.clone());
+        }
+    }
+}
+
+fn hydrate_rls_for_all_personas(
+    obj: &mut DomainObject,
+    personas: &BTreeMap<routeloom_model::PersonaId, Persona>,
+) {
+    for persona in personas.values() {
+        if let Some(perms) = compute_rls_for_role(&persona.role, &obj.raw_policies) {
+            obj.rls_matrix.insert(persona.id.clone(), perms);
+        }
+    }
+}
+
+fn object_changed(before: &DomainObject, after: &DomainObject) -> bool {
+    let mut b = before.clone();
+    let mut a = after.clone();
+    b.normalize();
+    a.normalize();
+    b.table_name != a.table_name
+        || b.rls_enabled != a.rls_enabled
+        || b.fields != a.fields
+        || b.raw_policies != a.raw_policies
+        || b.endpoints != a.endpoints
+        || b.rls_matrix != a.rls_matrix
+}
+
+fn to_policy_summary(policy: &DiscoveredRlsPolicy) -> SqlPolicySummary {
+    SqlPolicySummary {
+        name: policy.name.clone(),
+        sql_roles: policy.sql_roles.clone(),
+        app_roles: policy.app_roles.clone(),
+        commands: policy.commands,
+    }
+}
+
+struct UpsertSurfacesOutcome {
+    saved: BTreeMap<SurfaceId, Surface>,
+    created: usize,
+    updated: usize,
+    unchanged: usize,
+    edges_wired: usize,
+}
+
+fn build_updated_surface(
+    existing_surface: &Surface,
+    discovered: &routeloom_ports::DiscoveredSurface,
+    binding: CodeBinding,
+    resolved_object_refs: Vec<ObjectId>,
+) -> (Surface, bool) {
+    let mut surface = existing_surface.clone();
+    let mut prev_object_refs = existing_surface.object_refs.clone();
+    prev_object_refs.sort();
+    prev_object_refs.dedup();
+
+    surface.code_binding = Some(binding);
+    surface.status = SurfaceStatus::Existing;
+    if discovered.channel.is_some() {
+        surface.channel = discovered.channel;
+    }
+    if discovered.zone.is_some() {
+        surface.zone.clone_from(&discovered.zone);
+    }
+    surface.external_entry = discovered.external_entry;
+    surface.states = merge_surface_states(&existing_surface.states, &discovered.states);
+    surface.object_refs = resolved_object_refs;
+
+    let changed = existing_surface.code_binding != surface.code_binding
+        || existing_surface.status != surface.status
+        || existing_surface.channel != surface.channel
+        || existing_surface.zone != surface.zone
+        || existing_surface.external_entry != surface.external_entry
+        || existing_surface.states != surface.states
+        || prev_object_refs != surface.object_refs;
+
+    (surface, changed)
+}
+
+fn upsert_surfaces(
+    store: &RepoStore,
+    existing: &BTreeMap<SurfaceId, Surface>,
+    scan: &ScanResult,
+    object_lookup: &BTreeMap<String, ObjectId>,
+    now: DateTime<Utc>,
+    placeholder_hash: &RevHash,
+) -> Result<UpsertSurfacesOutcome, ServerError> {
+    let mut by_route: BTreeMap<String, SurfaceId> = BTreeMap::new();
+    let mut by_entry: BTreeMap<String, SurfaceId> = BTreeMap::new();
+    for surface in existing.values() {
+        if let Some(binding) = &surface.code_binding {
+            by_route.insert(binding.route_pattern.clone(), surface.id.clone());
+            by_entry.insert(binding.entry_file.as_str().to_owned(), surface.id.clone());
+        }
+    }
+
+    let mut working: BTreeMap<SurfaceId, (Surface, bool, bool)> = BTreeMap::new();
+    let mut route_to_id = by_route.clone();
+    let mut created = 0_usize;
+
+    for discovered in &scan.surfaces {
+        let matched_id = by_route
+            .get(&discovered.route_pattern)
+            .or_else(|| by_entry.get(discovered.entry_file.as_str()))
+            .cloned();
+
+        let binding = CodeBinding {
+            route_pattern: discovered.route_pattern.clone(),
+            entry_file: discovered.entry_file.clone(),
+            fingerprint: discovered.fingerprint.clone(),
+            origin: discovered.origin,
+            confidence: discovered.confidence,
+        };
+
+        let resolved_object_refs = resolve_object_hints(&discovered.object_hints, object_lookup);
+
+        if let Some(id) = matched_id {
+            let (surface, changed) =
+                build_updated_surface(&existing[&id], discovered, binding, resolved_object_refs);
+            route_to_id.insert(discovered.route_pattern.clone(), id.clone());
+            working.insert(id, (surface, false, changed));
+        } else {
+            let id = SurfaceId::generate();
+            created += 1;
+            let surface = Surface {
+                id: id.clone(),
+                title: discovered.title.clone(),
+                summary: format!("Discovered route `{}`", discovered.route_pattern),
+                kind: discovered.kind,
+                channel: discovered.channel,
+                fidelity: Fidelity::LiveMockup,
+                status: SurfaceStatus::Existing,
+                archetype: None,
+                zone: discovered.zone.clone(),
+                external_entry: discovered.external_entry,
+                object_refs: resolved_object_refs,
+                code_binding: Some(binding),
+                states: discovered.states.clone(),
+                edges: Vec::new(),
+                wireframe: None,
+                validated_refs: BTreeMap::new(),
+                created_at: now,
+                updated_at: now,
+                rev_hash: placeholder_hash.clone(),
+            };
+            route_to_id.insert(discovered.route_pattern.clone(), id.clone());
+            working.insert(id, (surface, true, true));
+        }
+    }
+
+    let mut edges_wired = 0_usize;
+    for discovered in &scan.surfaces {
+        let Some(src_id) = route_to_id.get(&discovered.route_pattern).cloned() else {
+            continue;
+        };
+        let Some((surface, _is_new, changed)) = working.get_mut(&src_id) else {
+            continue;
+        };
+        let (wired, edge_changed) = wire_surface_edges(
+            &src_id,
+            &discovered.route_pattern,
+            &discovered.edges,
+            &route_to_id,
+            surface,
+        );
+        edges_wired += wired;
+        *changed |= edge_changed;
+    }
+
+    let mut saved: BTreeMap<SurfaceId, Surface> = BTreeMap::new();
+    let mut updated = 0_usize;
+    let mut unchanged = 0_usize;
+    for (mut surface, is_new, changed) in working.into_values() {
+        if is_new {
+            store.save_surface(&mut surface)?;
+        } else if changed {
+            surface.updated_at = now;
+            store.save_surface(&mut surface)?;
+            updated += 1;
+        } else {
+            unchanged += 1;
+        }
+        saved.insert(surface.id.clone(), surface);
+    }
+
+    Ok(UpsertSurfacesOutcome {
+        saved,
+        created,
+        updated,
+        unchanged,
+        edges_wired,
+    })
+}
+
+fn resolve_object_hints(
+    hints: &[String],
+    object_lookup: &BTreeMap<String, ObjectId>,
+) -> Vec<ObjectId> {
+    let mut refs: BTreeSet<ObjectId> = BTreeSet::new();
+    for hint in hints {
+        let key = normalize_table_key(hint);
+        if let Some(id) = object_lookup.get(&key) {
+            refs.insert(id.clone());
+        }
+    }
+    refs.into_iter().collect()
+}
+
+const fn merge_state_coverage(existing: StateCoverage, discovered: StateCoverage) -> StateCoverage {
+    match discovered {
+        StateCoverage::Missing => existing,
+        StateCoverage::Draft if matches!(existing, StateCoverage::Covered) => existing,
+        StateCoverage::Na if matches!(existing, StateCoverage::Covered | StateCoverage::Draft) => {
+            existing
+        }
+        StateCoverage::Draft | StateCoverage::Covered | StateCoverage::Na => discovered,
+    }
+}
+
+const fn merge_surface_states(
+    existing: &SurfaceStates,
+    discovered: &SurfaceStates,
+) -> SurfaceStates {
+    SurfaceStates {
+        normal: merge_state_coverage(existing.normal, discovered.normal),
+        empty: merge_state_coverage(existing.empty, discovered.empty),
+        loading: merge_state_coverage(existing.loading, discovered.loading),
+        error: merge_state_coverage(existing.error, discovered.error),
+        unauthorized: merge_state_coverage(existing.unauthorized, discovered.unauthorized),
+    }
+}
+
+fn wire_surface_edges(
+    src_id: &SurfaceId,
+    discovered_route: &str,
+    discovered_edges: &[DiscoveredEdge],
+    route_to_id: &BTreeMap<String, SurfaceId>,
+    surface: &mut Surface,
+) -> (usize, bool) {
+    let mut candidates: BTreeMap<(SurfaceId, EdgeKind), &DiscoveredEdge> = BTreeMap::new();
+    let mut has_nav_target: BTreeSet<SurfaceId> = BTreeSet::new();
+
+    for edge in discovered_edges {
+        if edge.target_route == discovered_route {
+            continue;
+        }
+        let Some(target_id) = route_to_id.get(&edge.target_route) else {
+            continue;
+        };
+        if target_id == src_id {
+            continue;
+        }
+        if edge.kind == EdgeKind::Navigation {
+            has_nav_target.insert(target_id.clone());
+            candidates.remove(&(target_id.clone(), EdgeKind::NavigationChrome));
+        } else if edge.kind == EdgeKind::NavigationChrome && has_nav_target.contains(target_id) {
+            continue;
+        }
+        candidates
+            .entry((target_id.clone(), edge.kind))
+            .or_insert(edge);
+    }
+
+    let mut wired = 0_usize;
+    let mut changed = false;
+
+    for ((target_id, kind), edge) in candidates {
+        if kind == EdgeKind::Navigation {
+            let before_len = surface.edges.len();
+            surface
+                .edges
+                .retain(|e| !(e.target_id == target_id && e.kind == EdgeKind::NavigationChrome));
+            if surface.edges.len() != before_len {
+                changed = true;
+            }
+        } else if kind == EdgeKind::NavigationChrome
+            && surface
+                .edges
+                .iter()
+                .any(|e| e.target_id == target_id && e.kind == EdgeKind::Navigation)
+        {
+            continue;
+        }
+
+        let exists = surface
+            .edges
+            .iter()
+            .any(|e| e.target_id == target_id && e.kind == kind);
+        if !exists {
+            surface.edges.push(SurfaceEdge {
+                target_id,
+                kind,
+                trigger: edge.trigger.clone(),
+                from_state: None,
+                to_state: None,
+                preserves_context: None,
+            });
+            wired += 1;
+            changed = true;
+        }
+    }
+
+    (wired, changed)
+}
+
+fn auto_layout_new_surfaces(
+    store: &RepoStore,
+    existing_layout: &CanvasLayout,
+    existing_surfaces: &BTreeMap<SurfaceId, Surface>,
+    working_surfaces: &BTreeMap<SurfaceId, Surface>,
+) -> Result<usize, ServerError> {
+    let mut layout = existing_layout.clone();
+    let mut grouped: BTreeMap<String, Vec<&Surface>> = BTreeMap::new();
+
+    for surface in working_surfaces.values() {
+        if surface.status == SurfaceStatus::Deprecated {
+            continue;
+        }
+        let eid = EntityId::from(surface.id.clone());
+        if layout.nodes.contains_key(&eid) {
+            continue;
+        }
+        let zone_key = surface
+            .zone
+            .as_deref()
+            .map(str::trim)
+            .filter(|z| !z.is_empty())
+            .unwrap_or("unassigned")
+            .to_owned();
+        grouped.entry(zone_key).or_default().push(surface);
+    }
+
+    for (id, surface) in existing_surfaces {
+        if working_surfaces.contains_key(id) || surface.status == SurfaceStatus::Deprecated {
+            continue;
+        }
+        let eid = EntityId::from(surface.id.clone());
+        if layout.nodes.contains_key(&eid) {
+            continue;
+        }
+        let zone_key = surface
+            .zone
+            .as_deref()
+            .map(str::trim)
+            .filter(|z| !z.is_empty())
+            .unwrap_or("unassigned")
+            .to_owned();
+        grouped.entry(zone_key).or_default().push(surface);
+    }
+
+    if grouped.is_empty() {
+        return Ok(0);
+    }
+
+    let mut cursor_y = if layout.nodes.is_empty() {
+        0.0
+    } else {
+        layout
+            .nodes
+            .values()
+            .map(|n| n.y)
+            .fold(f64::NEG_INFINITY, f64::max)
+            + LAYOUT_DY
+            + LAYOUT_ZONE_GAP
+    };
+
+    let mut placed = 0_usize;
+    for mut surfaces in grouped.into_values() {
+        surfaces.sort_by(|a, b| {
+            let a_route = a
+                .code_binding
+                .as_ref()
+                .map_or("", |cb| cb.route_pattern.as_str());
+            let b_route = b
+                .code_binding
+                .as_ref()
+                .map_or("", |cb| cb.route_pattern.as_str());
+            a_route
+                .cmp(b_route)
+                .then_with(|| a.title.cmp(&b.title))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+
+        let count = surfaces.len();
+        for (idx, surface) in surfaces.into_iter().enumerate() {
+            let col = idx % CARDS_PER_ROW;
+            let row = idx / CARDS_PER_ROW;
+            layout.nodes.insert(
+                EntityId::from(surface.id.clone()),
+                CanvasNodeLayout {
+                    x: usize_to_f64(col) * LAYOUT_DX,
+                    y: cursor_y + usize_to_f64(row) * LAYOUT_DY,
+                    collapsed: true,
+                    group: surface.zone.clone(),
+                },
+            );
+            placed += 1;
+        }
+
+        let rows = count.div_ceil(CARDS_PER_ROW);
+        cursor_y += usize_to_f64(rows) * LAYOUT_DY + LAYOUT_ZONE_GAP;
+    }
+
+    if placed > 0 {
+        store.save_layout(&layout)?;
+    }
+
+    Ok(placed)
+}
+
+fn quarantine_persona_drafts(
+    store: &RepoStore,
+    existing: &RepoSnapshot,
+    sql_scan: &SqlScanResult,
+    now: DateTime<Utc>,
+) -> Result<usize, ServerError> {
+    let mut known_roles: BTreeSet<String> = existing
+        .personas
+        .values()
+        .map(|p| p.role.trim().to_ascii_lowercase())
+        .filter(|r| !r.is_empty())
+        .collect();
+
+    for loaded in existing.proposals.values() {
+        if loaded.proposal.state != ProposalState::Pending {
+            continue;
+        }
+        if let ProposalPatch::CreatePersona { role, .. } = &loaded.proposal.patch {
+            let key = role.trim().to_ascii_lowercase();
+            if !key.is_empty() {
+                known_roles.insert(key);
+            }
+        }
+    }
+
+    let mut proposed = 0_usize;
+    for disc_role in &sql_scan.roles {
+        let key = disc_role.role.trim().to_ascii_lowercase();
+        if key.is_empty() || !known_roles.insert(key) {
+            continue;
+        }
+
+        let proposal = Proposal {
+            id: ProposalId::generate(),
+            author: "scanner-sql".to_owned(),
+            lens: ProposalLens::Security,
+            kind: ProposalKind::PersonaDraft,
+            title: format!("Persona draft: {}", disc_role.display_name),
+            rationale: format!(
+                "Role `{}` discovered by static SQL/TypeScript scan.",
+                disc_role.role
+            ),
+            state: ProposalState::Pending,
+            rejection_reason: None,
+            created_at: now,
+            target_ref: ProposalTargetRef::default(),
+            patch: ProposalPatch::CreatePersona {
+                name: disc_role.display_name.clone(),
+                role: disc_role.role.clone(),
+                plan: String::new(),
+                context: format!("Detected in: {}", disc_role.sources.join(", ")),
+            },
+        };
+        store.save_local_proposal(&proposal)?;
+        proposed += 1;
+    }
+
+    Ok(proposed)
+}
+
+fn normalize_table_key(raw: &str) -> String {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    trimmed
+        .rsplit('.')
+        .next()
+        .map_or(trimmed.clone(), str::to_owned)
+}
+
+fn usize_to_f64(value: usize) -> f64 {
+    f64::from(u32::try_from(value).unwrap_or(u32::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_state_coverage;
+    use routeloom_model::StateCoverage;
+
+    #[test]
+    fn merge_state_coverage_preserves_manual_edits() {
+        // Scanner `Missing` never overwrites manual `Covered`, `Draft`, or `Na`.
+        assert_eq!(
+            merge_state_coverage(StateCoverage::Covered, StateCoverage::Missing),
+            StateCoverage::Covered
+        );
+        assert_eq!(
+            merge_state_coverage(StateCoverage::Draft, StateCoverage::Missing),
+            StateCoverage::Draft
+        );
+        assert_eq!(
+            merge_state_coverage(StateCoverage::Na, StateCoverage::Missing),
+            StateCoverage::Na
+        );
+
+        // Scanner `Draft` or `Na` never downgrades manual `Covered`/`Draft`.
+        assert_eq!(
+            merge_state_coverage(StateCoverage::Covered, StateCoverage::Draft),
+            StateCoverage::Covered
+        );
+        assert_eq!(
+            merge_state_coverage(StateCoverage::Covered, StateCoverage::Na),
+            StateCoverage::Covered
+        );
+        assert_eq!(
+            merge_state_coverage(StateCoverage::Draft, StateCoverage::Na),
+            StateCoverage::Draft
+        );
+
+        // Scanner `Covered`/`Na`/`Draft` upgrades `Missing`, and `Covered` upgrades `Draft`.
+        assert_eq!(
+            merge_state_coverage(StateCoverage::Missing, StateCoverage::Na),
+            StateCoverage::Na
+        );
+        assert_eq!(
+            merge_state_coverage(StateCoverage::Missing, StateCoverage::Covered),
+            StateCoverage::Covered
+        );
+        assert_eq!(
+            merge_state_coverage(StateCoverage::Draft, StateCoverage::Covered),
+            StateCoverage::Covered
+        );
+    }
+}
