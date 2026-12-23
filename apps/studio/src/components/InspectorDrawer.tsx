@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
-import { AlertTriangle, CheckCircle2, ClipboardCopy, Link2, X } from "lucide-react";
-import type { StateCoverage, SurfaceStateKey } from "../generated";
+import { AlertTriangle, CheckCircle2, ClipboardCopy, LayoutGrid, Link2, X } from "lucide-react";
+import { ARCHETYPE_OPTIONS, FIDELITY_OPTIONS } from "../data/wireframeCatalog";
+import type { Fidelity, StateCoverage, SurfaceArchetype, SurfaceStateKey } from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
 import { SURFACE_STATES } from "./SurfaceNode";
 import { Button, Chip, InfoNote } from "./ui";
@@ -55,6 +56,7 @@ export function InspectorDrawer() {
   const setInspectorOpen = useStudioStore((s) => s.setInspectorOpen);
   const updateSurface = useStudioStore((s) => s.updateSurface);
   const reconcileSurface = useStudioStore((s) => s.reconcileSurface);
+  const openWireframeForSurface = useStudioStore((s) => s.openWireframeForSurface);
   const copyContextPack = useStudioStore((s) => s.copyContextPack);
 
   const [selectedDecisionId, setSelectedDecisionId] = useState("");
@@ -227,6 +229,80 @@ export function InspectorDrawer() {
                 </p>
               </div>
             )}
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label
+                  htmlFor="inspector-fidelity"
+                  className="block text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--text-low)" }}
+                >
+                  Fidélité
+                </label>
+                <select
+                  id="inspector-fidelity"
+                  value={surface.fidelity}
+                  onChange={(e) =>
+                    void updateSurface({
+                      ...surface,
+                      fidelity: e.target.value as Fidelity,
+                    })
+                  }
+                  className="at-input mt-1.5 w-full px-2 py-1.5 text-xs"
+                >
+                  {FIDELITY_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="inspector-archetype"
+                  className="block text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--text-low)" }}
+                >
+                  Archétype
+                </label>
+                <select
+                  id="inspector-archetype"
+                  value={surface.archetype ?? ""}
+                  onChange={(e) =>
+                    void updateSurface({
+                      ...surface,
+                      archetype:
+                        e.target.value === ""
+                          ? undefined
+                          : (e.target.value as SurfaceArchetype),
+                    })
+                  }
+                  className="at-input mt-1.5 w-full px-2 py-1.5 text-xs"
+                >
+                  <option value="">Aucun</option>
+                  {ARCHETYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              className="w-full"
+              onClick={() => openWireframeForSurface(surface.id)}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="tabular-nums">
+                Ouvrir le Wireframe
+                {(surface.wireframe?.blocks.length ?? 0) > 0
+                  ? ` (${surface.wireframe?.blocks.length} bloc${(surface.wireframe?.blocks.length ?? 0) > 1 ? "s" : ""})`
+                  : ""}
+              </span>
+            </Button>
 
             <div>
               <p

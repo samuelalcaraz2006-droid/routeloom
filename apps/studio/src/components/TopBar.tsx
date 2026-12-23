@@ -15,6 +15,17 @@ export function TopBar() {
   const selectedId = useStudioStore((s) => s.selectedId);
 
   const pendingCount = proposals.filter((p) => p.state === "pending").length;
+  const missingCount = surfaces.reduce((acc, s) => {
+    const states = s.states;
+    return (
+      acc +
+      (states.normal === "missing" ? 1 : 0) +
+      (states.empty === "missing" ? 1 : 0) +
+      (states.loading === "missing" ? 1 : 0) +
+      (states.error === "missing" ? 1 : 0) +
+      (states.unauthorized === "missing" ? 1 : 0)
+    );
+  }, 0);
 
   return (
     <header
@@ -83,6 +94,33 @@ export function TopBar() {
             >
               {surfaces.length}
             </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("matrix")}
+            aria-pressed={activeTab === "matrix"}
+            className="at-switcher-item"
+          >
+            <span>Matrice</span>
+            {missingCount > 0 && (
+              <span
+                className="tabular-nums font-mono-code rounded-[5px] px-1.5 py-0.5 text-[10px] leading-none"
+                style={{
+                  backgroundColor: "var(--warning-tint)",
+                  color: "var(--warning-text)",
+                }}
+              >
+                {missingCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("wireframe")}
+            aria-pressed={activeTab === "wireframe"}
+            className="at-switcher-item"
+          >
+            <span>Wireframe</span>
           </button>
         </nav>
       </div>

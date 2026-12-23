@@ -6,6 +6,11 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce pr
 
 ## [Unreleased]
 
+### Added
+
+- **Matrice des trous V1 (`apps/studio`)** : vue transversale *Surfaces × 5 états* avec KPIs de couverture `tabular-nums`, filtres (recherche, *Trous uniquement*, fidélité, archétype), progression 1-coup des cellules (`missing → draft → covered → n/a`), édition inline de la fidélité/archétype et saut direct vers le Wireframe.
+- **Wireframe sémantique & split côte à côte (`apps/studio`, `routeloom-server`)** : atelier de 10 blocs structurels typés avec squelettes par archétype, silhouettes basse fidélité, édition complète (`label`, `priority`, `intent`, `constraint`), barre de fidélité progressive, prévisualisation locale strictement **loopback** (`http://127.0.0.1:*` / `http://localhost:*`) protégée par validation client et directive CSP `frame-src 'self' http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'`, plus compteur de blocs sur les cartes Canvas et dans l'Inspecteur.
+
 ## [0.1.0] - 2026-12-23
 
 Première version **stable** (`main`, canal `stable`) de RouteLoom — *Compilateur de Vérité Produit* Git-natif, local-first et open source (Apache-2.0).

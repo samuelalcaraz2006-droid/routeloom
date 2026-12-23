@@ -224,6 +224,12 @@ export function SurfaceNode({ data, selected }: NodeProps) {
               {isImpacted ? "Impact Blast Radius" : "À réconcilier"}
             </Chip>
           )}
+          {(surface.wireframe?.blocks.length ?? 0) > 0 && (
+            <Chip tone="neutral" mono className="tabular-nums self-start px-1.5 py-0 text-[10px]">
+              {surface.wireframe?.blocks.length} bloc
+              {(surface.wireframe?.blocks.length ?? 0) > 1 ? "s" : ""}
+            </Chip>
+          )}
         </div>
       )}
 
