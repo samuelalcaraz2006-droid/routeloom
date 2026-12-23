@@ -3,4 +3,4 @@
 /**
  * Category of quarantined AI or scanner proposal.
  */
-export type ProposalKind = "finding" | "ghost_surface" | "decision_draft" | "edge_proposal" | "reconcile_suggestion" | "persona_draft" | "rule_draft" | "scenario_draft";
+export type ProposalKind = "finding" | "ghost_surface" | "decision_draft" | "edge_proposal" | "reconcile_suggestion" | "persona_draft" | "rule_draft" | "scenario_draft" | "wireframe_proposal";

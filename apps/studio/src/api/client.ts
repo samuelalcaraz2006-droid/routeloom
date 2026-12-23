@@ -10,6 +10,7 @@ import type {
   EntityStatusSummary,
   FocusedContextPack,
   MacroIndexPack,
+  PageIaBlueprint,
   Persona,
   Proposal,
   Scenario,
@@ -268,6 +269,10 @@ export const api = {
   fetchCompiledSpec: (onlyGaps = false) =>
     requestJson<CompiledBundle>(`/api/compile?only_gaps=${onlyGaps ? "true" : "false"}`),
   fetchIngestionPack: () => requestJson<IngestionPack>("/api/packs/ingestion"),
+  fetchPageIa: (surfaceId: string) =>
+    requestJson<PageIaBlueprint>(`/api/surfaces/${encodeURIComponent(surfaceId)}/page-ia`),
+  fetchPageIaPack: (surfaceId: string) =>
+    requestJson<Record<string, unknown>>(`/api/packs/page-ia/${encodeURIComponent(surfaceId)}`),
   exportLinearDryRun: () =>
     requestJson<LinearExportResponse>("/api/export/linear", {
       method: "POST",

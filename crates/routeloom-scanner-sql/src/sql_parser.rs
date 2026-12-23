@@ -327,7 +327,584 @@ fn replay_statement(
         } else if stmt.get(1).is_some_and(|t| t.is_word("POLICY")) {
             handle_drop_policy(&stmt[2..], state);
         }
+    } else if stmt[0].is_word("DO") {
+        handle_do_block(stmt, source_file, state);
     }
+}
+
+#[derive(Debug, Clone)]
+struct ForeachTarget {
+    schema: Option<String>,
+    table_name: String,
+}
+
+fn handle_do_block(stmt: &[Token], source_file: &RelativePath, state: &mut ReplayState) {
+    let mut idx = 1;
+    if stmt.get(idx).is_some_and(|t| t.is_word("LANGUAGE")) {
+        idx += 2;
+    }
+    let Some(body) = stmt.get(idx).and_then(Token::string_value) else {
+        return;
+    };
+
+    let body_tokens = tokenize_sql(body);
+    let mut i = 0;
+    while i < body_tokens.len() {
+        if let Some((loop_var, targets, loop_body, next_idx)) = parse_foreach_loop(&body_tokens, i)
+        {
+            replay_foreach_loop(body, &loop_var, &targets, loop_body, source_file, state);
+            i = next_idx;
+        } else {
+            i += 1;
+        }
+    }
+}
+
+fn parse_foreach_loop(
+    tokens: &[Token],
+    start: usize,
+) -> Option<(String, Vec<ForeachTarget>, &[Token], usize)> {
+    if !tokens.get(start)?.is_word("FOREACH") {
+        return None;
+    }
+    let loop_var = tokens.get(start + 1)?.ident_value()?;
+    if !tokens.get(start + 2)?.is_word("IN") || !tokens.get(start + 3)?.is_word("ARRAY") {
+        return None;
+    }
+    let mut idx = start + 4;
+    if !tokens.get(idx)?.is_word("ARRAY") || !tokens.get(idx + 1)?.is_symbol('[') {
+        return None;
+    }
+    let open_bracket = idx + 1;
+    let close_bracket = find_matching_bracket(tokens, open_bracket)?;
+    let mut targets = Vec::new();
+    for item in split_top_level_commas(&tokens[open_bracket + 1..close_bracket]) {
+        if let Some(target) = parse_foreach_target(item) {
+            targets.push(target);
+        }
+    }
+    idx = skip_optional_array_cast(tokens, close_bracket + 1);
+    if !tokens.get(idx)?.is_word("LOOP") {
+        return None;
+    }
+    let loop_body_start = idx + 1;
+    let end_loop_idx = find_matching_end_loop(tokens, loop_body_start)?;
+    Some((
+        loop_var.to_owned(),
+        targets,
+        &tokens[loop_body_start..end_loop_idx],
+        end_loop_idx + 2,
+    ))
+}
+
+fn parse_foreach_target(item: &[Token]) -> Option<ForeachTarget> {
+    let first = item.first()?;
+    if let Some(raw) = first.string_value() {
+        return split_schema_table(raw);
+    }
+    let first_ident = first.ident_value()?;
+    if item.get(1).is_some_and(|t| t.is_symbol('.')) {
+        let second_ident = item.get(2)?.ident_value()?;
+        return Some(ForeachTarget {
+            schema: (!first_ident.is_empty()).then(|| first_ident.to_owned()),
+            table_name: second_ident.to_owned(),
+        });
+    }
+    Some(ForeachTarget {
+        schema: None,
+        table_name: first_ident.to_owned(),
+    })
+}
+
+fn split_schema_table(raw: &str) -> Option<ForeachTarget> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some((schema_part, table_part)) = trimmed.split_once('.') {
+        let schema = strip_ident_quotes(schema_part);
+        let table_name = strip_ident_quotes(table_part);
+        if table_name.is_empty() {
+            return None;
+        }
+        Some(ForeachTarget {
+            schema: (!schema.is_empty()).then_some(schema),
+            table_name,
+        })
+    } else {
+        let table_name = strip_ident_quotes(trimmed);
+        if table_name.is_empty() {
+            return None;
+        }
+        Some(ForeachTarget {
+            schema: None,
+            table_name,
+        })
+    }
+}
+
+fn strip_ident_quotes(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        inner.replace("\"\"", "\"")
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn skip_optional_array_cast(tokens: &[Token], start: usize) -> usize {
+    let idx = skip_optional_type_cast(tokens, start);
+    if tokens.get(idx).is_some_and(|t| t.is_symbol('['))
+        && tokens.get(idx + 1).is_some_and(|t| t.is_symbol(']'))
+    {
+        idx + 2
+    } else {
+        idx
+    }
+}
+
+fn find_matching_end_loop(tokens: &[Token], start: usize) -> Option<usize> {
+    let mut depth = 1usize;
+    let mut i = start;
+    while i < tokens.len() {
+        if tokens[i].is_word("END") && tokens.get(i + 1).is_some_and(|t| t.is_word("LOOP")) {
+            depth = depth.checked_sub(1)?;
+            if depth == 0 {
+                return Some(i);
+            }
+            i += 2;
+            continue;
+        }
+        if tokens[i].is_word("LOOP") {
+            depth += 1;
+        }
+        i += 1;
+    }
+    None
+}
+
+fn replay_foreach_loop(
+    body: &str,
+    loop_var: &str,
+    targets: &[ForeachTarget],
+    loop_body: &[Token],
+    source_file: &RelativePath,
+    state: &mut ReplayState,
+) {
+    let loop_stmts = split_tokens_by_semicolon(loop_body);
+    for target in targets {
+        let mut dyn_pol_idx = 0usize;
+        for inner_stmt in &loop_stmts {
+            if inner_stmt.is_empty() {
+                continue;
+            }
+            if let Some((template, fmt_args)) = parse_execute_format(inner_stmt) {
+                let concrete =
+                    format_sql_template(template, &fmt_args, loop_var, target, &mut dyn_pol_idx);
+                replay_dynamic_sql(&concrete, source_file, state);
+            } else if inner_stmt[0].is_word("ALTER")
+                && inner_stmt.get(1).is_some_and(|t| t.is_word("TABLE"))
+            {
+                apply_plain_loop_alter_rls(&inner_stmt[2..], loop_var, target, state);
+            } else if inner_stmt[0].is_word("CREATE")
+                && inner_stmt.get(1).is_some_and(|t| t.is_word("POLICY"))
+            {
+                if let (Some(first), Some(last)) = (inner_stmt.first(), inner_stmt.last()) {
+                    if let Some(slice) = body.get(first.start..last.end) {
+                        let replaced =
+                            replace_plain_loop_policy(slice, loop_var, target, &mut dyn_pol_idx);
+                        replay_dynamic_sql(&replaced, source_file, state);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn parse_execute_format(stmt: &[Token]) -> Option<(&str, Vec<&[Token]>)> {
+    if !stmt.first()?.is_word("EXECUTE") {
+        return None;
+    }
+    let mut idx = 1;
+    if stmt.get(idx).is_some_and(|t| t.is_word("pg_catalog"))
+        && stmt.get(idx + 1).is_some_and(|t| t.is_symbol('.'))
+    {
+        idx += 2;
+    }
+    if !stmt.get(idx)?.is_word("FORMAT") || !stmt.get(idx + 1)?.is_symbol('(') {
+        return None;
+    }
+    let close_idx = find_matching_paren(stmt, idx + 1)?;
+    let args = split_top_level_commas(&stmt[idx + 2..close_idx]);
+    let template = args.first()?.first()?.string_value()?;
+    if args.first()?.len() != 1 {
+        return None;
+    }
+    Some((template, args[1..].to_vec()))
+}
+
+fn format_sql_template(
+    template: &str,
+    fmt_args: &[&[Token]],
+    loop_var: &str,
+    target: &ForeachTarget,
+    dyn_pol_idx: &mut usize,
+) -> String {
+    let bytes = template.as_bytes();
+    let mut out = String::with_capacity(template.len());
+    let mut i = 0usize;
+    let mut next_arg_idx = 0usize;
+
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if bytes.get(i + 1) == Some(&b'%') {
+                out.push('%');
+                i += 2;
+                continue;
+            }
+            if let Some((pos_idx, spec, next_i)) = parse_format_specifier(bytes, i) {
+                let arg_idx = if let Some(p) = pos_idx {
+                    p
+                } else {
+                    let cur = next_arg_idx;
+                    next_arg_idx += 1;
+                    cur
+                };
+                let arg_tokens = fmt_args.get(arg_idx).copied().unwrap_or(&[]);
+                let is_policy_name = ends_with_sql_keyword(&out, "POLICY");
+                let schema_prefixed = out.trim_end().ends_with('.');
+                let rendered = render_format_specifier(
+                    spec,
+                    arg_tokens,
+                    loop_var,
+                    target,
+                    is_policy_name,
+                    schema_prefixed,
+                    dyn_pol_idx,
+                );
+                out.push_str(&rendered);
+                i = next_i;
+                continue;
+            }
+        }
+        let ch = template[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    out
+}
+
+fn render_format_specifier(
+    spec: u8,
+    arg_tokens: &[Token],
+    loop_var: &str,
+    target: &ForeachTarget,
+    is_policy_name: bool,
+    schema_prefixed: bool,
+    dyn_pol_idx: &mut usize,
+) -> String {
+    let evaluated = eval_format_arg(arg_tokens, loop_var, &target.table_name);
+    match spec {
+        b'I' => match evaluated {
+            Some((val, false)) => format_ident(&val),
+            None if is_policy_name => {
+                let idx = *dyn_pol_idx;
+                *dyn_pol_idx += 1;
+                format_ident(&format!("{}_dyn_pol_{idx}", target.table_name))
+            }
+            Some((_, true)) | None => {
+                if !schema_prefixed {
+                    if let Some(schema) = &target.schema {
+                        return format!(
+                            "{}.{}",
+                            format_ident(schema),
+                            format_ident(&target.table_name)
+                        );
+                    }
+                }
+                format_ident(&target.table_name)
+            }
+        },
+        b'L' => match evaluated {
+            Some((val, _)) => format!("'{}'", val.replace('\'', "''")),
+            None => "''".to_owned(),
+        },
+        _ => match evaluated {
+            Some((val, _)) => val,
+            None => target.table_name.clone(),
+        },
+    }
+}
+
+fn parse_format_specifier(bytes: &[u8], start: usize) -> Option<(Option<usize>, u8, usize)> {
+    let mut i = start + 1;
+    let digit_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    let pos_idx = if i > digit_start && bytes.get(i) == Some(&b'$') {
+        let num_str = std::str::from_utf8(&bytes[digit_start..i]).ok()?;
+        let one_based = num_str.parse::<usize>().ok()?;
+        i += 1;
+        Some(one_based.checked_sub(1)?)
+    } else {
+        i = digit_start;
+        None
+    };
+    let spec = *bytes.get(i)?;
+    if matches!(spec, b'I' | b's' | b'L') {
+        Some((pos_idx, spec, i + 1))
+    } else {
+        None
+    }
+}
+
+fn eval_format_arg(arg: &[Token], loop_var: &str, table_name: &str) -> Option<(String, bool)> {
+    let parts = split_concat_operator(arg);
+    if parts.is_empty() {
+        return None;
+    }
+    if parts.len() == 1 && is_table_var_expr(parts[0], loop_var) {
+        return Some((table_name.to_owned(), true));
+    }
+    let mut out = String::new();
+    for part in parts {
+        if is_table_var_expr(part, loop_var) {
+            out.push_str(table_name);
+        } else if part.len() == 1 {
+            out.push_str(part[0].string_value()?);
+        } else {
+            return None;
+        }
+    }
+    Some((out, false))
+}
+
+fn split_concat_operator(tokens: &[Token]) -> Vec<&[Token]> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < tokens.len() {
+        if tokens[i].is_symbol('(') || tokens[i].is_symbol('[') {
+            depth += 1;
+        } else if tokens[i].is_symbol(')') || tokens[i].is_symbol(']') {
+            depth = depth.saturating_sub(1);
+        } else if depth == 0
+            && tokens[i].is_symbol('|')
+            && tokens.get(i + 1).is_some_and(|t| t.is_symbol('|'))
+        {
+            if i > start {
+                parts.push(&tokens[start..i]);
+            }
+            i += 2;
+            start = i;
+            continue;
+        }
+        i += 1;
+    }
+    if start < tokens.len() {
+        parts.push(&tokens[start..]);
+    }
+    parts
+}
+
+fn is_table_var_expr(tokens: &[Token], loop_var: &str) -> bool {
+    if tokens.len() == 1 {
+        return tokens[0]
+            .ident_value()
+            .is_some_and(|id| id.eq_ignore_ascii_case(loop_var));
+    }
+    tokens.len() == 4
+        && tokens[0].is_word("QUOTE_IDENT")
+        && tokens[1].is_symbol('(')
+        && tokens[2]
+            .ident_value()
+            .is_some_and(|id| id.eq_ignore_ascii_case(loop_var))
+        && tokens[3].is_symbol(')')
+}
+
+fn replay_dynamic_sql(sql: &str, source_file: &RelativePath, state: &mut ReplayState) {
+    let tokens = tokenize_sql(sql);
+    for stmt in split_tokens_by_semicolon(&tokens) {
+        if stmt.len() < 2 {
+            continue;
+        }
+        if stmt[0].is_word("CREATE") && stmt[1].is_word("POLICY") {
+            handle_create_policy(&stmt[2..], source_file, state);
+        } else if stmt[0].is_word("ALTER") && stmt[1].is_word("TABLE") {
+            handle_alter_table_rls_only(&stmt[2..], state);
+        }
+    }
+}
+
+fn handle_alter_table_rls_only(tokens: &[Token], state: &mut ReplayState) {
+    let mut idx = 0;
+    if tokens.get(idx).is_some_and(|t| t.is_word("IF"))
+        && tokens.get(idx + 1).is_some_and(|t| t.is_word("EXISTS"))
+    {
+        idx += 2;
+    }
+    if tokens.get(idx).is_some_and(|t| t.is_word("ONLY")) {
+        idx += 1;
+    }
+
+    let Some((schema, table_name, next_idx)) = parse_qualified_name(tokens, idx) else {
+        return;
+    };
+    if is_internal_schema(&schema) {
+        return;
+    }
+
+    let table_key = make_table_key(&schema, &table_name);
+    for action in split_top_level_commas(&tokens[next_idx..]) {
+        if let Some(enabled) = parse_rls_toggle_action(action) {
+            if let Some(table) = state.tables.get_mut(&table_key) {
+                table.rls_enabled = enabled;
+            }
+        }
+    }
+}
+
+fn parse_rls_toggle_action(action: &[Token]) -> Option<bool> {
+    if action.get(1).is_some_and(|t| t.is_word("ROW"))
+        && action.get(2).is_some_and(|t| t.is_word("LEVEL"))
+        && action.get(3).is_some_and(|t| t.is_word("SECURITY"))
+    {
+        if action[0].is_word("ENABLE") {
+            return Some(true);
+        }
+        if action[0].is_word("DISABLE") {
+            return Some(false);
+        }
+    }
+    None
+}
+
+fn apply_plain_loop_alter_rls(
+    tokens: &[Token],
+    loop_var: &str,
+    target: &ForeachTarget,
+    state: &mut ReplayState,
+) {
+    let mut idx = 0;
+    if tokens.get(idx).is_some_and(|t| t.is_word("IF"))
+        && tokens.get(idx + 1).is_some_and(|t| t.is_word("EXISTS"))
+    {
+        idx += 2;
+    }
+    if tokens.get(idx).is_some_and(|t| t.is_word("ONLY")) {
+        idx += 1;
+    }
+
+    let (schema, next_idx) = if let Some(s) = tokens.get(idx).and_then(Token::ident_value) {
+        if tokens.get(idx + 1).is_some_and(|t| t.is_symbol('.')) {
+            (Some(s), idx + 2)
+        } else {
+            (None, idx)
+        }
+    } else {
+        (None, idx)
+    };
+
+    let after_target = if tokens.get(next_idx).is_some_and(|t| t.is_symbol('%'))
+        && tokens.get(next_idx + 1).is_some_and(|t| t.is_word("I"))
+    {
+        next_idx + 2
+    } else if tokens
+        .get(next_idx)
+        .and_then(Token::ident_value)
+        .is_some_and(|id| id.eq_ignore_ascii_case(loop_var))
+    {
+        next_idx + 1
+    } else {
+        return;
+    };
+
+    let effective_schema = schema.or(target.schema.as_deref()).unwrap_or("public");
+    if is_internal_schema(effective_schema) {
+        return;
+    }
+    let table_key = make_table_key(effective_schema, &target.table_name);
+    for action in split_top_level_commas(&tokens[after_target..]) {
+        if let Some(enabled) = parse_rls_toggle_action(action) {
+            if let Some(table) = state.tables.get_mut(&table_key) {
+                table.rls_enabled = enabled;
+            }
+        }
+    }
+}
+
+fn replace_plain_loop_policy(
+    slice: &str,
+    loop_var: &str,
+    target: &ForeachTarget,
+    dyn_pol_idx: &mut usize,
+) -> String {
+    let mut rendered = format_sql_template(slice, &[], loop_var, target, dyn_pol_idx);
+    let tokens = tokenize_sql(&rendered);
+    if tokens.len() >= 5 && tokens[0].is_word("CREATE") && tokens[1].is_word("POLICY") {
+        let on_idx = tokens.iter().position(|t| t.is_word("ON"));
+        if let Some(on_pos) = on_idx {
+            let target_pos = if tokens.get(on_pos + 2).is_some_and(|t| t.is_symbol('.')) {
+                on_pos + 3
+            } else {
+                on_pos + 1
+            };
+            if let Some(tok) = tokens.get(target_pos) {
+                if tok
+                    .ident_value()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(loop_var))
+                {
+                    let replacement = if target_pos == on_pos + 1 {
+                        if let Some(schema) = &target.schema {
+                            format!(
+                                "{}.{}",
+                                format_ident(schema),
+                                format_ident(&target.table_name)
+                            )
+                        } else {
+                            format_ident(&target.table_name)
+                        }
+                    } else {
+                        format_ident(&target.table_name)
+                    };
+                    rendered.replace_range(tok.start..tok.end, &replacement);
+                }
+            }
+        }
+    }
+    rendered
+}
+
+fn format_ident(ident: &str) -> String {
+    let mut chars = ident.chars();
+    let is_plain = chars.next().is_some_and(|first| {
+        (first.is_ascii_alphabetic() || first == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    });
+    if is_plain {
+        ident.to_owned()
+    } else {
+        format!("\"{}\"", ident.replace('"', "\"\""))
+    }
+}
+
+fn ends_with_sql_keyword(s: &str, keyword_upper: &str) -> bool {
+    let trimmed = s.trim_end();
+    let Some(pos) = trimmed.len().checked_sub(keyword_upper.len()) else {
+        return false;
+    };
+    if !trimmed.is_char_boundary(pos) {
+        return false;
+    }
+    let (before, tail) = trimmed.split_at(pos);
+    tail.eq_ignore_ascii_case(keyword_upper)
+        && before
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_')
 }
 
 fn handle_create_table(
@@ -1123,11 +1700,24 @@ fn is_internal_schema(schema: &str) -> bool {
 }
 
 fn find_matching_paren(tokens: &[Token], open_idx: usize) -> Option<usize> {
+    find_matching_delim(tokens, open_idx, '(', ')')
+}
+
+fn find_matching_bracket(tokens: &[Token], open_idx: usize) -> Option<usize> {
+    find_matching_delim(tokens, open_idx, '[', ']')
+}
+
+fn find_matching_delim(
+    tokens: &[Token],
+    open_idx: usize,
+    open_ch: char,
+    close_ch: char,
+) -> Option<usize> {
     let mut depth = 0usize;
     for (idx, tok) in tokens.iter().enumerate().skip(open_idx) {
-        if tok.is_symbol('(') {
+        if tok.is_symbol(open_ch) {
             depth += 1;
-        } else if tok.is_symbol(')') {
+        } else if tok.is_symbol(close_ch) {
             depth = depth.checked_sub(1)?;
             if depth == 0 {
                 return Some(idx);

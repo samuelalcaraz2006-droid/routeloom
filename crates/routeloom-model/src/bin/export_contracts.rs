@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use routeloom_model::{
     all_json_schemas, BlastRadiusReport, BusinessRule, CanvasLayout, CompiledBundle, DaemonEvent,
     Decision, DiagnosticReport, DomainObject, EntityStatusSummary, FocusedContextPack,
-    MacroIndexPack, Manifest, Persona, Proposal, Scenario, Surface, TrackerLinksFile,
+    MacroIndexPack, Manifest, PageIaBlueprint, Persona, Proposal, Scenario, Surface,
+    TrackerLinksFile,
 };
 use ts_rs::TS;
 
@@ -64,6 +65,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     DiagnosticReport::export_all_to(&ts_dir)?;
     EntityStatusSummary::export_all_to(&ts_dir)?;
     DaemonEvent::export_all_to(&ts_dir)?;
+    PageIaBlueprint::export_all_to(&ts_dir)?;
 
     // Emit a deterministic barrel file re-exporting all generated types.
     let mut stems = Vec::new();

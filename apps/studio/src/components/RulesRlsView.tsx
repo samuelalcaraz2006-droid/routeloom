@@ -37,6 +37,9 @@ const SEVERITY_OPTIONS: Array<{ value: RuleSeverity; label: string; tone: Tone }
   { value: "info", label: "Information (INFO)", tone: "info" },
 ];
 
+const SIDEBAR_OBJECTS_LIMIT = 30;
+const RULE_SURFACES_LIMIT = 20;
+
 const EMPTY_PERMS: RlsPermissions = {
   read: false,
   create: false,
@@ -119,6 +122,7 @@ export function RulesRlsView() {
   const [newObjDescription, setNewObjDescription] = useState("");
   const [searchObjects, setSearchObjects] = useState("");
   const [onlyRlsDisabled, setOnlyRlsDisabled] = useState(false);
+  const [showAllObjects, setShowAllObjects] = useState(false);
 
   const filteredObjects = useMemo(() => {
     const q = searchObjects.trim().toLowerCase();
@@ -136,6 +140,11 @@ export function RulesRlsView() {
       );
     });
   }, [objects, searchObjects, onlyRlsDisabled]);
+
+  const visibleObjects = useMemo(
+    () => (showAllObjects ? filteredObjects : filteredObjects.slice(0, SIDEBAR_OBJECTS_LIMIT)),
+    [filteredObjects, showAllObjects],
+  );
 
   const rlsDisabledCount = useMemo(
     () => objects.filter((o) => o.rls_enabled === false).length,
@@ -396,7 +405,7 @@ export function RulesRlsView() {
               Aucun objet ne correspond au filtre.
             </li>
           ) : (
-            filteredObjects.map((obj) => {
+            visibleObjects.map((obj) => {
               const isSelected =
                 resolvedSelection?.kind === "object" && resolvedSelection.id === obj.id;
               const warnCount = warningsByEntityId[obj.id] ?? 0;
@@ -464,6 +473,20 @@ export function RulesRlsView() {
                 </li>
               );
             })
+          )}
+          {filteredObjects.length > SIDEBAR_OBJECTS_LIMIT && (
+            <li className="pt-1">
+              <Button
+                variant="secondary"
+                size="xs"
+                className="w-full justify-center"
+                onClick={() => setShowAllObjects((prev) => !prev)}
+              >
+                {showAllObjects
+                  ? `Réduire (${SIDEBAR_OBJECTS_LIMIT})`
+                  : `Afficher tout (${filteredObjects.length})`}
+              </Button>
+            </li>
           )}
         </ul>
       </aside>
@@ -786,6 +809,38 @@ function RuleEditor({ rule, objects, surfaces, onSave, onDelete }: RuleEditorPro
   const [draft, setDraft] = useState<BusinessRule>(rule);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [surfaceSearch, setSurfaceSearch] = useState("");
+  const [showAllSurfaces, setShowAllSurfaces] = useState(false);
+
+  const filteredSurfaces = useMemo(() => {
+    const q = surfaceSearch.trim().toLowerCase();
+    if (!q) {
+      return surfaces;
+    }
+    return surfaces.filter(
+      (surf) =>
+        surf.title.toLowerCase().includes(q) ||
+        (surf.code_binding?.route_pattern ?? "").toLowerCase().includes(q),
+    );
+  }, [surfaces, surfaceSearch]);
+
+  const visibleSurfaces = useMemo(() => {
+    if (showAllSurfaces) {
+      return filteredSurfaces;
+    }
+    const checkedSet = new Set(draft.surface_ids);
+    const checked: Surface[] = [];
+    const unchecked: Surface[] = [];
+    for (const surf of filteredSurfaces) {
+      if (checkedSet.has(surf.id)) {
+        checked.push(surf);
+      } else {
+        unchecked.push(surf);
+      }
+    }
+    const remaining = Math.max(0, RULE_SURFACES_LIMIT - checked.length);
+    return [...checked, ...unchecked.slice(0, remaining)];
+  }, [filteredSurfaces, draft.surface_ids, showAllSurfaces]);
 
   useEffect(() => {
     if (!dirty) {
@@ -952,46 +1007,97 @@ function RuleEditor({ rule, objects, surfaces, onSave, onDelete }: RuleEditorPro
         className="overflow-hidden rounded-[14px] border"
         style={{ backgroundColor: "var(--surface-s0)", borderColor: "var(--outline-med)" }}
       >
-        <div className="border-b px-5 py-3.5" style={{ borderColor: "var(--outline-low)" }}>
-          <h2 className="font-display text-sm font-semibold">
-            Surfaces liées ({draft.surface_ids.length})
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3.5"
+          style={{ borderColor: "var(--outline-low)" }}
+        >
+          <h2 className="font-display text-sm font-semibold tabular-nums">
+            Surfaces liées ({draft.surface_ids.length} / {surfaces.length})
           </h2>
+          {surfaces.length > 0 && (
+            <label className="relative flex items-center">
+              <Search
+                className="pointer-events-none absolute left-2.5 h-3.5 w-3.5"
+                style={{ color: "var(--text-low)" }}
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={surfaceSearch}
+                onChange={(e) => setSurfaceSearch(e.target.value)}
+                placeholder="Rechercher une surface…"
+                aria-label="Rechercher une surface liée"
+                className="w-56 rounded-[8px] border py-1 pl-8 pr-2.5 text-xs outline-none"
+                style={{
+                  backgroundColor: "var(--surface-s1)",
+                  borderColor: "var(--outline-low)",
+                  color: "var(--text-high)",
+                }}
+              />
+            </label>
+          )}
         </div>
 
         {surfaces.length === 0 ? (
           <p className="px-5 py-4 text-xs" style={{ color: "var(--text-med)" }}>
             Aucune Surface disponible.
           </p>
+        ) : filteredSurfaces.length === 0 ? (
+          <p className="px-5 py-4 text-xs" style={{ color: "var(--text-med)" }}>
+            Aucune Surface ne correspond à la recherche.
+          </p>
         ) : (
-          <ul className="divide-y" style={{ borderColor: "var(--outline-low)" }}>
-            {surfaces.map((surf) => {
-              const checked = draft.surface_ids.includes(surf.id);
-              return (
-                <li key={surf.id}>
-                  <label className="flex cursor-pointer items-center justify-between gap-3 px-5 py-2.5 text-xs hover:bg-[var(--surface-s1)]">
-                    <span className="flex items-center gap-2.5">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleSurface(surf.id)}
-                      />
-                      <span className="font-medium" style={{ color: "var(--text-high)" }}>
-                        {surf.title}
+          <>
+            <ul className="divide-y" style={{ borderColor: "var(--outline-low)" }}>
+              {visibleSurfaces.map((surf) => {
+                const checked = draft.surface_ids.includes(surf.id);
+                return (
+                  <li key={surf.id}>
+                    <label className="flex cursor-pointer items-center justify-between gap-3 px-5 py-2.5 text-xs hover:bg-[var(--surface-s1)]">
+                      <span className="flex items-center gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleSurface(surf.id)}
+                        />
+                        <span className="font-medium" style={{ color: "var(--text-high)" }}>
+                          {surf.title}
+                        </span>
                       </span>
-                    </span>
-                    {surf.code_binding?.route_pattern && (
-                      <code
-                        className="font-mono-code text-[11px]"
-                        style={{ color: "var(--text-med)" }}
-                      >
-                        {surf.code_binding.route_pattern}
-                      </code>
-                    )}
-                  </label>
-                </li>
-              );
-            })}
-          </ul>
+                      {surf.code_binding?.route_pattern && (
+                        <code
+                          className="font-mono-code text-[11px]"
+                          style={{ color: "var(--text-med)" }}
+                        >
+                          {surf.code_binding.route_pattern}
+                        </code>
+                      )}
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+            {(filteredSurfaces.length > visibleSurfaces.length ||
+              (showAllSurfaces && filteredSurfaces.length > RULE_SURFACES_LIMIT)) && (
+              <div
+                className="flex items-center justify-between border-t px-5 py-2.5 text-xs"
+                style={{ borderColor: "var(--outline-low)" }}
+              >
+                <span className="tabular-nums text-[11px]" style={{ color: "var(--text-low)" }}>
+                  Affichage de {visibleSurfaces.length} sur {filteredSurfaces.length} surfaces
+                </span>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  onClick={() => setShowAllSurfaces((prev) => !prev)}
+                >
+                  {showAllSurfaces
+                    ? `Réduire (${RULE_SURFACES_LIMIT})`
+                    : `Afficher tout (${filteredSurfaces.length})`}
+                </Button>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

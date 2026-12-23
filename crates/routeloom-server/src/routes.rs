@@ -12,10 +12,11 @@ use rand::RngCore;
 use routeloom_graph::{CompileOptions, DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET};
 use routeloom_model::{
     BusinessRule, CanvasLayout, CompiledBundle, DaemonEvent, Decision, DecisionId, DecisionStatus,
-    DomainObject, EntityId, ErrorCost, Fidelity, ObjectId, Persona, PersonaId, Proposal,
-    ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
-    RevHash, RuleId, Scenario, ScenarioId, Surface, SurfaceId, SurfaceKind, SurfaceStatus,
-    TechComfort, TrackerLink, TrackerProvider, TrackerTicketStatus, UsageFrequency, SCHEMA_VERSION,
+    DomainObject, EntityId, ErrorCost, Fidelity, ObjectId, PageIaBlueprint, Persona, PersonaId,
+    Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState,
+    ProposalTargetRef, RevHash, RuleId, Scenario, ScenarioId, Surface, SurfaceId, SurfaceKind,
+    SurfaceStatus, TechComfort, TrackerLink, TrackerProvider, TrackerTicketStatus, UsageFrequency,
+    WireframeSpec, SCHEMA_VERSION,
 };
 use routeloom_ports::{DefaultTrackerExporter, TrackerPort};
 use routeloom_store::ProposalOrigin;
@@ -1018,11 +1019,29 @@ pub async fn get_entity_pack(
     Ok(Json(serde_json::to_value(pack)?))
 }
 
+pub async fn get_surface_page_ia(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+) -> Result<Json<PageIaBlueprint>, ServerError> {
+    let surface_id: SurfaceId = id_raw.parse()?;
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.analyze_page_ia(&surface_id)?))
+}
+
 pub async fn get_ingestion_pack(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Value>, ServerError> {
     let guard = read_graph(&state)?;
     Ok(Json(guard.build_ingestion_pack()))
+}
+
+pub async fn get_page_ia_pack(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+) -> Result<Json<Value>, ServerError> {
+    let surface_id: SurfaceId = id_raw.parse()?;
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.build_page_ia_pack(&surface_id)?))
 }
 
 pub async fn get_events(
@@ -1146,6 +1165,16 @@ fn validate_patch_payload(patch: &ProposalPatch) -> Result<(), ServerError> {
                 "scenario code and title cannot be empty".to_owned(),
             ))
         }
+        ProposalPatch::UpdateWireframe { blocks, .. } if blocks.is_empty() => Err(
+            ServerError::BadRequest("wireframe update must contain at least one block".to_owned()),
+        ),
+        ProposalPatch::UpdateWireframe { blocks, .. }
+            if blocks.iter().any(|b| b.label.trim().is_empty()) =>
+        {
+            Err(ServerError::BadRequest(
+                "wireframe block label cannot be empty".to_owned(),
+            ))
+        }
         _ => Ok(()),
     }
 }
@@ -1230,7 +1259,42 @@ fn apply_proposal_patch(state: &AppState, patch: &ProposalPatch) -> Result<(), S
             state.store.save_scenario(&mut scenario)?;
             Ok(())
         }
+        ProposalPatch::UpdateWireframe { .. } => apply_update_wireframe_patch(state, patch, now),
     }
+}
+
+fn apply_update_wireframe_patch(
+    state: &AppState,
+    patch: &ProposalPatch,
+    now: chrono::DateTime<Utc>,
+) -> Result<(), ServerError> {
+    let ProposalPatch::UpdateWireframe {
+        surface_id,
+        archetype,
+        blocks,
+    } = patch
+    else {
+        return Ok(());
+    };
+    let mut surface = {
+        let guard = read_graph(state)?;
+        guard
+            .surface(surface_id)
+            .cloned()
+            .ok_or_else(|| ServerError::NotFound(format!("surface `{surface_id}` not found")))?
+    };
+    surface.wireframe = Some(WireframeSpec {
+        blocks: blocks.clone(),
+    });
+    if let Some(next_archetype) = archetype {
+        surface.archetype = Some(*next_archetype);
+    }
+    if surface.fidelity == Fidelity::Intention {
+        surface.fidelity = Fidelity::Wireframe;
+    }
+    surface.updated_at = now;
+    state.store.save_surface(&mut surface)?;
+    Ok(())
 }
 
 fn apply_create_persona_patch(

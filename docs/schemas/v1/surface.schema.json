@@ -193,6 +193,10 @@
         "ergonomic_proposal"
       ]
     },
+    "EntityId": {
+      "description": "Generic immutable identifier accepting any RouteLoom entity prefix.",
+      "type": "string"
+    },
     "Fidelity": {
       "description": "Progressive fidelity level of a Surface.",
       "type": "string",
@@ -216,6 +220,10 @@
         "webhook",
         "billing"
       ]
+    },
+    "PersonaId": {
+      "description": "Immutable identifier for a Persona (`pers_<ulid>`).",
+      "type": "string"
     },
     "ReadingPriority": {
       "description": "Reading priority of a semantic wireframe block.",
@@ -385,7 +393,7 @@
       ]
     },
     "WireframeBlock": {
-      "description": "Low-fidelity semantic wireframe block (forward-compatible slot for V0.2).",
+      "description": "Low-fidelity semantic wireframe block enriched with graph provenance (`Page IA`).\n\nAll new fields are optional scalars/primitive arrays so existing TOML files stay valid and never trigger `ValueAfterTable`.",
       "type": "object",
       "required": [
         "block_type",
@@ -403,14 +411,42 @@
             "null"
           ]
         },
+        "graph_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EntityId"
+          }
+        },
+        "hidden_for_personas": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PersonaId"
+          }
+        },
         "intent": {
           "type": "string"
         },
         "label": {
           "type": "string"
         },
+        "placement": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "priority": {
           "$ref": "#/definitions/ReadingPriority"
+        },
+        "target_surface_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SurfaceId"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },

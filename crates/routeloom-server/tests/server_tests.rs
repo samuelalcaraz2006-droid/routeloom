@@ -531,6 +531,10 @@ async fn surface_wireframe_blocks_roundtrip_and_appear_in_focused_pack() {
                 intent: "Afficher le titre et le compteur".to_owned(),
                 priority: ReadingPriority::P1,
                 constraint: None,
+                placement: None,
+                target_surface_id: None,
+                graph_refs: Vec::new(),
+                hidden_for_personas: Vec::new(),
             },
             WireframeBlock {
                 block_type: "data_table".to_owned(),
@@ -538,6 +542,10 @@ async fn surface_wireframe_blocks_roundtrip_and_appear_in_focused_pack() {
                 intent: "Comparer les statuts rapidement".to_owned(),
                 priority: ReadingPriority::P1,
                 constraint: Some("max 5 colonnes".to_owned()),
+                placement: None,
+                target_surface_id: None,
+                graph_refs: Vec::new(),
+                hidden_for_personas: Vec::new(),
             },
         ],
     });
@@ -1745,4 +1753,232 @@ async fn proposal_patches_create_persona_rule_scenario_and_hydrate_rls() {
         gap_bundle["spec_markdown"].as_str().unwrap().len()
             <= full_bundle["spec_markdown"].as_str().unwrap().len()
     );
+}
+
+#[tokio::test]
+async fn page_ia_endpoints_and_update_wireframe_proposal_roundtrip() {
+    let (_dir, _state, router) = setup_repo();
+
+    let mut s1 = make_surface("surf_01j9srf0000000000000000401", "Invoices", None);
+    s1.fidelity = Fidelity::Intention;
+    s1.refresh_rev_hash().expect("refresh");
+    let initial_rev = s1.rev_hash.clone();
+
+    let s2 = make_surface("surf_01j9srf0000000000000000402", "Invoice Detail", None);
+    let obj = make_object("obj_01j90bj0000000000000000401", "Invoice", BTreeMap::new());
+    let persona = Persona {
+        id: "pers_01j9prs0000000000000000401".parse().unwrap(),
+        name: "Viewer".to_owned(),
+        role: "viewer".to_owned(),
+        plan: "free".to_owned(),
+        context: String::new(),
+        frequency: UsageFrequency::Occasional,
+        tech_comfort: TechComfort::Medium,
+        error_cost: ErrorCost::Low,
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_access: BTreeMap::new(),
+        validated_refs: BTreeMap::new(),
+    };
+
+    s1.object_refs.push(obj.id.clone());
+    s1.refresh_rev_hash().expect("refresh");
+
+    for (path, body) in [
+        ("/api/surfaces", json!(s1)),
+        ("/api/surfaces", json!(s2)),
+        ("/api/objects", json!(obj)),
+        ("/api/personas", json!(persona)),
+    ] {
+        assert_eq!(
+            send(&router, authed_req(Method::POST, path, Some(body)))
+                .await
+                .0,
+            StatusCode::OK
+        );
+    }
+
+    // 404 on unknown surface ID for both page-ia endpoints.
+    let missing = "surf_01j9srf0000000000000000499";
+    assert_eq!(
+        send(
+            &router,
+            authed_req(
+                Method::GET,
+                &format!("/api/surfaces/{missing}/page-ia"),
+                None
+            ),
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send(
+            &router,
+            authed_req(Method::GET, &format!("/api/packs/page-ia/{missing}"), None),
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+
+    // 200 on existing surface for page-ia blueprint and pack (<= 2500 tokens).
+    let (status, _, bp) = send(
+        &router,
+        authed_req(
+            Method::GET,
+            &format!("/api/surfaces/{}/page-ia", s1.id),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bp["surface_id"], s1.id.as_str());
+    assert!(bp["proposed_blocks"].is_array());
+
+    let (status, _, pack) = send(
+        &router,
+        authed_req(Method::GET, &format!("/api/packs/page-ia/{}", s1.id), None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(pack["surface_id"], s1.id.as_str());
+    assert!(pack["estimated_tokens"].as_u64().expect("tokens") <= 2500);
+
+    assert_wireframe_proposal_validation(&router, &s1).await;
+    assert_wireframe_proposal_accept(&router, &s1, &s2, &obj, &persona, &initial_rev).await;
+}
+
+async fn assert_wireframe_proposal_validation(router: &axum::Router, s1: &Surface) {
+    // Validation rejects empty blocks and empty block label with 400.
+    let empty_blocks_prop = json!({
+        "author": "mcp:test",
+        "lens": ProposalLens::Ergonomics,
+        "kind": ProposalKind::WireframeProposal,
+        "target_ref": { "surface_id": s1.id },
+        "title": "Empty wireframe",
+        "rationale": "Should be rejected",
+        "patch": ProposalPatch::UpdateWireframe {
+            surface_id: s1.id.clone(),
+            archetype: Some(SurfaceArchetype::BulkList),
+            blocks: Vec::new(),
+        }
+    });
+    assert_eq!(
+        send(
+            router,
+            authed_req(Method::POST, "/api/proposals", Some(empty_blocks_prop)),
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+
+    let empty_label_prop = json!({
+        "author": "mcp:test",
+        "lens": ProposalLens::Ergonomics,
+        "kind": ProposalKind::WireframeProposal,
+        "target_ref": { "surface_id": s1.id },
+        "title": "Blank label wireframe",
+        "rationale": "Should be rejected",
+        "patch": ProposalPatch::UpdateWireframe {
+            surface_id: s1.id.clone(),
+            archetype: Some(SurfaceArchetype::BulkList),
+            blocks: vec![WireframeBlock {
+                block_type: "header".to_owned(),
+                label: "   ".to_owned(),
+                intent: "Invalid".to_owned(),
+                priority: ReadingPriority::P1,
+                constraint: None,
+                placement: None,
+                target_surface_id: None,
+                graph_refs: Vec::new(),
+                hidden_for_personas: Vec::new(),
+            }],
+        }
+    });
+    assert_eq!(
+        send(
+            router,
+            authed_req(Method::POST, "/api/proposals", Some(empty_label_prop)),
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+async fn assert_wireframe_proposal_accept(
+    router: &axum::Router,
+    s1: &Surface,
+    s2: &Surface,
+    obj: &DomainObject,
+    persona: &Persona,
+    initial_rev: &RevHash,
+) {
+    // Accept valid UpdateWireframe proposal -> promotes Intention -> Wireframe and persists metadata.
+    let valid_prop = json!({
+        "author": "mcp:test",
+        "lens": ProposalLens::Ergonomics,
+        "kind": ProposalKind::WireframeProposal,
+        "target_ref": { "surface_id": s1.id },
+        "title": "Invoice list IA wireframe",
+        "rationale": "Prioritize P1 table and CTA",
+        "patch": ProposalPatch::UpdateWireframe {
+            surface_id: s1.id.clone(),
+            archetype: Some(SurfaceArchetype::BulkList),
+            blocks: vec![WireframeBlock {
+                block_type: "data_table".to_owned(),
+                label: "Invoices table".to_owned(),
+                intent: "Scan statuses and totals".to_owned(),
+                priority: ReadingPriority::P1,
+                constraint: Some("max 5 columns".to_owned()),
+                placement: Some("main".to_owned()),
+                target_surface_id: Some(s2.id.clone()),
+                graph_refs: vec![EntityId::from(obj.id.clone())],
+                hidden_for_personas: vec![persona.id.clone()],
+            }],
+        }
+    });
+    let (status, _, created) = send(
+        router,
+        authed_req(Method::POST, "/api/proposals", Some(valid_prop)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let prop_id = created["id"].as_str().expect("proposal id");
+
+    assert_eq!(
+        send(
+            router,
+            authed_req(
+                Method::POST,
+                &format!("/api/proposals/{prop_id}/accept"),
+                None,
+            ),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    let (_, _, graph) = send(router, authed_req(Method::GET, "/api/graph", None)).await;
+    let persisted = graph["surfaces"]
+        .as_array()
+        .expect("surfaces")
+        .iter()
+        .find(|s| s["id"] == s1.id.as_str())
+        .expect("persisted surface");
+    assert_eq!(persisted["fidelity"], "wireframe");
+    assert_eq!(persisted["archetype"], "bulk_list");
+    assert_ne!(persisted["rev_hash"].as_str(), Some(initial_rev.as_str()));
+
+    let block = &persisted["wireframe"]["blocks"][0];
+    assert_eq!(block["label"], "Invoices table");
+    assert_eq!(block["placement"], "main");
+    assert_eq!(block["target_surface_id"], s2.id.as_str());
+    assert_eq!(block["graph_refs"], json!([obj.id.as_str()]));
+    assert_eq!(block["hidden_for_personas"], json!([persona.id.as_str()]));
 }

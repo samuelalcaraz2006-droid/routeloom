@@ -54,7 +54,10 @@
         "rls_ui_asymmetry",
         "rule_unbound",
         "object_missing_rls",
-        "stale_tracker_ticket"
+        "stale_tracker_ticket",
+        "surface_cognitive_overload",
+        "wireframe_unrepresented_rule",
+        "wireframe_orphan_block"
       ]
     },
     "DiagnosticItem": {

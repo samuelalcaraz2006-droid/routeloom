@@ -194,14 +194,20 @@ fn toml_roundtrip_is_deterministic_for_all_core_documents() {
     assert_eq!(dec, d_parsed);
     d_parsed.validate().unwrap();
 
-    let mut surf = sample_surface(SurfaceId::generate());
+    let wf_target = SurfaceId::generate();
+    let wf_persona = PersonaId::generate();
+    let mut surf = sample_surface(wf_target.clone());
     surf.wireframe = Some(WireframeSpec {
         blocks: vec![WireframeBlock {
             block_type: "table".to_owned(),
             label: "Quotes table".to_owned(),
             intent: "Browse quotes".to_owned(),
             priority: ReadingPriority::P1,
-            constraint: None,
+            constraint: Some("Max 50 rows".to_owned()),
+            placement: Some("main".to_owned()),
+            target_surface_id: Some(wf_target),
+            graph_refs: vec![EntityId::from(dec.id.clone())],
+            hidden_for_personas: vec![wf_persona],
         }],
     });
     surf.validated_refs
@@ -271,11 +277,29 @@ fn v06_proposal_patches_roundtrip_toml_without_value_after_table() {
                 goal: "Issue a quote".to_owned(),
                 persona_id: Some(PersonaId::generate()),
                 steps: vec![ScenarioStep {
-                    surface_id: surf_id,
+                    surface_id: surf_id.clone(),
                     state: SurfaceStateKey::Normal,
                     action: "Open quotes".to_owned(),
                     expected_outcome: "List rendered".to_owned(),
                     friction_note: None,
+                }],
+            },
+        ),
+        (
+            ProposalKind::WireframeProposal,
+            ProposalPatch::UpdateWireframe {
+                surface_id: surf_id.clone(),
+                archetype: Some(SurfaceArchetype::BulkList),
+                blocks: vec![WireframeBlock {
+                    block_type: "primary_action".to_owned(),
+                    label: "Create quote".to_owned(),
+                    intent: "Open quote editor".to_owned(),
+                    priority: ReadingPriority::P1,
+                    constraint: Some("Single P1 CTA".to_owned()),
+                    placement: Some("header_cta".to_owned()),
+                    target_surface_id: Some(surf_id),
+                    graph_refs: vec![EntityId::from(ObjectId::generate())],
+                    hidden_for_personas: vec![PersonaId::generate()],
                 }],
             },
         ),
@@ -302,7 +326,7 @@ fn v06_proposal_patches_roundtrip_toml_without_value_after_table() {
 #[test]
 fn generates_all_json_schemas() {
     let schemas = all_json_schemas();
-    assert_eq!(schemas.len(), 16);
+    assert_eq!(schemas.len(), 17);
     for (name, schema) in schemas {
         let json = serde_json::to_string(&schema).unwrap();
         assert!(!json.is_empty(), "empty schema for {name}");

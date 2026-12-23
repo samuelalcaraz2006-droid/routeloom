@@ -9,9 +9,9 @@ use routeloom_model::{
     BlastRadiusReport, BusinessRule, CanvasLayout, Decision, DecisionId, DecisionStatus,
     DiagnosticCode, DiagnosticItem, DiagnosticReport, DiagnosticSeverity, DomainObject, EdgeKind,
     EntityId, EntityStatusSummary, ImpactedNode, ObjectId, Persona, PersonaAccessLevel, PersonaId,
-    ProposalId, RevHash, RuleId, Scenario, ScenarioId, StaleDetail, StaleReason, StaleStatus,
-    StateCoverage, Surface, SurfaceId, SurfaceKind, SurfaceStateKey, SurfaceStatus,
-    TrackerLinksFile, TrackerTicketStatus,
+    ProposalId, ReadingPriority, RevHash, RuleId, RuleSeverity, Scenario, ScenarioId, StaleDetail,
+    StaleReason, StaleStatus, StateCoverage, Surface, SurfaceId, SurfaceKind, SurfaceStateKey,
+    SurfaceStatus, TrackerLinksFile, TrackerTicketStatus,
 };
 use routeloom_store::{CorruptFileError, LoadedProposal, RepoSnapshot};
 
@@ -798,14 +798,29 @@ impl ProductGraph {
             if !seen_pairs.insert((surface.id.clone(), object.id.clone(), persona.id.clone())) {
                 continue;
             }
-            let ui_access = persona.access_for(&surface.id);
+            let explicit_ui = persona.surface_access.get(&surface.id);
             let rls = object
                 .rls_matrix
                 .get(&persona.id)
                 .copied()
                 .unwrap_or_default();
 
-            if ui_access == PersonaAccessLevel::Allowed && !rls.has_any() {
+            let (allowed_no_rls, blocked_with_mutate) = match explicit_ui {
+                Some(&PersonaAccessLevel::Allowed) => (!rls.has_any(), false),
+                Some(&PersonaAccessLevel::Blocked) => (false, rls.can_mutate_existing()),
+                Some(_) => (false, false),
+                None if context_label == "via direct object_refs" => (
+                    object.rls_matrix.contains_key(&persona.id) && !rls.has_any(),
+                    false,
+                ),
+                None => (
+                    persona.access_for(&surface.id) == PersonaAccessLevel::Allowed
+                        && !rls.has_any(),
+                    false,
+                ),
+            };
+
+            if allowed_no_rls {
                 items.push(DiagnosticItem {
                     code: DiagnosticCode::RlsUiAsymmetry,
                     severity: DiagnosticSeverity::Warning,
@@ -815,7 +830,7 @@ impl ProductGraph {
                         surface.title, persona.name, object.name
                     ),
                 });
-            } else if ui_access == PersonaAccessLevel::Blocked && rls.can_mutate_existing() {
+            } else if blocked_with_mutate {
                 items.push(DiagnosticItem {
                     code: DiagnosticCode::RlsUiAsymmetry,
                     severity: DiagnosticSeverity::Warning,
@@ -884,7 +899,7 @@ impl ProductGraph {
                 items.push(DiagnosticItem {
                     code: DiagnosticCode::MissingState,
                     severity: DiagnosticSeverity::Info,
-                    entity_id: Some(entity_id),
+                    entity_id: Some(entity_id.clone()),
                     message: format!(
                         "Surface `{}` has {} missing state(s)",
                         surface.title,
@@ -892,9 +907,102 @@ impl ProductGraph {
                     ),
                 });
             }
+
+            self.collect_surface_wireframe_diagnostics(surface, &entity_id, items);
         }
 
         self.collect_scenario_ergonomics_diagnostics(items);
+    }
+
+    fn collect_surface_wireframe_diagnostics(
+        &self,
+        surface: &Surface,
+        entity_id: &EntityId,
+        items: &mut Vec<DiagnosticItem>,
+    ) {
+        let active_blocks = surface
+            .wireframe
+            .as_ref()
+            .filter(|wf| !wf.blocks.is_empty())
+            .map(|wf| wf.blocks.as_slice());
+
+        let Some(blocks) = active_blocks else {
+            if surface.object_refs.len() > 20 {
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::SurfaceCognitiveOverload,
+                    severity: DiagnosticSeverity::Info,
+                    entity_id: Some(entity_id.clone()),
+                    message: format!(
+                        "Surface `{}` links {} objects without a structured wireframe",
+                        surface.title,
+                        surface.object_refs.len()
+                    ),
+                });
+            }
+            return;
+        };
+
+        let p1_blocks = blocks
+            .iter()
+            .filter(|b| b.priority == ReadingPriority::P1)
+            .count();
+        let primary_ctas = blocks
+            .iter()
+            .filter(|b| b.block_type == "primary_action")
+            .count();
+        if p1_blocks > 3 || primary_ctas > 1 {
+            items.push(DiagnosticItem {
+                code: DiagnosticCode::SurfaceCognitiveOverload,
+                severity: DiagnosticSeverity::Warning,
+                entity_id: Some(entity_id.clone()),
+                message: format!(
+                    "Surface `{}` wireframe exceeds P1 budget ({p1_blocks} P1 block(s), {primary_ctas} primary CTA(s))",
+                    surface.title
+                ),
+            });
+        }
+
+        let represented_refs: BTreeSet<&EntityId> =
+            blocks.iter().flat_map(|b| b.graph_refs.iter()).collect();
+        let linked_rules: Vec<&BusinessRule> = self
+            .snapshot
+            .rules
+            .values()
+            .filter(|r| r.surface_ids.contains(&surface.id))
+            .collect();
+
+        for rule in &linked_rules {
+            if rule.severity == RuleSeverity::Must
+                && !represented_refs.contains(&EntityId::from(rule.id.clone()))
+            {
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::WireframeUnrepresentedRule,
+                    severity: DiagnosticSeverity::Warning,
+                    entity_id: Some(entity_id.clone()),
+                    message: format!(
+                        "MUST rule `{}` ({}) is not represented in `{}` wireframe blocks",
+                        rule.code, rule.title, surface.title
+                    ),
+                });
+            }
+        }
+
+        let has_domain_links = !surface.object_refs.is_empty() || !linked_rules.is_empty();
+        if has_domain_links {
+            for block in blocks {
+                if block.graph_refs.is_empty() && block.target_surface_id.is_none() {
+                    items.push(DiagnosticItem {
+                        code: DiagnosticCode::WireframeOrphanBlock,
+                        severity: DiagnosticSeverity::Info,
+                        entity_id: Some(entity_id.clone()),
+                        message: format!(
+                            "Wireframe block `{}` on `{}` has no graph_refs or target_surface_id",
+                            block.label, surface.title
+                        ),
+                    });
+                }
+            }
+        }
     }
 
     pub(crate) fn collect_scenario_ergonomics_diagnostics(&self, items: &mut Vec<DiagnosticItem>) {

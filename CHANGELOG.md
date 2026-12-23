@@ -8,6 +8,20 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce pr
 
 ### Added
 
+- **Page IA & Organisateur d'information intra-page V0.7 (`routeloom-model`, `routeloom-graph`, `routeloom-mcp`, `routeloom-server`, `routeloom-cli`, `apps/studio`)** :
+  - `WireframeBlock` enrichi (`placement`, `target_surface_id`, `graph_refs`, `hidden_for_personas`), `ProposalKind::WireframeProposal` / `ProposalPatch::UpdateWireframe` (avec promotion `Intention → Wireframe`), et schéma JSON `page-ia-blueprint.schema.json`.
+  - Moteur déterministe `analyze_page_ia` classant les objets liés en **`Pivot` / `Satellite` / `Technical`**, pré-composant un squelette **`P1 / P2 / P3`** (budget `P1 ≤ 3` blocs, `≤ 1` CTA primaire), calculant le **Budget Cognitif** (`Calme` / `Dense` / `Surchargé`), les aperçus par Persona (`visible` / `lecture seule` / `masqué`), et des **questions Grill-me** ciblées par archétype.
+  - Nouveaux diagnostics d'ergonomie intra-page (`surface_cognitive_overload`, `wireframe_unrepresented_rule`, `wireframe_orphan_block`).
+  - Pack Page IA compact (`≤ 2 500` tokens) exposé en MCP (`read_page_ia_pack`), HTTP (`GET /api/surfaces/{id}/page-ia`, `GET /api/packs/page-ia/{id}`), CLI (`routeloom pack page-ia <surface_id> --json`) et dans le Studio (**Atelier Wireframe** : bandeau Budget Cognitif, **Composer depuis le graphe**, **Lentille Persona intra-wireframe**, panneau **Objets classés & Grill-me**, prévisualisation `wireframe_proposal`).
+- **Support PL/pgSQL `DO $$ FOREACH ... IN ARRAY ... LOOP` (`routeloom-scanner-sql`)** : dépliage générique des boucles dynamiques `EXECUTE format(...)` pour `ENABLE/DISABLE ROW LEVEL SECURITY` et `CREATE POLICY` afin d'éliminer les faux négatifs `RLS désactivée`.
+
+### Changed
+
+- **Signal propre & performance V0.6.3 (`routeloom-graph`, `apps/studio`)** :
+  - Réduction des fausses alertes `rls_ui_asymmetry` sur `via direct object_refs` pour les Personas dont l'accès UI n'est pas encore configuré explicitement ; regroupement des tickets `tests` `rls_ui_asymmetry` par Surface dans `compiler.rs`.
+  - Pagination de la sidebar **Objets métier** (`30` lignes) et recherche/limite `20` surfaces dans `RuleEditor` (`RulesRlsView.tsx`).
+  - Pagination des **Diagnostics** (`25`), **Tickets** (`30`) et du bandeau **Passe Sécurité Fonctionnelle** (`10`).
+
 - **Moteur d'ingestion fidèle V0.6 — Lot 1 : Frontend, zones & navigation globale (`routeloom-scanner-nextjs`, `routeloom-graph`, `routeloom-server`, `apps/studio`)** :
   - Zones automatiques depuis les *Route Groups* Next.js (`extract_zone`), auto-layout déterministe groupé par zone dans `.routeloom/canvas/layout.toml` (préservant les nœuds déplacés manuellement), pills de filtre par zone et badges `zone` / `Entrée externe` / `Email` sur les cartes Canvas.
   - Distinction `EdgeKind::NavigationChrome` (liens de `layout.*` et composants de navigation partagée) vs `EdgeKind::Navigation` métier, avec toggle **« Masquer nav globale »** (activé par défaut au-delà de 25 liens chrome).

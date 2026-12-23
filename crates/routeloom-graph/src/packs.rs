@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use routeloom_model::{
     BusinessRule, ContextItem, ContextPriority, DecisionStatus, DomainObject, EntityId,
     FocusedContextPack, MacroDecisionEntry, MacroIndexPack, MacroObjectEntry, MacroPersonaEntry,
-    MacroRuleEntry, MacroScenarioEntry, MacroSurfaceEntry, Persona, ProposalId, ProposalKind,
-    ProposalState, Scenario, StaleStatus, SurfaceStatus,
+    MacroRuleEntry, MacroScenarioEntry, MacroSurfaceEntry, Persona, PersonaAccessLevel, ProposalId,
+    ProposalKind, ProposalState, Scenario, StaleStatus, SurfaceId, SurfaceStatus,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -15,9 +15,13 @@ use crate::graph::{missing_states_for, ProductGraph};
 /// Default token budget for compact onboarding/ingestion packs.
 pub const DEFAULT_INGESTION_PACK_BUDGET: usize = 3_000;
 
+/// Default token budget for compact intra-page IA packs.
+pub const DEFAULT_PAGE_IA_PACK_BUDGET: usize = 2_500;
+
 const MAX_INGESTION_SAMPLE_ROUTES: usize = 5;
 const MAX_INGESTION_OBJECTS: usize = 25;
 const MAX_INGESTION_SURFACES_WITHOUT_INTENT: usize = 20;
+const MAX_PAGE_IA_RANKED_OBJECTS: usize = 15;
 
 /// Default token budget for Level-2 focused context packs (`ADR-0011`).
 pub const DEFAULT_FOCUSED_PACK_BUDGET: usize = 3_000;
@@ -243,6 +247,102 @@ impl ProductGraph {
             &mut surfaces_without_intent,
         );
         pack
+    }
+
+    /// Builds a compact intra-page IA pack targeting `<= 2 500` tokens.
+    pub fn build_page_ia_pack(
+        &self,
+        surface_id: &SurfaceId,
+    ) -> Result<serde_json::Value, GraphError> {
+        let blueprint = self.analyze_page_ia(surface_id)?;
+        let total_ranked_objects = blueprint.ranked_objects.len();
+        let mut ranked_objects: Vec<serde_json::Value> = blueprint
+            .ranked_objects
+            .iter()
+            .take(MAX_PAGE_IA_RANKED_OBJECTS)
+            .map(|o| {
+                json!({
+                    "object_id": o.object_id,
+                    "name": o.name,
+                    "role": o.role,
+                    "score": o.score,
+                    "field_count": o.field_count,
+                    "reason": o.reason,
+                })
+            })
+            .collect();
+        let mut unrepresented_rules = blueprint.unrepresented_rules.clone();
+        let mut unrepresented_outgoing = blueprint.unrepresented_outgoing.clone();
+        let mut persona_divergences: Vec<serde_json::Value> = blueprint
+            .persona_previews
+            .iter()
+            .filter(|p| {
+                p.hidden_blocks > 0
+                    || p.ui_access == PersonaAccessLevel::Blocked
+                    || p.read_only_blocks > 0
+            })
+            .map(|p| {
+                json!({
+                    "persona_id": p.persona_id,
+                    "persona_name": p.persona_name,
+                    "role": p.role,
+                    "ui_access": p.ui_access,
+                    "visible_blocks": p.visible_blocks,
+                    "read_only_blocks": p.read_only_blocks,
+                    "hidden_blocks": p.hidden_blocks,
+                    "hidden_reasons": p.hidden_reasons,
+                })
+            })
+            .collect();
+
+        let instructions = "Use `propose_change` with `kind: \"wireframe_proposal\"` and \
+            `patch: { op: \"update_wireframe\", surface_id, archetype, blocks }` to propose a \
+            P1/P2/P3 wireframe without mutating official files. Keep P1 <= 3 blocks and max 1 `primary_action`.";
+
+        let mut pack = json!({
+            "surface_id": blueprint.surface_id,
+            "surface_title": blueprint.surface_title,
+            "route_pattern": blueprint.route_pattern,
+            "inferred_archetype": blueprint.inferred_archetype,
+            "cognitive_budget": blueprint.cognitive_budget,
+            "total_ranked_objects": total_ranked_objects,
+            "ranked_objects": ranked_objects,
+            "unrepresented_rules": unrepresented_rules,
+            "unrepresented_outgoing": unrepresented_outgoing,
+            "grill_questions": blueprint.grill_questions,
+            "persona_divergences": persona_divergences,
+            "proposed_block_count": blueprint.proposed_blocks.len(),
+            "instructions": instructions,
+            "estimated_tokens": 0,
+        });
+
+        let mut est = estimate_value_tokens(&pack);
+        while est > DEFAULT_PAGE_IA_PACK_BUDGET && !unrepresented_outgoing.is_empty() {
+            unrepresented_outgoing.pop();
+            pack["unrepresented_outgoing"] = json!(unrepresented_outgoing);
+            est = estimate_value_tokens(&pack);
+        }
+        while est > DEFAULT_PAGE_IA_PACK_BUDGET && !unrepresented_rules.is_empty() {
+            unrepresented_rules.pop();
+            pack["unrepresented_rules"] = json!(unrepresented_rules);
+            est = estimate_value_tokens(&pack);
+        }
+        while est > DEFAULT_PAGE_IA_PACK_BUDGET && !persona_divergences.is_empty() {
+            persona_divergences.pop();
+            pack["persona_divergences"] = json!(persona_divergences);
+            est = estimate_value_tokens(&pack);
+        }
+        while est > DEFAULT_PAGE_IA_PACK_BUDGET && !ranked_objects.is_empty() {
+            ranked_objects.pop();
+            pack["ranked_objects"] = json!(ranked_objects);
+            est = estimate_value_tokens(&pack);
+        }
+        pack["estimated_tokens"] = json!(est);
+        let final_est = estimate_value_tokens(&pack);
+        if final_est != est {
+            pack["estimated_tokens"] = json!(final_est);
+        }
+        Ok(pack)
     }
 
     fn collect_ingestion_zones_and_intent(

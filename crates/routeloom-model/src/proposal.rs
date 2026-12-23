@@ -8,7 +8,7 @@ use crate::rule::RuleSeverity;
 use crate::scenario::ScenarioStep;
 use crate::surface::{
     Fidelity, OffAppChannel, SurfaceArchetype, SurfaceEdge, SurfaceKind, SurfaceStates,
-    SurfaceStatus,
+    SurfaceStatus, WireframeBlock,
 };
 
 /// Analysis lens used when emitting a Proposal.
@@ -33,6 +33,7 @@ pub enum ProposalKind {
     PersonaDraft,
     RuleDraft,
     ScenarioDraft,
+    WireframeProposal,
 }
 
 /// Review state of a Proposal.
@@ -146,6 +147,14 @@ pub enum ProposalPatch {
         persona_id: Option<PersonaId>,
         #[serde(default)]
         steps: Vec<ScenarioStep>,
+    },
+    UpdateWireframe {
+        surface_id: SurfaceId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        archetype: Option<SurfaceArchetype>,
+        #[serde(default)]
+        blocks: Vec<WireframeBlock>,
     },
 }
 

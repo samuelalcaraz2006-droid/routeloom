@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use http::Method;
 use routeloom_graph::{DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET};
-use routeloom_model::{DecisionId, EntityId, Proposal, ProposalId, ProposalState};
+use routeloom_model::{DecisionId, EntityId, Proposal, ProposalId, ProposalState, SurfaceId};
 use routeloom_store::RepoStore;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -15,7 +15,7 @@ use crate::bridge::LoopbackBridge;
 use crate::tools::{
     tool_definitions, validate_proposal_patch, McpMode, ProposeChangeParams, ReadContextPackParams,
     ReadDiagnosticsParams, ReadEntityParams, ReadIngestionPackParams, ReadMacroIndexParams,
-    SimulateBlastRadiusParams,
+    ReadPageIaPackParams, SimulateBlastRadiusParams,
 };
 
 /// Hard maximum incoming JSON-RPC request size (`64 KiB`).
@@ -167,6 +167,7 @@ impl McpServer {
         let outcome = match tool_name {
             "read_macro_index" => self.call_read_macro_index(args).await,
             "read_ingestion_pack" => self.call_read_ingestion_pack(args).await,
+            "read_page_ia_pack" => self.call_read_page_ia_pack(args).await,
             "read_context_pack" => self.call_read_context_pack(args).await,
             "read_entity" => self.call_read_entity(args).await,
             "read_diagnostics" => self.call_read_diagnostics(args).await,
@@ -220,6 +221,27 @@ impl McpServer {
         }
         let graph = self.load_graph()?;
         Ok(graph.build_ingestion_pack())
+    }
+
+    async fn call_read_page_ia_pack(&self, args: Value) -> Result<Value, (i64, String)> {
+        let params: ReadPageIaPackParams = parse_args(args)?;
+        let surface_id: SurfaceId = params
+            .surface_id
+            .parse()
+            .map_err(|err: routeloom_model::ModelError| (-32602, err.to_string()))?;
+
+        if let Some(bridge) = LoopbackBridge::connect_if_alive(&self.store).await {
+            let uri = format!("/api/packs/page-ia/{surface_id}");
+            if let Ok((status, val)) = bridge.request(Method::GET, &uri, None).await {
+                if status.is_success() {
+                    return Ok(val);
+                }
+            }
+        }
+        let graph = self.load_graph()?;
+        graph
+            .build_page_ia_pack(&surface_id)
+            .map_err(|err| (-32602, err.to_string()))
     }
 
     async fn call_read_context_pack(&self, args: Value) -> Result<Value, (i64, String)> {

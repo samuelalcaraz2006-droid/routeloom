@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 
 use routeloom_graph::{CompileOptions, DiagnosticScope, ProductGraph};
-use routeloom_model::{DiagnosticCode, DiagnosticReport, DiagnosticSeverity, EntityId};
+use routeloom_model::{DiagnosticCode, DiagnosticReport, DiagnosticSeverity, EntityId, SurfaceId};
 use routeloom_ports::{
     DefaultTrackerExporter, ScanDiff, ScanOptions, ScanResult, ScannerPort, SqlScanResult,
     TrackerPort,
@@ -257,6 +257,13 @@ pub fn run_pack_ingestion(root: &Path) -> Result<Value, CliError> {
     Ok(graph.build_ingestion_pack())
 }
 
+pub fn run_pack_page_ia(root: &Path, surface_id: &str) -> Result<Value, CliError> {
+    let parsed_id: SurfaceId = surface_id.parse()?;
+    let store = RepoStore::new(root);
+    let graph = ProductGraph::from_snapshot(store.load_snapshot()?);
+    Ok(graph.build_page_ia_pack(&parsed_id)?)
+}
+
 /// Output format selected for `routeloom compile`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompileFormat {
@@ -430,6 +437,9 @@ const fn diagnostic_code_id(code: DiagnosticCode) -> &'static str {
         DiagnosticCode::RuleUnbound => "rule_unbound",
         DiagnosticCode::ObjectMissingRls => "object_missing_rls",
         DiagnosticCode::StaleTrackerTicket => "stale_tracker_ticket",
+        DiagnosticCode::SurfaceCognitiveOverload => "surface_cognitive_overload",
+        DiagnosticCode::WireframeUnrepresentedRule => "wireframe_unrepresented_rule",
+        DiagnosticCode::WireframeOrphanBlock => "wireframe_orphan_block",
     }
 }
 
@@ -459,6 +469,15 @@ const fn diagnostic_code_summary(code: DiagnosticCode) -> &'static str {
         }
         DiagnosticCode::StaleTrackerTicket => {
             "Active tracker ticket points to a stale RouteLoom entity"
+        }
+        DiagnosticCode::SurfaceCognitiveOverload => {
+            "Surface exceeds recommended cognitive load or P1 block budget"
+        }
+        DiagnosticCode::WireframeUnrepresentedRule => {
+            "Surface business rule is not referenced by any wireframe block"
+        }
+        DiagnosticCode::WireframeOrphanBlock => {
+            "Wireframe block references a missing graph entity or persona"
         }
     }
 }

@@ -147,6 +147,13 @@ fn vertical_slice_init_scan_apply_idempotent_check_and_packs() {
     assert_eq!(entity["kind"], "surface");
     assert_eq!(entity["id"], quotes_id);
     assert_eq!(entity["untrusted"], false);
+
+    // 9. `pack page-ia` returns compact intra-page IA pack within budget.
+    let page_ia = run_json(temp.path(), &["pack", "page-ia", quotes_id, "--json"]);
+    assert_eq!(page_ia["surface_id"], quotes_id);
+    assert!(page_ia["estimated_tokens"].as_u64().expect("tokens") <= 2500);
+    assert!(page_ia["inferred_archetype"].is_string());
+    assert!(page_ia["cognitive_budget"].is_object());
 }
 
 #[test]
@@ -197,7 +204,7 @@ fn cli_mcp_stdio_and_proposal_stage_work_end_to_end() {
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "routeloom-mcp");
     assert_eq!(
         lines[1]["result"]["tools"].as_array().expect("tools").len(),
-        6
+        7
     );
 
     // Emit a proposal in Propose mode, then stage it via `routeloom proposal stage --all`.

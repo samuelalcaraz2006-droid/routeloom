@@ -512,18 +512,43 @@ impl ProductGraph {
             });
         }
 
+        let mut rls_by_surface: BTreeMap<Option<EntityId>, Vec<&str>> = BTreeMap::new();
         for item in &report.items {
             if item.code == DiagnosticCode::RlsUiAsymmetry {
-                tickets.push(GeneratedTicket {
-                    code: next_code(seq),
-                    title: "Test sécurité : corriger l'asymétrie RLS/UI".to_owned(),
-                    description: item.message.clone(),
-                    layer: "tests".to_owned(),
-                    priority: "urgent".to_owned(),
-                    entity_ids: item.entity_id.iter().cloned().collect(),
-                    labels: vec!["tests".to_owned(), "security".to_owned(), "rls".to_owned()],
-                });
+                rls_by_surface
+                    .entry(item.entity_id.clone())
+                    .or_default()
+                    .push(item.message.as_str());
             }
+        }
+        for (entity_id, messages) in rls_by_surface {
+            let count = messages.len();
+            let surface_label = entity_id
+                .as_ref()
+                .and_then(|eid| self.find_surface_by_entity(eid))
+                .map(|s| s.title.as_str());
+            let title = surface_label.map_or_else(
+                || format!("Test sécurité : corriger {count} asymétrie(s) RLS/UI"),
+                |name| format!("Test sécurité : {count} asymétrie(s) RLS/UI sur {name}"),
+            );
+            let mut description = messages
+                .iter()
+                .take(5)
+                .map(|m| format!("- {m}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            if count > 5 {
+                let _ = write!(description, "\n- … (+{} autre(s))", count - 5);
+            }
+            tickets.push(GeneratedTicket {
+                code: next_code(seq),
+                title,
+                description,
+                layer: "tests".to_owned(),
+                priority: "urgent".to_owned(),
+                entity_ids: entity_id.into_iter().collect(),
+                labels: vec!["tests".to_owned(), "security".to_owned(), "rls".to_owned()],
+            });
         }
     }
 

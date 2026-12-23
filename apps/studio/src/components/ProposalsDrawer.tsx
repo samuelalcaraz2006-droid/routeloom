@@ -1,10 +1,17 @@
 import { useEffect, useState } from "react";
 import { Check, CheckCheck, Eye, GitPullRequestArrow, Info, X } from "lucide-react";
-import type { ProposalPatch } from "../generated";
+import { archetypeLabel } from "../data/wireframeCatalog";
+import type { ProposalPatch, Surface } from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
 import { Button, Chip, InfoNote, Kbd } from "./ui";
 
-function ProposalPatchPreview({ patch }: { patch: ProposalPatch }) {
+function ProposalPatchPreview({
+  patch,
+  surfaces,
+}: {
+  patch: ProposalPatch;
+  surfaces: Surface[];
+}) {
   if (patch.op === "create_persona") {
     return (
       <div
@@ -106,12 +113,73 @@ function ProposalPatchPreview({ patch }: { patch: ProposalPatch }) {
     );
   }
 
+  if (patch.op === "update_wireframe") {
+    const p1Count = patch.blocks.filter((b) => b.priority === "P1").length;
+    const p2Count = patch.blocks.filter((b) => b.priority === "P2").length;
+    const p3Count = patch.blocks.filter((b) => b.priority === "P3").length;
+    const targetSurface = surfaces.find((s) => s.id === patch.surface_id);
+    const previewBlocks = patch.blocks.slice(0, 8);
+    const remainingCount = Math.max(0, patch.blocks.length - previewBlocks.length);
+    return (
+      <div
+        className="mt-2.5 space-y-2 rounded-[10px] border p-2.5 text-[11px]"
+        style={{ backgroundColor: "var(--surface-s2)", borderColor: "var(--outline-low)" }}
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Chip tone="brand" className="px-1.5 py-0 text-[10px]">
+            Wireframe IA
+          </Chip>
+          {patch.archetype && (
+            <Chip tone="info" className="px-1.5 py-0 text-[10px]">
+              {archetypeLabel(patch.archetype)}
+            </Chip>
+          )}
+          {targetSurface && (
+            <span className="truncate font-semibold" style={{ color: "var(--text-high)" }}>
+              {targetSurface.title}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
+          <Chip tone="brand" mono className="px-1.5 py-0 text-[10px]">
+            P1 {p1Count}
+          </Chip>
+          <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+            P2 {p2Count}
+          </Chip>
+          <Chip tone="warning" mono className="px-1.5 py-0 text-[10px]">
+            P3 {p3Count}
+          </Chip>
+        </div>
+        {previewBlocks.length > 0 && (
+          <ul className="space-y-0.5" style={{ color: "var(--text-med)" }}>
+            {previewBlocks.map((block, i) => (
+              <li key={`${block.block_type}-${i}`} className="flex items-center gap-1.5">
+                <code className="font-mono-code text-[10px]" style={{ color: "var(--text-low)" }}>
+                  {block.priority}
+                </code>
+                <span className="truncate">{block.label}</span>
+              </li>
+            ))}
+            {remainingCount > 0 && (
+              <li className="text-[10px]" style={{ color: "var(--text-low)" }}>
+                +{remainingCount} autre{remainingCount > 1 ? "s" : ""} bloc
+                {remainingCount > 1 ? "s" : ""}
+              </li>
+            )}
+          </ul>
+        )}
+      </div>
+    );
+  }
+
   return null;
 }
 
 export function ProposalsDrawer() {
   const proposalsOpen = useStudioStore((s) => s.proposalsOpen);
   const proposals = useStudioStore((s) => s.proposals);
+  const surfaces = useStudioStore((s) => s.surfaces);
   const setProposalsOpen = useStudioStore((s) => s.setProposalsOpen);
   const acceptProposal = useStudioStore((s) => s.acceptProposal);
   const acceptAllPersonaDrafts = useStudioStore((s) => s.acceptAllPersonaDrafts);
@@ -266,7 +334,7 @@ export function ProposalsDrawer() {
                 >
                   {prop.rationale}
                 </p>
-                <ProposalPatchPreview patch={prop.patch} />
+                <ProposalPatchPreview patch={prop.patch} surfaces={surfaces} />
                 <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
                   <Button
                     variant="success"

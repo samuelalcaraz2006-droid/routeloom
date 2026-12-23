@@ -8,8 +8,8 @@ use routeloom_graph::{DiagnosticScope, DEFAULT_FOCUSED_PACK_BUDGET};
 
 use crate::commands::{
     format_check_sarif, run_check, run_compile, run_dev, run_init, run_mcp, run_pack_entity,
-    run_pack_focused, run_pack_ingestion, run_pack_macro, run_proposal_stage, run_scan, CliError,
-    CompileFormat,
+    run_pack_focused, run_pack_ingestion, run_pack_macro, run_pack_page_ia, run_proposal_stage,
+    run_scan, CliError, CompileFormat,
 };
 
 #[derive(Debug, Parser)]
@@ -195,6 +195,12 @@ enum PackCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Build compact intra-page information architecture pack for a Surface ID.
+    PageIa {
+        surface_id: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -228,6 +234,13 @@ fn dispatch_pack(root: &std::path::Path, command: PackCommand) -> Result<ExitCod
         }
         PackCommand::Ingestion { json: _ } => {
             let pack = run_pack_ingestion(root)?;
+            println!("{}", serde_json::to_string_pretty(&pack)?);
+        }
+        PackCommand::PageIa {
+            surface_id,
+            json: _,
+        } => {
+            let pack = run_pack_page_ia(root, &surface_id)?;
             println!("{}", serde_json::to_string_pretty(&pack)?);
         }
     }

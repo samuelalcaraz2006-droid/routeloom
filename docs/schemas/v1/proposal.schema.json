@@ -77,6 +77,10 @@
         "ergonomic_proposal"
       ]
     },
+    "EntityId": {
+      "description": "Generic immutable identifier accepting any RouteLoom entity prefix.",
+      "type": "string"
+    },
     "Fidelity": {
       "description": "Progressive fidelity level of a Surface.",
       "type": "string",
@@ -120,7 +124,8 @@
         "reconcile_suggestion",
         "persona_draft",
         "rule_draft",
-        "scenario_draft"
+        "scenario_draft",
+        "wireframe_proposal"
       ]
     },
     "ProposalLens": {
@@ -487,6 +492,41 @@
               "type": "string"
             }
           }
+        },
+        {
+          "type": "object",
+          "required": [
+            "op",
+            "surface_id"
+          ],
+          "properties": {
+            "archetype": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SurfaceArchetype"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "blocks": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/WireframeBlock"
+              }
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "update_wireframe"
+              ]
+            },
+            "surface_id": {
+              "$ref": "#/definitions/SurfaceId"
+            }
+          }
         }
       ]
     },
@@ -524,6 +564,15 @@
           ]
         }
       }
+    },
+    "ReadingPriority": {
+      "description": "Reading priority of a semantic wireframe block.",
+      "type": "string",
+      "enum": [
+        "P1",
+        "P2",
+        "P3"
+      ]
     },
     "RuleSeverity": {
       "description": "Normative enforcement strength of a `BusinessRule` (`RM-XXX`).",
@@ -717,6 +766,64 @@
         "existing",
         "deprecated"
       ]
+    },
+    "WireframeBlock": {
+      "description": "Low-fidelity semantic wireframe block enriched with graph provenance (`Page IA`).\n\nAll new fields are optional scalars/primitive arrays so existing TOML files stay valid and never trigger `ValueAfterTable`.",
+      "type": "object",
+      "required": [
+        "block_type",
+        "intent",
+        "label",
+        "priority"
+      ],
+      "properties": {
+        "block_type": {
+          "type": "string"
+        },
+        "constraint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "graph_refs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EntityId"
+          }
+        },
+        "hidden_for_personas": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PersonaId"
+          }
+        },
+        "intent": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "placement": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "priority": {
+          "$ref": "#/definitions/ReadingPriority"
+        },
+        "target_surface_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SurfaceId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
     }
   }
 }

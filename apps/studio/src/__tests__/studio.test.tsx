@@ -16,9 +16,11 @@ import { WelcomeView } from "../components/WelcomeView";
 import { WireframeStudioView } from "../components/WireframeStudioView";
 import type { PreviewProfile } from "../api/client";
 import type {
+  BusinessRule,
   CompiledBundle,
   Decision,
   DomainObject,
+  PageIaBlueprint,
   Persona,
   Scenario,
   Surface,
@@ -1227,5 +1229,370 @@ describe("RouteLoom Studio components", () => {
     fireEvent.click(screen.getByRole("button", { name: /RLS− \(2\)/i }));
     expect(screen.getByText("public.table_1")).toBeInTheDocument();
     expect(screen.queryByText("public.table_10")).not.toBeInTheDocument();
+  });
+
+  it("paginates sidebar objects to 30 and caps/filters RuleEditor surfaces to 20 in RulesRlsView", () => {
+    const manyObjects: DomainObject[] = Array.from({ length: 35 }, (_, i) => ({
+      id: `obj_01j9obj000000000000001${String(i).padStart(3, "0")}`,
+      name: `Objet ${i + 1}`,
+      description: "",
+      table_name: `public.obj_${i + 1}`,
+      rls_enabled: true,
+      created_at: "2026-12-23T12:00:00Z",
+      updated_at: "2026-12-23T12:00:00Z",
+      rev_hash: "abcd1234",
+      endpoints: [],
+      fields: [],
+      raw_policies: [],
+      rls_matrix: {},
+      validated_refs: {},
+    }));
+    const manySurfaces: Surface[] = Array.from({ length: 26 }, (_, i) => ({
+      ...SAMPLE_SURFACE,
+      id: `surf_01j9srf000000000000001${String(i).padStart(3, "0")}`,
+      title: `Surface ${i + 1}`,
+      code_binding: {
+        ...SAMPLE_SURFACE.code_binding!,
+        route_pattern: `/route-${i + 1}`,
+      },
+    }));
+    // Rule links the 25th surface so it MUST stay visible even when capped to 20.
+    const rule: BusinessRule = {
+      id: "rm_01j9rm0000000000000000001",
+      code: "RM-001",
+      title: "Règle test perf",
+      statement: "Toujours afficher les surfaces déjà cochées.",
+      severity: "must",
+      surface_ids: [manySurfaces[24].id],
+      created_at: "2026-12-23T12:00:00Z",
+      updated_at: "2026-12-23T12:00:00Z",
+      rev_hash: "11112222",
+      validated_refs: {},
+    };
+
+    useStudioStore.setState({
+      rules: [rule],
+      objects: manyObjects,
+      surfaces: manySurfaces,
+      personas: [],
+      proposals: [],
+    });
+
+    render(<RulesRlsView />);
+
+    const sidebar = screen.getByRole("complementary");
+    expect(within(sidebar).getByText("public.obj_1")).toBeInTheDocument();
+    expect(within(sidebar).getByText("public.obj_30")).toBeInTheDocument();
+    expect(within(sidebar).queryByText("public.obj_31")).not.toBeInTheDocument();
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Afficher tout (35)" }));
+    expect(within(sidebar).getByText("public.obj_35")).toBeInTheDocument();
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Réduire (30)" }));
+    expect(within(sidebar).queryByText("public.obj_31")).not.toBeInTheDocument();
+
+    // RuleEditor surfaces cap (20) with already-checked Surface 25 preserved.
+    expect(screen.getByText("Affichage de 20 sur 26 surfaces")).toBeInTheDocument();
+    expect(screen.getByText("Surface 25")).toBeInTheDocument();
+    expect(screen.queryByText("Surface 26")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Rechercher une surface liée"), {
+      target: { value: "/route-26" },
+    });
+    expect(screen.getByText("Surface 26")).toBeInTheDocument();
+    expect(screen.queryByText("Surface 1")).not.toBeInTheDocument();
+  });
+
+  it("loads Page IA blueprint, composes P1/P2/P3 without auto-save, applies persona lens, and renders ranked objects & grill-me panel", async () => {
+    const targetSurface: Surface = {
+      ...SAMPLE_SURFACE,
+      id: "surf_01j9srf0000000000000000088",
+      title: "Créer facture",
+      code_binding: {
+        ...SAMPLE_SURFACE.code_binding!,
+        route_pattern: "/invoices/new",
+      },
+    };
+    const surfaceNoArchetype: Surface = {
+      ...SAMPLE_SURFACE,
+      archetype: undefined,
+      fidelity: "intention",
+      wireframe: undefined,
+    };
+    const adminPersona: Persona = {
+      id: "pers_01j9prs0000000000000000090",
+      name: "Admin",
+      role: "admin",
+      plan: "pro",
+      context: "",
+      frequency: "daily",
+      tech_comfort: "high",
+      error_cost: "high",
+      created_at: "2026-12-23T12:00:00Z",
+      updated_at: "2026-12-23T12:00:00Z",
+      rev_hash: "aaaa0001",
+      surface_access: {},
+      validated_refs: {},
+    };
+    const viewerPersona: Persona = {
+      ...adminPersona,
+      id: "pers_01j9prs0000000000000000091",
+      name: "Lecteur",
+      role: "viewer",
+    };
+    const quoteObj: DomainObject = {
+      id: "obj_01j9obj0000000000000000090",
+      name: "Devis",
+      description: "",
+      table_name: "public.quotes",
+      rls_enabled: true,
+      created_at: "2026-12-23T12:00:00Z",
+      updated_at: "2026-12-23T12:00:00Z",
+      rev_hash: "bbbb0001",
+      endpoints: [],
+      fields: [],
+      raw_policies: [],
+      rls_matrix: {
+        [adminPersona.id]: { read: true, create: true, update: true, delete: true },
+        [viewerPersona.id]: { read: true, create: false, update: false, delete: false },
+      },
+      validated_refs: {},
+    };
+    const auditObj: DomainObject = {
+      ...quoteObj,
+      id: "obj_01j9obj0000000000000000091",
+      name: "AuditLogs",
+      table_name: "public.audit_logs",
+      rls_matrix: {
+        [adminPersona.id]: { read: true, create: false, update: false, delete: false },
+        [viewerPersona.id]: { read: false, create: false, update: false, delete: false },
+      },
+    };
+    const rule: BusinessRule = {
+      id: "rm_01j9rm0000000000000000090",
+      code: "RM-090",
+      title: "Garde-fou montant",
+      statement: "Valider le plafond avant émission.",
+      severity: "must",
+      surface_ids: [surfaceNoArchetype.id],
+      object_id: quoteObj.id,
+      created_at: "2026-12-23T12:00:00Z",
+      updated_at: "2026-12-23T12:00:00Z",
+      rev_hash: "cccc0001",
+      validated_refs: {},
+    };
+    const blueprint: PageIaBlueprint = {
+      surface_id: surfaceNoArchetype.id,
+      surface_title: surfaceNoArchetype.title,
+      route_pattern: "/quotes",
+      inferred_archetype: "bulk_list",
+      incoming_context: ["Tableau de bord"],
+      outgoing_targets: ["Créer facture (/invoices/new)"],
+      ranked_objects: Array.from({ length: 18 }, (_, i) => ({
+        object_id: `obj_01j9obj000000000000009${String(i).padStart(3, "0")}`,
+        name: i === 0 ? "Devis" : i === 1 ? "AuditLogs" : `Objet ${i + 1}`,
+        table_name: `public.t_${i + 1}`,
+        role: i === 0 ? "pivot" : i === 1 ? "technical" : "satellite",
+        field_count: 5,
+        rls_enabled: true,
+        score: i === 0 ? 180 : i === 1 ? -50 : 20,
+        reason: i === 0 ? "Lié à RM-090" : i === 1 ? "Table technique" : "Objet satellite",
+      })),
+      cognitive_budget: {
+        score: 68,
+        level: "dense",
+        p1_blocks: 2,
+        p1_max: 3,
+        primary_ctas: 1,
+        object_count: 18,
+        outgoing_business_edges: 1,
+        divergent_personas: 1,
+        warnings: ["Beaucoup d'objets liés."],
+      },
+      proposed_blocks: [
+        {
+          block_type: "header",
+          label: "En-tête Devis",
+          intent: "Afficher l'objet pivot",
+          priority: "P1",
+          placement: "main",
+          target_surface_id: targetSurface.id,
+          graph_refs: [quoteObj.id, rule.id],
+          hidden_for_personas: [],
+        },
+        {
+          block_type: "data_table",
+          label: "Liste Devis",
+          intent: "Parcourir les devis",
+          priority: "P2",
+          placement: "tabs",
+          graph_refs: [quoteObj.id],
+          hidden_for_personas: [],
+        },
+        {
+          block_type: "drawer",
+          label: "Journal d'audit",
+          intent: "Consulter les événements techniques",
+          priority: "P3",
+          placement: "drawer",
+          graph_refs: [auditObj.id],
+          hidden_for_personas: [],
+        },
+      ],
+      persona_previews: [],
+      grill_questions: [
+        {
+          id: "q1",
+          category: "densité",
+          question: "Quels 3 champs méritent le P1 ?",
+          context: "18 objets sont liés à cette page.",
+        },
+      ],
+      unrepresented_rules: ["RM-091"],
+      unrepresented_outgoing: ["/invoices/new"],
+    };
+
+    const fetchPageIa = vi.fn().mockResolvedValue(blueprint);
+    const fetchPageIaPack = vi.fn().mockResolvedValue({ estimated_tokens: 850, surface_id: surfaceNoArchetype.id });
+    const updateSurface = vi.fn().mockResolvedValue(surfaceNoArchetype);
+
+    useStudioStore.setState({
+      surfaces: [surfaceNoArchetype, targetSurface],
+      personas: [adminPersona, viewerPersona],
+      objects: [quoteObj, auditObj],
+      rules: [rule],
+      selectedId: surfaceNoArchetype.id,
+      fetchPageIa,
+      fetchPageIaPack,
+      updateSurface,
+    });
+
+    render(<WireframeStudioView />);
+
+    await waitFor(() => {
+      expect(fetchPageIa).toHaveBeenCalledWith(surfaceNoArchetype.id);
+      expect(screen.getByTestId("page-ia-banner")).toBeInTheDocument();
+    });
+
+    expect(screen.getByText("Budget : Dense")).toBeInTheDocument();
+    expect(screen.getByText("P1 2/3")).toBeInTheDocument();
+    expect(screen.getByText("Objets 18")).toBeInTheDocument();
+    expect(screen.getByText("Divergences rôles 1")).toBeInTheDocument();
+
+    // Compose from graph must NOT auto-save silently.
+    fireEvent.click(screen.getByRole("button", { name: /Composer depuis le graphe \(P1\/P2\/P3\)/i }));
+    expect(updateSurface).not.toHaveBeenCalled();
+    expect(screen.getByText("Non enregistré")).toBeInTheDocument();
+    expect(screen.getByText("P1 — Décision immédiate")).toBeInTheDocument();
+    expect(screen.getByText("P2 — Corps & Onglets")).toBeInTheDocument();
+    expect(screen.getByText("P3 — Drawer & Secondaire")).toBeInTheDocument();
+    expect(screen.getByText("RM-090")).toBeInTheDocument();
+    expect(screen.getByText("→ /invoices/new")).toBeInTheDocument();
+
+    // Persona lens: Lecteur has read-only on Devis and no access on AuditLogs (client fallback).
+    fireEvent.change(screen.getByLabelText("Lentille Persona"), {
+      target: { value: viewerPersona.id },
+    });
+    expect(screen.getByText("Masqué pour Lecteur")).toBeInTheDocument();
+    expect(screen.getAllByText("Lecture seule").length).toBeGreaterThanOrEqual(1);
+
+    // Save commits inferred archetype and composed blocks.
+    fireEvent.click(screen.getByRole("button", { name: /Enregistrer le Wireframe/i }));
+    await waitFor(() => {
+      expect(updateSurface).toHaveBeenCalledWith(
+        expect.objectContaining({
+          archetype: "bulk_list",
+          fidelity: "wireframe",
+          wireframe: expect.objectContaining({
+            blocks: expect.arrayContaining([
+              expect.objectContaining({ label: "En-tête Devis", priority: "P1" }),
+            ]),
+          }),
+        }),
+      );
+    });
+
+    // Copy Page IA pack.
+    fireEvent.click(screen.getByRole("button", { name: /Copier Pack Page IA/i }));
+    await waitFor(() => {
+      expect(fetchPageIaPack).toHaveBeenCalledWith(surfaceNoArchetype.id);
+    });
+
+    // Collapsible ranked objects & grill-me panel.
+    const panelBtn = screen.getByRole("button", {
+      name: /Objets classés & Grill-me de cette page/i,
+    });
+    expect(panelBtn).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(panelBtn);
+    expect(panelBtn).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Pivot")).toBeInTheDocument();
+    expect(screen.getByText("Technique")).toBeInTheDocument();
+    expect(screen.getByText("Quels 3 champs méritent le P1 ?")).toBeInTheDocument();
+    expect(screen.getByText("RM-091")).toBeInTheDocument();
+    expect(screen.queryByText("Objet 18")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Afficher tout (18)" }));
+    expect(screen.getByText("Objet 18")).toBeInTheDocument();
+  });
+
+  it("renders wireframe_proposal / update_wireframe preview in ProposalsDrawer", () => {
+    useStudioStore.setState({
+      proposalsOpen: true,
+      surfaces: [SAMPLE_SURFACE],
+      proposals: [
+        {
+          id: "prop_01j9prp0000000000000000201",
+          author: "mcp:agent",
+          lens: "ergonomics",
+          kind: "wireframe_proposal",
+          title: "Composer Liste des devis",
+          rationale: "Hiérarchie P1/P2/P3 dérivée du graphe",
+          state: "pending",
+          created_at: "2026-12-23T12:00:00Z",
+          target_ref: { surface_id: SAMPLE_SURFACE.id },
+          patch: {
+            op: "update_wireframe",
+            surface_id: SAMPLE_SURFACE.id,
+            archetype: "bulk_list",
+            blocks: [
+              {
+                block_type: "header",
+                label: "En-tête principal",
+                intent: "Titre",
+                priority: "P1",
+                graph_refs: [],
+                hidden_for_personas: [],
+              },
+              {
+                block_type: "data_table",
+                label: "Tableau devis",
+                intent: "Liste",
+                priority: "P2",
+                graph_refs: [],
+                hidden_for_personas: [],
+              },
+              {
+                block_type: "drawer",
+                label: "Tiroir logs",
+                intent: "Détails",
+                priority: "P3",
+                graph_refs: [],
+                hidden_for_personas: [],
+              },
+            ],
+          },
+          origin: "local",
+          relative_path: "local/proposals/p_wf.toml",
+        },
+      ],
+    });
+
+    render(<ProposalsDrawer />);
+    expect(screen.getByText("Wireframe IA")).toBeInTheDocument();
+    expect(screen.getByText("Liste en masse")).toBeInTheDocument();
+    expect(screen.getByText("P1 1")).toBeInTheDocument();
+    expect(screen.getByText("P2 1")).toBeInTheDocument();
+    expect(screen.getByText("P3 1")).toBeInTheDocument();
+    expect(screen.getByText("En-tête principal")).toBeInTheDocument();
+    expect(screen.getByText("Tableau devis")).toBeInTheDocument();
+    expect(screen.getByText("Tiroir logs")).toBeInTheDocument();
   });
 });

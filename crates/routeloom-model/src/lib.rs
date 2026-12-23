@@ -42,7 +42,8 @@ pub use protocol::{
     BlastRadiusReport, CompiledBundle, ContextItem, ContextPriority, DaemonEvent, DiagnosticCode,
     DiagnosticItem, DiagnosticReport, DiagnosticSeverity, EntityStatusSummary, FocusedContextPack,
     GeneratedTicket, ImpactedNode, MacroDecisionEntry, MacroIndexPack, MacroObjectEntry,
-    MacroPersonaEntry, MacroRuleEntry, MacroScenarioEntry, MacroSurfaceEntry,
+    MacroPersonaEntry, MacroRuleEntry, MacroScenarioEntry, MacroSurfaceEntry, PageCognitiveBudget,
+    PageGrillQuestion, PageIaBlueprint, PageObjectRanking, PageObjectRole, PagePersonaPreview,
 };
 pub use rule::{BusinessRule, RuleSeverity};
 pub use scenario::{Scenario, ScenarioStep};
@@ -76,5 +77,6 @@ pub fn all_json_schemas() -> BTreeMap<&'static str, RootSchema> {
         ("blast-radius-report", schema_for!(BlastRadiusReport)),
         ("diagnostic-report", schema_for!(DiagnosticReport)),
         ("daemon-event", schema_for!(DaemonEvent)),
+        ("page-ia-blueprint", schema_for!(PageIaBlueprint)),
     ])
 }

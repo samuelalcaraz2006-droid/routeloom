@@ -596,3 +596,219 @@ fn splitter_handles_unclosed_comments_quotes_dollar_tags_and_utf8_without_panic(
         );
     }
 }
+
+#[test]
+fn replays_do_foreach_dynamic_rls_and_policies() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path();
+
+    write_file(
+        root,
+        "supabase/migrations/001_dynamic_rls.sql",
+        r"
+        CREATE TABLE public.orders_part_a (
+            id uuid PRIMARY KEY,
+            role text NOT NULL
+        );
+
+        CREATE TABLE public.orders_part_b (
+            id uuid PRIMARY KEY,
+            role text NOT NULL
+        );
+
+        DO $$
+        DECLARE
+            t text;
+        BEGIN
+            FOREACH t IN ARRAY ARRAY['orders_part_a', 'orders_part_b'] LOOP
+                EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
+                EXECUTE format($pol$
+                    CREATE POLICY %I ON public.%I
+                        FOR SELECT TO authenticated
+                        USING (role IN ('admin', 'member'))
+                $pol$, t || '_read_pol', t);
+            END LOOP;
+        END $$;
+        ",
+    );
+
+    let res = SqlDomainScanner
+        .scan_domain(root, &SqlScanOptions::default())
+        .expect("scan domain");
+
+    for (table_name, expected_pol_name) in [
+        ("orders_part_a", "orders_part_a_read_pol"),
+        ("orders_part_b", "orders_part_b_read_pol"),
+    ] {
+        let table = res
+            .objects
+            .iter()
+            .find(|o| o.table_name == table_name)
+            .unwrap_or_else(|| panic!("missing table {table_name}"));
+        assert!(table.rls_enabled, "{table_name} should have RLS enabled");
+        assert_eq!(table.policies.len(), 1);
+        let pol = &table.policies[0];
+        assert_eq!(pol.name, expected_pol_name);
+        assert!(pol.commands.read);
+        assert!(!pol.commands.create && !pol.commands.update && !pol.commands.delete);
+        assert_eq!(pol.sql_roles, vec!["authenticated"]);
+        assert_eq!(pol.app_roles, vec!["admin", "member"]);
+    }
+
+    let role_names: Vec<&str> = res.roles.iter().map(|r| r.role.as_str()).collect();
+    assert_eq!(role_names, vec!["admin", "member"]);
+    let admin = res.roles.iter().find(|r| r.role == "admin").expect("admin");
+    assert!(admin
+        .sources
+        .iter()
+        .any(|s| s == "sql:policy:orders_part_a"));
+    assert!(admin
+        .sources
+        .iter()
+        .any(|s| s == "sql:policy:orders_part_b"));
+}
+
+#[test]
+fn replays_do_foreach_disable_rls_cast_quoted_and_tagged_body() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path();
+
+    write_file(
+        root,
+        "supabase/migrations/001_tagged_do.sql",
+        r#"
+        CREATE TABLE public.orders_part_a (id uuid PRIMARY KEY, role text NOT NULL);
+        CREATE TABLE public.orders_part_b (id uuid PRIMARY KEY, role text NOT NULL);
+
+        DO $mig$
+        DECLARE
+            tbl text;
+        BEGIN
+            FOREACH tbl IN ARRAY ARRAY['public.orders_part_a', '"orders_part_b"']::text[] LOOP
+                EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', tbl);
+                EXECUTE format('CREATE POLICY %I ON public.%I FOR INSERT TO authenticated WITH CHECK (role = ''admin'')', some_helper(tbl), tbl);
+                EXECUTE format('ALTER TABLE public.%I DISABLE ROW LEVEL SECURITY', tbl);
+            END LOOP;
+        END $mig$;
+
+        -- Table not in state must NOT be created by dynamic ENABLE RLS.
+        DO $$
+        BEGIN
+            FOREACH t IN ARRAY ARRAY['missing_table'] LOOP
+                EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
+            END LOOP;
+        END $$;
+        "#,
+    );
+
+    let res = SqlDomainScanner
+        .scan_domain(root, &SqlScanOptions::default())
+        .expect("scan domain");
+
+    let names: Vec<&str> = res.objects.iter().map(|o| o.table_name.as_str()).collect();
+    assert_eq!(names, vec!["orders_part_a", "orders_part_b"]);
+
+    for (table_name, fallback_pol) in [
+        ("orders_part_a", "orders_part_a_dyn_pol_0"),
+        ("orders_part_b", "orders_part_b_dyn_pol_0"),
+    ] {
+        let table = res
+            .objects
+            .iter()
+            .find(|o| o.table_name == table_name)
+            .expect("table");
+        assert!(!table.rls_enabled, "{table_name} RLS should be disabled");
+        assert_eq!(table.policies.len(), 1);
+        assert_eq!(table.policies[0].name, fallback_pol);
+        assert!(table.policies[0].commands.create);
+        assert_eq!(table.policies[0].app_roles, vec!["admin"]);
+    }
+}
+
+#[test]
+fn ignores_do_blocks_without_foreach_and_malformed_loops() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path();
+
+    write_file(
+        root,
+        "supabase/migrations/001_noop_do.sql",
+        r"
+        CREATE TABLE public.orders_part_a (id uuid PRIMARY KEY);
+
+        DO $$
+        BEGIN
+            RAISE NOTICE 'no foreach here';
+        END $$;
+
+        DO $$
+        BEGIN
+            FOREACH t IN ARRAY ARRAY['orders_part_a'
+        ",
+    );
+
+    let res = SqlDomainScanner
+        .scan_domain(root, &SqlScanOptions::default())
+        .expect("scan domain");
+
+    assert_eq!(res.objects.len(), 1);
+    assert_eq!(res.objects[0].table_name, "orders_part_a");
+    assert!(!res.objects[0].rls_enabled);
+    assert_eq!(res.objects[0].policies.len(), 0);
+}
+
+#[test]
+fn do_foreach_handles_nested_loops_unclosed_dollars_and_malformed_formats_safely() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path();
+
+    write_file(
+        root,
+        "supabase/migrations/001_edge_cases.sql",
+        r"
+        CREATE TABLE public.orders_nested (id uuid PRIMARY KEY, role text NOT NULL);
+
+        -- Nested FOR LOOP inside FOREACH + LANGUAGE plpgsql prefix + malformed format specifiers + UTF-8.
+        DO LANGUAGE plpgsql $$
+        DECLARE
+            t text;
+            n int;
+        BEGIN
+            FOREACH t IN ARRAY ARRAY['orders_nested'] LOOP
+                FOR n IN 1..2 LOOP
+                    PERFORM n;
+                END LOOP;
+                FOREACH n IN ARRAY ARRAY['ignored_inner'] LOOP
+                    PERFORM n;
+                END LOOP;
+                EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY -- %0$I %99999999999999999999999$I %z éà€ %', t);
+                EXECUTE format('CREATE POLICY %I ON public.%I FOR SELECT TO authenticated USING (role = ''admin'')', t || '_nested_pol', t);
+            END LOOP;
+        END $$;
+
+        -- Malformed unclosed LOOP and unclosed inner dollar-quoted literal.
+        DO $outer$
+        BEGIN
+            FOREACH t IN ARRAY ARRAY['orders_nested'] LOOP
+                FOR n IN 1..2 LOOP
+                    EXECUTE format($unclosed$
+                        ALTER TABLE public.%I DISABLE ROW LEVEL SECURITY
+        $outer$;
+
+        -- Truncated DO LANGUAGE without body.
+        DO LANGUAGE;
+        ",
+    );
+
+    let res = SqlDomainScanner
+        .scan_domain(root, &SqlScanOptions::default())
+        .expect("scan domain");
+
+    assert_eq!(res.objects.len(), 1);
+    let table = &res.objects[0];
+    assert_eq!(table.table_name, "orders_nested");
+    assert!(table.rls_enabled);
+    assert_eq!(table.policies.len(), 1);
+    assert_eq!(table.policies[0].name, "orders_nested_nested_pol");
+    assert_eq!(table.policies[0].app_roles, vec!["admin"]);
+}

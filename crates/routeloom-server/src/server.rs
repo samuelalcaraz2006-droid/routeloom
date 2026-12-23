@@ -97,6 +97,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(routes::list_surfaces).post(routes::create_surface),
         )
         .route("/surfaces/{id}", put(routes::update_surface))
+        .route("/surfaces/{id}/page-ia", get(routes::get_surface_page_ia))
         .route(
             "/surfaces/{id}/reconcile",
             post(routes::post_reconcile_surface),
@@ -130,6 +131,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/packs/focused", get(routes::get_focused_pack))
         .route("/packs/entity/{id}", get(routes::get_entity_pack))
         .route("/packs/ingestion", get(routes::get_ingestion_pack))
+        .route("/packs/page-ia/{id}", get(routes::get_page_ia_pack))
         .route(
             "/preview-profiles",
             get(preview_proxy::list_preview_profiles).post(preview_proxy::create_preview_profile),

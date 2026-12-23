@@ -8,6 +8,7 @@ import type {
   Decision,
   DiagnosticReport,
   DomainObject,
+  PageIaBlueprint,
   Persona,
   Scenario,
   StaleStatus,
@@ -114,6 +115,8 @@ export interface StudioState {
   compileSpec: (onlyGaps?: boolean) => Promise<CompiledBundle | null>;
   fetchCompiledSpec: (onlyGaps?: boolean) => Promise<CompiledBundle | null>;
   fetchIngestionPack: () => Promise<IngestionPack | null>;
+  fetchPageIa: (surfaceId: string) => Promise<PageIaBlueprint | null>;
+  fetchPageIaPack: (surfaceId: string) => Promise<Record<string, unknown> | null>;
   exportLinearDryRun: () => Promise<LinearExportResponse | null>;
   createPreviewProfile: (profile: PreviewProfileInput) => Promise<PreviewProfile>;
   updatePreviewProfile: (profile: PreviewProfileInput) => Promise<PreviewProfile>;
@@ -550,6 +553,27 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     } catch (err) {
       set({
         error: err instanceof Error ? err.message : "Échec du chargement du Pack d'ingestion",
+      });
+      return null;
+    }
+  },
+
+  fetchPageIa: async (surfaceId) => {
+    try {
+      return await api.fetchPageIa(surfaceId);
+    } catch {
+      return null;
+    }
+  },
+
+  fetchPageIaPack: async (surfaceId) => {
+    try {
+      const pack = await api.fetchPageIaPack(surfaceId);
+      set({ error: null });
+      return pack;
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : "Échec du chargement du Pack Page IA",
       });
       return null;
     }
