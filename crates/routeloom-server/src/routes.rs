@@ -810,10 +810,18 @@ fn normalize_and_validate_tracker_fields(
             "tracker link title cannot be empty".to_owned(),
         ));
     }
-    let url = url
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
+    let url = match url.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let lowered = raw.to_ascii_lowercase();
+            if !(lowered.starts_with("http://") || lowered.starts_with("https://")) {
+                return Err(ServerError::BadRequest(
+                    "tracker link url must use http:// or https://".to_owned(),
+                ));
+            }
+            Some(raw.to_owned())
+        }
+        None => None,
+    };
     let layer = layer.trim().to_owned();
     Ok((ticket_key, title, url, layer))
 }

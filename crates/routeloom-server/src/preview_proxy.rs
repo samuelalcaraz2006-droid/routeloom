@@ -310,6 +310,9 @@ async fn build_upstream_request(
         .uri
         .path_and_query()
         .map_or("/", hyper::http::uri::PathAndQuery::as_str);
+    if !path_and_query.starts_with('/') {
+        return Err((StatusCode::BAD_REQUEST, "invalid proxy request path").into_response());
+    }
     let target_uri: Uri = format!("{upstream_origin}{path_and_query}")
         .parse()
         .map_err(|err| {

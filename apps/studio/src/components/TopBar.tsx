@@ -74,7 +74,7 @@ export function TopBar() {
           </span>
         </div>
 
-        <nav aria-label="Vues principales" className="at-switcher min-w-0 overflow-x-auto">
+        <nav aria-label="Vues principales" className="at-switcher min-w-0 shrink overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <button
             type="button"
             onClick={() => setActiveTab("decisions")}
@@ -165,8 +165,9 @@ export function TopBar() {
             onClick={() => setActiveTab("rules")}
             aria-pressed={activeTab === "rules"}
             className="at-switcher-item whitespace-nowrap"
+            title="Règles métier & RLS"
           >
-            <span>Règles &amp; RLS</span>
+            <span>Règles</span>
             <span
               className="tabular-nums font-mono-code rounded-[5px] px-1.5 py-0.5 text-[10px] leading-none"
               style={{
@@ -187,8 +188,9 @@ export function TopBar() {
             onClick={() => setActiveTab("specs")}
             aria-pressed={activeTab === "specs"}
             className="at-switcher-item whitespace-nowrap"
+            title="Specs, Roadmap & Linear"
           >
-            <span>Specs &amp; Export</span>
+            <span>Specs</span>
             {staleTicketCount > 0 && (
               <span
                 className="tabular-nums font-mono-code rounded-[5px] px-1.5 py-0.5 text-[10px] leading-none"
@@ -224,7 +226,7 @@ export function TopBar() {
             style={{ color: pendingCount > 0 ? "var(--brand-text)" : "var(--text-med)" }}
             aria-hidden="true"
           />
-          <span>Propositions</span>
+          <span className="hidden xl:inline">Propositions</span>
           <Chip
             tone={pendingCount > 0 ? "brand" : "neutral"}
             mono
@@ -238,9 +240,11 @@ export function TopBar() {
           variant="secondary"
           size="xs"
           onClick={() => void copyContextPack(selectedId)}
+          aria-label="Copier Pack"
+          title="Copier le Pack de contexte"
         >
           <ClipboardCopy className="h-3.5 w-3.5" style={{ color: "var(--text-med)" }} aria-hidden="true" />
-          <span>Copier Pack</span>
+          <span className="hidden xl:inline">Copier Pack</span>
         </Button>
 
         <Button

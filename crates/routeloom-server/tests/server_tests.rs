@@ -998,6 +998,26 @@ async fn tracker_links_crud_validation_and_graph_presence() {
         StatusCode::BAD_REQUEST
     );
 
+    assert_eq!(
+        send(
+            &router,
+            authed_req(
+                Method::POST,
+                "/api/tracker-links",
+                Some(json!({
+                    "entity_id": s1.id,
+                    "provider": TrackerProvider::Linear,
+                    "ticket_key": "LIN-99",
+                    "title": "Unsafe url scheme",
+                    "url": "javascript:alert(1)"
+                }))
+            ),
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+
     let (status, _, created) = send(
         &router,
         authed_req(

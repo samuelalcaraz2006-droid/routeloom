@@ -25,6 +25,21 @@ const STATUS_OPTIONS: Array<{ value: TrackerTicketStatus; label: string; tone: T
 
 const LAYER_OPTIONS = ["front", "back", "tests", "product"] as const;
 
+function safeExternalUrl(raw: string | undefined): string | null {
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.href;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function downloadLocalFile(filename: string, content: string, mime: string) {
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
@@ -583,17 +598,23 @@ export function SpecsExportView() {
                             </option>
                           ))}
                         </select>
-                        {link.url && (
-                          <a
-                            href={link.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="at-btn at-btn-xs at-btn-ghost"
-                            aria-label={`Ouvrir ${link.ticket_key}`}
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                          </a>
-                        )}
+                        {(() => {
+                          const href = safeExternalUrl(link.url);
+                          if (!href) {
+                            return null;
+                          }
+                          return (
+                            <a
+                              href={href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="at-btn at-btn-xs at-btn-ghost"
+                              aria-label={`Ouvrir ${link.ticket_key}`}
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                            </a>
+                          );
+                        })()}
                         <Button
                           variant="ghost"
                           size="xs"
