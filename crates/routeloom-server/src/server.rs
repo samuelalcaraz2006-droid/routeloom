@@ -117,6 +117,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/scenarios/{id}",
             put(routes::update_scenario).delete(routes::delete_scenario),
         )
+        .merge(domain_api_routes())
         .route("/layout", put(routes::put_layout))
         .route(
             "/proposals",
@@ -160,6 +161,33 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             preview_proxy::preview_proxy_middleware,
         ))
         .with_state(state)
+}
+
+fn domain_api_routes() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/rules", get(routes::list_rules).post(routes::create_rule))
+        .route(
+            "/rules/{id}",
+            put(routes::update_rule).delete(routes::delete_rule),
+        )
+        .route(
+            "/objects",
+            get(routes::list_objects).post(routes::create_object),
+        )
+        .route(
+            "/objects/{id}",
+            put(routes::update_object).delete(routes::delete_object),
+        )
+        .route(
+            "/tracker-links",
+            get(routes::list_tracker_links).post(routes::create_tracker_link),
+        )
+        .route(
+            "/tracker-links/{id}",
+            put(routes::update_tracker_link).delete(routes::delete_tracker_link),
+        )
+        .route("/compile", get(routes::get_compile))
+        .route("/export/linear", post(routes::post_export_linear))
 }
 
 /// Binds strictly on `127.0.0.1`, writes `daemon.json` (`0600`), starts the debounced watcher,

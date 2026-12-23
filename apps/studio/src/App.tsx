@@ -7,7 +7,9 @@ import { DecisionsView } from "./components/DecisionsView";
 import { InspectorDrawer } from "./components/InspectorDrawer";
 import { MatrixView } from "./components/MatrixView";
 import { ProposalsDrawer } from "./components/ProposalsDrawer";
+import { RulesRlsView } from "./components/RulesRlsView";
 import { ScenariosView } from "./components/ScenariosView";
+import { SpecsExportView } from "./components/SpecsExportView";
 import { TopBar } from "./components/TopBar";
 import { InfoNote } from "./components/ui";
 import { WelcomeView } from "./components/WelcomeView";
@@ -25,6 +27,8 @@ export function App() {
   const decisions = useStudioStore((s) => s.decisions);
   const personas = useStudioStore((s) => s.personas);
   const scenarios = useStudioStore((s) => s.scenarios);
+  const rules = useStudioStore((s) => s.rules);
+  const objects = useStudioStore((s) => s.objects);
   const walkthroughScenarioId = useStudioStore((s) => s.walkthroughScenarioId);
   const startWalkthrough = useStudioStore((s) => s.startWalkthrough);
   const setActiveTab = useStudioStore((s) => s.setActiveTab);
@@ -92,7 +96,9 @@ export function App() {
     surfaces.length === 0 &&
     decisions.length === 0 &&
     personas.length === 0 &&
-    scenarios.length === 0;
+    scenarios.length === 0 &&
+    rules.length === 0 &&
+    objects.length === 0;
 
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--surface-s1)" }}>
@@ -122,6 +128,10 @@ export function App() {
             <WireframeStudioView />
           ) : activeTab === "scenarios" ? (
             <ScenariosView />
+          ) : activeTab === "rules" ? (
+            <RulesRlsView />
+          ) : activeTab === "specs" ? (
+            <SpecsExportView />
           ) : (
             <DecisionsView />
           )}

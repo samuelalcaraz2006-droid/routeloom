@@ -1,0 +1,617 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  ClipboardCopy,
+  Download,
+  ExternalLink,
+  FileCode2,
+  ListChecks,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
+import type { TrackerTicketStatus } from "../generated";
+import { generateUlidId, useStudioStore } from "../store/useStudioStore";
+import { Button, Chip, InfoNote, type Tone } from "./ui";
+
+type SubView = "spec" | "roadmap" | "traceability";
+
+const STATUS_OPTIONS: Array<{ value: TrackerTicketStatus; label: string; tone: Tone }> = [
+  { value: "todo", label: "À faire", tone: "neutral" },
+  { value: "in_progress", label: "En cours", tone: "brand" },
+  { value: "done", label: "Terminé", tone: "success" },
+  { value: "canceled", label: "Annulé", tone: "danger" },
+];
+
+const LAYER_OPTIONS = ["front", "back", "tests", "product"] as const;
+
+function downloadLocalFile(filename: string, content: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function SpecsExportView() {
+  const compiledBundle = useStudioStore((s) => s.compiledBundle);
+  const compileSpec = useStudioStore((s) => s.compileSpec);
+  const exportLinearDryRun = useStudioStore((s) => s.exportLinearDryRun);
+  const trackerLinks = useStudioStore((s) => s.trackerLinks);
+  const createTrackerLink = useStudioStore((s) => s.createTrackerLink);
+  const updateTrackerLink = useStudioStore((s) => s.updateTrackerLink);
+  const deleteTrackerLink = useStudioStore((s) => s.deleteTrackerLink);
+  const surfaces = useStudioStore((s) => s.surfaces);
+  const decisions = useStudioStore((s) => s.decisions);
+  const rules = useStudioStore((s) => s.rules);
+  const objects = useStudioStore((s) => s.objects);
+  const scenarios = useStudioStore((s) => s.scenarios);
+  const statuses = useStudioStore((s) => s.statuses);
+  const setToast = useStudioStore((s) => s.setToast);
+
+  const [subView, setSubView] = useState<SubView>("spec");
+  const [compiling, setCompiling] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  const entityOptions = useMemo(
+    () => [
+      ...surfaces.map((s) => ({ id: s.id, label: `Surface · ${s.title}` })),
+      ...decisions.map((d) => ({ id: d.id, label: `Décision · ${d.code} — ${d.title}` })),
+      ...rules.map((r) => ({ id: r.id, label: `Règle · ${r.code} — ${r.title}` })),
+      ...objects.map((o) => ({ id: o.id, label: `Objet · ${o.name}` })),
+      ...scenarios.map((sc) => ({ id: sc.id, label: `Scénario · ${sc.code} — ${sc.title}` })),
+    ],
+    [surfaces, decisions, rules, objects, scenarios],
+  );
+
+  const entityLabelById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const opt of entityOptions) {
+      map[opt.id] = opt.label;
+    }
+    return map;
+  }, [entityOptions]);
+
+  const [linkEntityId, setLinkEntityId] = useState(() => entityOptions[0]?.id ?? "");
+  const [linkTicketKey, setLinkTicketKey] = useState("");
+  const [linkTitle, setLinkTitle] = useState("");
+  const [linkLayer, setLinkLayer] = useState<string>("front");
+  const [linkStatus, setLinkStatus] = useState<TrackerTicketStatus>("todo");
+  const [linkUrl, setLinkUrl] = useState("");
+  const [creatingLink, setCreatingLink] = useState(false);
+
+  const effectiveEntityId = entityOptions.some((o) => o.id === linkEntityId)
+    ? linkEntityId
+    : (entityOptions[0]?.id ?? "");
+
+  useEffect(() => {
+    let active = true;
+    setCompiling(true);
+    void compileSpec().finally(() => {
+      if (active) {
+        setCompiling(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [compileSpec]);
+
+  async function handleRecompile() {
+    setCompiling(true);
+    try {
+      const res = await compileSpec();
+      if (res) {
+        setToast(`Bundle compilé (${res.tickets.length} ticket${res.tickets.length > 1 ? "s" : ""}).`);
+      }
+    } finally {
+      setCompiling(false);
+    }
+  }
+
+  async function handleCopySpec() {
+    if (!compiledBundle) {
+      return;
+    }
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(compiledBundle.spec_markdown);
+    }
+    setToast("SPEC.md copié dans le presse-papiers.");
+  }
+
+  function handleDownloadSpec() {
+    if (!compiledBundle) {
+      return;
+    }
+    downloadLocalFile("SPEC.md", compiledBundle.spec_markdown, "text/markdown;charset=utf-8");
+    setToast("SPEC.md téléchargé.");
+  }
+
+  function handleDownloadRoadmap() {
+    if (!compiledBundle) {
+      return;
+    }
+    downloadLocalFile("ROADMAP.md", compiledBundle.roadmap_markdown, "text/markdown;charset=utf-8");
+    setToast("ROADMAP.md téléchargé.");
+  }
+
+  async function handleExportLinear() {
+    setExporting(true);
+    try {
+      const res = await exportLinearDryRun();
+      if (res) {
+        downloadLocalFile(
+          "routeloom-linear-backlog.json",
+          JSON.stringify(res.linear_json, null, 2),
+          "application/json;charset=utf-8",
+        );
+      }
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handleCreateLink(e: React.FormEvent) {
+    e.preventDefault();
+    if (!effectiveEntityId || !linkTicketKey.trim() || !linkTitle.trim()) {
+      return;
+    }
+    setCreatingLink(true);
+    try {
+      const now = new Date().toISOString();
+      await createTrackerLink({
+        id: generateUlidId("trk"),
+        entity_id: effectiveEntityId,
+        provider: "linear",
+        ticket_key: linkTicketKey.trim().toUpperCase(),
+        title: linkTitle.trim(),
+        url: linkUrl.trim() || undefined,
+        layer: linkLayer,
+        status: linkStatus,
+        created_at: now,
+        updated_at: now,
+      });
+      setLinkTicketKey("");
+      setLinkTitle("");
+      setLinkUrl("");
+    } finally {
+      setCreatingLink(false);
+    }
+  }
+
+  const staleLinksCount = trackerLinks.filter(
+    (link) => statuses[link.entity_id]?.state === "stale",
+  ).length;
+
+  return (
+    <div className="flex h-full flex-col" style={{ backgroundColor: "var(--surface-s1)" }}>
+      {/* Header Toolbar */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-2.5"
+        style={{
+          backgroundColor: "var(--surface-s0)",
+          borderColor: "var(--outline-med)",
+        }}
+      >
+        <div className="at-switcher" role="group" aria-label="Sous-vues Specs et Export">
+          <button
+            type="button"
+            aria-pressed={subView === "spec"}
+            onClick={() => setSubView("spec")}
+            className="at-switcher-item"
+          >
+            <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Spec compilée (SPEC.md)</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={subView === "roadmap"}
+            onClick={() => setSubView("roadmap")}
+            className="at-switcher-item"
+          >
+            <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Roadmap &amp; Backlog</span>
+            {compiledBundle && (
+              <Chip tone="neutral" mono className="tabular-nums px-1.5 py-0 text-[10px]">
+                {compiledBundle.tickets.length}
+              </Chip>
+            )}
+          </button>
+          <button
+            type="button"
+            aria-pressed={subView === "traceability"}
+            onClick={() => setSubView("traceability")}
+            className="at-switcher-item"
+          >
+            <span>Traçabilité Linear</span>
+            {staleLinksCount > 0 && (
+              <Chip tone="warning" mono className="tabular-nums px-1.5 py-0 text-[10px]">
+                {staleLinksCount}
+              </Chip>
+            )}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            size="xs"
+            disabled={compiling}
+            onClick={() => void handleRecompile()}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${compiling ? "animate-spin" : ""}`} aria-hidden="true" />
+            <span>Recompiler</span>
+          </Button>
+          <Button
+            variant="secondary"
+            size="xs"
+            disabled={!compiledBundle}
+            onClick={() => void handleCopySpec()}
+          >
+            <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Copier SPEC.md</span>
+          </Button>
+          <Button
+            variant="secondary"
+            size="xs"
+            disabled={!compiledBundle}
+            onClick={handleDownloadSpec}
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Télécharger SPEC.md</span>
+          </Button>
+          <Button
+            variant="secondary"
+            size="xs"
+            disabled={!compiledBundle}
+            onClick={handleDownloadRoadmap}
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Télécharger ROADMAP.md</span>
+          </Button>
+          <Button
+            variant="primary"
+            size="xs"
+            disabled={exporting}
+            onClick={() => void handleExportLinear()}
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Exporter Backlog Linear (JSON)</span>
+          </Button>
+        </div>
+      </div>
+
+      {/* Main Content */}
+      <div className="flex-1 overflow-y-auto p-6">
+        {subView === "spec" && (
+          <div className="mx-auto max-w-5xl space-y-4">
+            {compiledBundle ? (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="font-display text-lg font-semibold" style={{ color: "var(--text-high)" }}>
+                    {compiledBundle.project_name}
+                  </h1>
+                  <Chip tone="brand" mono className="tabular-nums">
+                    {compiledBundle.tickets.length} ticket
+                    {compiledBundle.tickets.length > 1 ? "s" : ""}
+                  </Chip>
+                  <Chip
+                    tone={
+                      compiledBundle.diagnostic_summary.error_count > 0
+                        ? "danger"
+                        : compiledBundle.diagnostic_summary.warning_count > 0
+                          ? "warning"
+                          : "success"
+                    }
+                    mono
+                    className="tabular-nums"
+                  >
+                    {compiledBundle.diagnostic_summary.error_count} err ·{" "}
+                    {compiledBundle.diagnostic_summary.warning_count} warn
+                  </Chip>
+                </div>
+                <div className="at-card overflow-hidden rounded-[14px]">
+                  <pre
+                    className="font-mono-code overflow-x-auto p-5 text-xs leading-relaxed whitespace-pre-wrap"
+                    style={{ color: "var(--text-high)" }}
+                  >
+                    {compiledBundle.spec_markdown}
+                  </pre>
+                </div>
+              </>
+            ) : (
+              <InfoNote tone="info" title={compiling ? "Compilation en cours..." : "Aucun bundle compilé"}>
+                <p className="text-xs" style={{ color: "var(--text-med)" }}>
+                  Cliquez sur Recompiler pour générer SPEC.md, ROADMAP.md et le backlog local.
+                </p>
+              </InfoNote>
+            )}
+          </div>
+        )}
+
+        {subView === "roadmap" && (
+          <div className="mx-auto max-w-5xl space-y-6">
+            <div>
+              <h1 className="font-display text-lg font-semibold" style={{ color: "var(--text-high)" }}>
+                Backlog synthétisé ({compiledBundle?.tickets.length ?? 0})
+              </h1>
+              <p className="mt-1 text-xs" style={{ color: "var(--text-med)" }}>
+                Tickets générés de manière déterministe hors-ligne à partir du graphe produit.
+              </p>
+            </div>
+
+            {compiledBundle && compiledBundle.tickets.length > 0 ? (
+              <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {compiledBundle.tickets.map((ticket) => (
+                  <li key={ticket.code} className="at-card flex flex-col gap-2 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <Chip tone="brand" mono className="px-1.5 py-0 text-[10px]">
+                          {ticket.code}
+                        </Chip>
+                        <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+                          {ticket.layer}
+                        </Chip>
+                      </div>
+                      <Chip tone="info" mono className="px-1.5 py-0 text-[10px]">
+                        {ticket.priority}
+                      </Chip>
+                    </div>
+                    <h2 className="text-sm font-semibold" style={{ color: "var(--text-high)" }}>
+                      {ticket.title}
+                    </h2>
+                    <p className="text-xs leading-relaxed" style={{ color: "var(--text-med)" }}>
+                      {ticket.description}
+                    </p>
+                    {ticket.labels.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-1">
+                        {ticket.labels.map((label) => (
+                          <Chip key={label} tone="neutral" className="px-1.5 py-0 text-[10px]">
+                            {label}
+                          </Chip>
+                        ))}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <InfoNote tone="info" title="Aucun ticket généré">
+                <p className="text-xs" style={{ color: "var(--text-med)" }}>
+                  Ajoutez des Surfaces, Décisions ou Règles puis recompilez.
+                </p>
+              </InfoNote>
+            )}
+
+            {compiledBundle?.roadmap_markdown && (
+              <div className="space-y-2">
+                <h2 className="font-display text-sm font-semibold" style={{ color: "var(--text-high)" }}>
+                  ROADMAP.md
+                </h2>
+                <div className="at-card overflow-hidden rounded-[14px]">
+                  <pre
+                    className="font-mono-code overflow-x-auto p-5 text-xs leading-relaxed whitespace-pre-wrap"
+                    style={{ color: "var(--text-high)" }}
+                  >
+                    {compiledBundle.roadmap_markdown}
+                  </pre>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {subView === "traceability" && (
+          <div className="mx-auto max-w-4xl space-y-6">
+            <div>
+              <h1 className="font-display text-lg font-semibold" style={{ color: "var(--text-high)" }}>
+                Traçabilité Linear
+              </h1>
+              <p className="mt-1 text-xs" style={{ color: "var(--text-med)" }}>
+                Reliez vos entités produit aux tickets externes pour détecter immédiatement les
+                évolutions suggérées lorsqu&apos;une entité devient obsolète.
+              </p>
+            </div>
+
+            <form
+              onSubmit={(e) => void handleCreateLink(e)}
+              className="at-card grid grid-cols-1 gap-3 p-4 sm:grid-cols-2"
+            >
+              <div className="sm:col-span-2">
+                <label htmlFor="trk-entity" className="block text-xs font-medium">
+                  Entité RouteLoom
+                </label>
+                <select
+                  id="trk-entity"
+                  required
+                  value={effectiveEntityId}
+                  onChange={(e) => setLinkEntityId(e.target.value)}
+                  className="at-input mt-1 w-full px-3 py-2 text-xs"
+                >
+                  {entityOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="trk-key" className="block text-xs font-medium">
+                  Clé ticket
+                </label>
+                <input
+                  id="trk-key"
+                  required
+                  value={linkTicketKey}
+                  onChange={(e) => setLinkTicketKey(e.target.value)}
+                  placeholder="ENG-142"
+                  className="at-input font-mono-code mt-1 w-full px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label htmlFor="trk-title" className="block text-xs font-medium">
+                  Titre du ticket
+                </label>
+                <input
+                  id="trk-title"
+                  required
+                  value={linkTitle}
+                  onChange={(e) => setLinkTitle(e.target.value)}
+                  placeholder="Implémenter l'état vide des devis"
+                  className="at-input mt-1 w-full px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label htmlFor="trk-layer" className="block text-xs font-medium">
+                  Couche
+                </label>
+                <select
+                  id="trk-layer"
+                  value={linkLayer}
+                  onChange={(e) => setLinkLayer(e.target.value)}
+                  className="at-input mt-1 w-full px-3 py-2 text-xs"
+                >
+                  {LAYER_OPTIONS.map((layer) => (
+                    <option key={layer} value={layer}>
+                      {layer}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="trk-status" className="block text-xs font-medium">
+                  Statut
+                </label>
+                <select
+                  id="trk-status"
+                  value={linkStatus}
+                  onChange={(e) => setLinkStatus(e.target.value as TrackerTicketStatus)}
+                  className="at-input mt-1 w-full px-3 py-2 text-xs"
+                >
+                  {STATUS_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="trk-url" className="block text-xs font-medium">
+                  URL (optionnel)
+                </label>
+                <input
+                  id="trk-url"
+                  type="url"
+                  value={linkUrl}
+                  onChange={(e) => setLinkUrl(e.target.value)}
+                  placeholder="https://linear.app/team/issue/ENG-142"
+                  className="at-input font-mono-code mt-1 w-full px-3 py-2 text-xs"
+                />
+              </div>
+              <div className="flex justify-end sm:col-span-2">
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  disabled={creatingLink || !effectiveEntityId}
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Ajouter le lien</span>
+                </Button>
+              </div>
+            </form>
+
+            {trackerLinks.length === 0 ? (
+              <InfoNote tone="info" title="Aucun lien de traçabilité">
+                <p className="text-xs" style={{ color: "var(--text-med)" }}>
+                  Ajoutez un premier ticket Linear ci-dessus pour suivre la dérive entre specs et
+                  backlog.
+                </p>
+              </InfoNote>
+            ) : (
+              <ul className="space-y-2.5">
+                {trackerLinks.map((link) => {
+                  const isStale = statuses[link.entity_id]?.state === "stale";
+                  return (
+                    <li
+                      key={link.id}
+                      className="at-card flex flex-wrap items-center justify-between gap-3 p-4"
+                      style={{
+                        borderColor: isStale ? "var(--warning-border)" : "var(--outline-med)",
+                      }}
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Chip tone="brand" mono className="px-1.5 py-0 text-[10px]">
+                            {link.ticket_key}
+                          </Chip>
+                          <span className="text-xs font-semibold" style={{ color: "var(--text-high)" }}>
+                            {link.title}
+                          </span>
+                          <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+                            {link.layer}
+                          </Chip>
+                          {isStale && (
+                            <Chip tone="warning" dot className="px-1.5 py-0 text-[10px]">
+                              <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                              <span>Ticket d&apos;évolution suggéré</span>
+                            </Chip>
+                          )}
+                        </div>
+                        <div className="text-[11px]" style={{ color: "var(--text-med)" }}>
+                          {entityLabelById[link.entity_id] ?? link.entity_id}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <select
+                          aria-label={`Statut du ticket ${link.ticket_key}`}
+                          value={link.status}
+                          onChange={(e) =>
+                            void updateTrackerLink({
+                              ...link,
+                              status: e.target.value as TrackerTicketStatus,
+                            })
+                          }
+                          className="at-input px-2 py-1 text-xs"
+                        >
+                          {STATUS_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        {link.url && (
+                          <a
+                            href={link.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="at-btn at-btn-xs at-btn-ghost"
+                            aria-label={`Ouvrir ${link.ticket_key}`}
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                          </a>
+                        )}
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          aria-label={`Supprimer le lien ${link.ticket_key}`}
+                          onClick={() => void deleteTrackerLink(link.id)}
+                          className="h-7 w-7 p-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </Button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

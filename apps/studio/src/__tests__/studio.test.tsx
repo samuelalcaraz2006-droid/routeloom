@@ -6,12 +6,23 @@ import { CommandPalette } from "../components/CommandPalette";
 import { InspectorDrawer } from "../components/InspectorDrawer";
 import { MatrixView } from "../components/MatrixView";
 import { ProposalsDrawer } from "../components/ProposalsDrawer";
+import { RulesRlsView } from "../components/RulesRlsView";
 import { ScenariosView } from "../components/ScenariosView";
+import { SpecsExportView } from "../components/SpecsExportView";
 import { SurfaceNode } from "../components/SurfaceNode";
 import { ThemeToggle } from "../components/ui";
 import { WelcomeView } from "../components/WelcomeView";
 import { WireframeStudioView } from "../components/WireframeStudioView";
-import type { Decision, Persona, Scenario, Surface } from "../generated";
+import type { PreviewProfile } from "../api/client";
+import type {
+  CompiledBundle,
+  Decision,
+  DomainObject,
+  Persona,
+  Scenario,
+  Surface,
+  TrackerLink,
+} from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
 
 const SAMPLE_SURFACE: Surface = {
@@ -49,6 +60,13 @@ describe("RouteLoom Studio components", () => {
       surfaces: [SAMPLE_SURFACE],
       personas: [],
       scenarios: [],
+      rules: [],
+      objects: [],
+      trackerLinks: [],
+      previewProfiles: [],
+      compiledBundle: null,
+      activePreviewProfileId: null,
+      focusedRuleId: null,
       statuses: {},
       proposals: [],
       diagnostics: null,
@@ -573,5 +591,192 @@ describe("RouteLoom Studio components", () => {
     useStudioStore.setState({ scenarios: [{ ...scenario }] });
     rerender(<ScenariosView />);
     expect(screen.getByText("Étapes du parcours (1)")).toBeInTheDocument();
+  });
+
+  it("displays rls_ui_asymmetry warning and updates RLS permission checkbox in RulesRlsView", async () => {
+    const persona: Persona = {
+      id: "pers_01j9prs0000000000000000002",
+      name: "Admin",
+      role: "admin",
+      plan: "pro",
+      context: "",
+      frequency: "daily",
+      tech_comfort: "high",
+      error_cost: "high",
+      created_at: "2026-12-23T12:00:00Z",
+      updated_at: "2026-12-23T12:00:00Z",
+      rev_hash: "aaaa1111",
+      surface_access: {},
+      validated_refs: {},
+    };
+    const domainObj: DomainObject = {
+      id: "obj_01j9obj0000000000000000001",
+      name: "Devis",
+      description: "Devis client isolé par organisation.",
+      created_at: "2026-12-23T12:00:00Z",
+      updated_at: "2026-12-23T12:00:00Z",
+      rev_hash: "bbbb2222",
+      endpoints: ["GET /api/quotes"],
+      fields: [
+        { name: "total_cents", field_type: "integer", required: true, notes: "Montant HT" },
+      ],
+      rls_matrix: {
+        [persona.id]: { read: true, create: true, update: false, delete: false },
+      },
+      validated_refs: {},
+    };
+    const updateObject = vi.fn().mockResolvedValue(domainObj);
+
+    useStudioStore.setState({
+      personas: [persona],
+      rules: [],
+      objects: [domainObj],
+      diagnostics: {
+        error_count: 0,
+        warning_count: 1,
+        items: [
+          {
+            code: "rls_ui_asymmetry",
+            severity: "warning",
+            entity_id: domainObj.id,
+            message: "UI autorise `Admin` sur `Devis` mais RLS refuse la suppression.",
+          },
+        ],
+      },
+      updateObject,
+    });
+
+    const { rerender } = render(<RulesRlsView />);
+    expect(screen.getByText(/Passe Sécurité Fonctionnelle \(1 alerte\)/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/rls_ui_asymmetry/i).length).toBeGreaterThanOrEqual(1);
+
+    const deleteCheckbox = screen.getByRole("checkbox", { name: /Admin — Suppression/i });
+    expect(deleteCheckbox).not.toBeChecked();
+    fireEvent.click(deleteCheckbox);
+    expect(deleteCheckbox).toBeChecked();
+
+    // Background SSE refresh must not overwrite unsaved local edit.
+    useStudioStore.setState({ objects: [{ ...domainObj }] });
+    rerender(<RulesRlsView />);
+    expect(screen.getByRole("checkbox", { name: /Admin — Suppression/i })).toBeChecked();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Enregistrer$/i }));
+    await waitFor(() => {
+      expect(updateObject).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: domainObj.id,
+          rls_matrix: {
+            [persona.id]: { read: true, create: true, update: false, delete: true },
+          },
+        }),
+      );
+    });
+  });
+
+  it("displays compiled SPEC.md, tickets, and stale tracker badge in SpecsExportView", async () => {
+    const bundle: CompiledBundle = {
+      project_name: "Demo SaaS",
+      generated_at: "2026-12-23T14:00:00Z",
+      spec_markdown: "# Demo SaaS — SPEC\n\n## Surfaces\n- Liste des devis",
+      roadmap_markdown: "# Roadmap\n\n- ENG-101",
+      tickets: [
+        {
+          code: "TCK-001",
+          title: "Compléter l'état vide des devis",
+          description: "Ajouter un CTA guidé.",
+          layer: "front",
+          priority: "P1",
+          entity_ids: [SAMPLE_SURFACE.id],
+          labels: ["ux"],
+        },
+      ],
+      diagnostic_summary: { error_count: 0, warning_count: 1, items: [] },
+    };
+    const trackerLink: TrackerLink = {
+      id: "trk_01j9trk0000000000000000001",
+      entity_id: SAMPLE_SURFACE.id,
+      provider: "linear",
+      ticket_key: "ENG-142",
+      title: "Refonte écran devis",
+      layer: "front",
+      status: "in_progress",
+      created_at: "2026-12-23T12:00:00Z",
+      updated_at: "2026-12-23T12:00:00Z",
+    };
+    const compileSpec = vi.fn().mockResolvedValue(bundle);
+
+    useStudioStore.setState({
+      surfaces: [SAMPLE_SURFACE],
+      compiledBundle: bundle,
+      trackerLinks: [trackerLink],
+      statuses: {
+        [SAMPLE_SURFACE.id]: {
+          state: "stale",
+          reasons: [
+            {
+              target_id: "dec_01j9dec0000000000000000001",
+              reason: "hash_mismatch",
+              validated_rev: "11111111",
+              current_rev: "22222222",
+            },
+          ],
+        },
+      },
+      compileSpec,
+    });
+
+    render(<SpecsExportView />);
+    await waitFor(() => {
+      expect(compileSpec).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByText(/# Demo SaaS — SPEC/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Roadmap & Backlog/i }));
+    expect(screen.getByText("TCK-001")).toBeInTheDocument();
+    expect(screen.getByText(/Compléter l'état vide des devis/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Traçabilité Linear/i }));
+    expect(screen.getByText("ENG-142")).toBeInTheDocument();
+    expect(screen.getByText(/Ticket d'évolution suggéré/i)).toBeInTheDocument();
+  });
+
+  it("selects a PreviewProfile, builds *.localhost iframe src and triggers simulatePreviewProfile", async () => {
+    const profile: PreviewProfile = {
+      id: "admin-pro",
+      name: "Admin Pro",
+      persona_id: null,
+      upstream_origin: "http://127.0.0.1:3000",
+      simulation_mode: "normal",
+      cookie_count: 2,
+      updated_at: "2026-12-23T12:00:00Z",
+    };
+    const simulatePreviewProfile = vi.fn().mockResolvedValue({
+      ...profile,
+      simulation_mode: "error_500",
+    });
+
+    useStudioStore.setState({
+      surfaces: [SAMPLE_SURFACE],
+      selectedId: SAMPLE_SURFACE.id,
+      previewProfiles: [profile],
+      activePreviewProfileId: null,
+      simulatePreviewProfile,
+    });
+
+    const { container } = render(<WireframeStudioView />);
+    const profileSelect = screen.getByRole("combobox", { name: /Profil de preview/i });
+    fireEvent.change(profileSelect, { target: { value: "admin-pro" } });
+
+    const iframe = container.querySelector("iframe");
+    expect(iframe).not.toBeNull();
+    const expectedPort = window.location.port || "4747";
+    expect(iframe?.getAttribute("src")).toBe(
+      `http://admin-pro.localhost:${expectedPort}/quotes`,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Erreur 500/i }));
+    await waitFor(() => {
+      expect(simulatePreviewProfile).toHaveBeenCalledWith("admin-pro", "error_500");
+    });
   });
 });

@@ -1,20 +1,25 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::Json;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
+use rand::RngCore;
 use routeloom_graph::{DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET};
 use routeloom_model::{
-    CanvasLayout, DaemonEvent, Decision, DecisionId, DecisionStatus, EntityId, Fidelity, Persona,
-    PersonaId, Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState,
-    ProposalTargetRef, RevHash, Scenario, ScenarioId, Surface, SurfaceId, SurfaceKind,
-    SurfaceStatus, SCHEMA_VERSION,
+    BusinessRule, CanvasLayout, CompiledBundle, DaemonEvent, Decision, DecisionId, DecisionStatus,
+    DomainObject, EntityId, Fidelity, ObjectId, Persona, PersonaId, Proposal, ProposalId,
+    ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef, RevHash, RuleId,
+    Scenario, ScenarioId, Surface, SurfaceId, SurfaceKind, SurfaceStatus, TrackerLink,
+    TrackerProvider, TrackerTicketStatus, SCHEMA_VERSION,
 };
-use routeloom_ports::{compute_scan_diff, ScanOptions, ScannerPort};
+use routeloom_ports::{
+    compute_scan_diff, DefaultTrackerExporter, ScanOptions, ScannerPort, TrackerPort,
+};
 use routeloom_scanner_nextjs::NextjsScanner;
 use routeloom_store::ProposalOrigin;
 use serde::{Deserialize, Serialize};
@@ -74,6 +79,43 @@ pub struct RejectProposalRequest {
     pub reason: Option<String>,
 }
 
+const fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LinearExportRequest {
+    #[serde(default = "default_true")]
+    pub dry_run: bool,
+}
+
+impl Default for LinearExportRequest {
+    fn default() -> Self {
+        Self { dry_run: true }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpsertTrackerLinkRequest {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub entity_id: EntityId,
+    #[serde(default)]
+    pub provider: TrackerProvider,
+    pub ticket_key: String,
+    pub title: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub layer: String,
+    #[serde(default)]
+    pub status: TrackerTicketStatus,
+    #[serde(default)]
+    pub created_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct ProposalEntry {
     #[serde(flatten)]
@@ -97,6 +139,8 @@ pub async fn get_graph(State(state): State<Arc<AppState>>) -> Result<Json<Value>
     let surfaces: Vec<&Surface> = guard.surfaces().values().collect();
     let personas: Vec<&Persona> = guard.personas().values().collect();
     let scenarios: Vec<&Scenario> = guard.scenarios().values().collect();
+    let rules: Vec<&BusinessRule> = guard.rules().values().collect();
+    let objects: Vec<&DomainObject> = guard.objects().values().collect();
     let statuses = guard.entity_status_summaries();
     let missing_refs: Vec<&EntityId> = guard.missing_refs().iter().collect();
 
@@ -105,6 +149,9 @@ pub async fn get_graph(State(state): State<Arc<AppState>>) -> Result<Json<Value>
         "surfaces": surfaces,
         "personas": personas,
         "scenarios": scenarios,
+        "rules": rules,
+        "objects": objects,
+        "tracker_links": &guard.tracker_links().links,
         "statuses": statuses,
         "missing_refs": missing_refs,
         "layout": guard.layout(),
@@ -143,6 +190,7 @@ pub async fn get_check(
         Some("stale") => DiagnosticScope::Stale,
         Some("missing_refs" | "missing-refs") => DiagnosticScope::MissingRefs,
         Some("ergonomics") => DiagnosticScope::Ergonomics,
+        Some("security") => DiagnosticScope::Security,
         Some(other) => {
             return Err(ServerError::BadRequest(format!(
                 "invalid diagnostic scope `{other}`"
@@ -459,6 +507,315 @@ pub async fn delete_scenario(
     state.reload_graph()?;
     state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
     Ok(Json(json!({ "deleted": id })))
+}
+
+pub async fn list_rules(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<BusinessRule>>, ServerError> {
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.rules().values().cloned().collect()))
+}
+
+pub async fn create_rule(
+    State(state): State<Arc<AppState>>,
+    Json(mut rule): Json<BusinessRule>,
+) -> Result<Json<BusinessRule>, ServerError> {
+    state.store.save_rule(&mut rule)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(rule))
+}
+
+pub async fn update_rule(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+    Json(mut rule): Json<BusinessRule>,
+) -> Result<Json<BusinessRule>, ServerError> {
+    let id: RuleId = id_raw.parse()?;
+    if rule.id != id {
+        return Err(ServerError::BadRequest(format!(
+            "body rule id `{}` does not match path id `{id}`",
+            rule.id
+        )));
+    }
+    rule.updated_at = Utc::now();
+    state.store.save_rule(&mut rule)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(rule))
+}
+
+pub async fn delete_rule(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+) -> Result<Json<Value>, ServerError> {
+    let id: RuleId = id_raw.parse()?;
+    let deleted = state.store.delete_rule(&id)?;
+    if !deleted {
+        return Err(ServerError::NotFound(format!("rule `{id}` not found")));
+    }
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(json!({ "deleted": id })))
+}
+
+pub async fn list_objects(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<DomainObject>>, ServerError> {
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.objects().values().cloned().collect()))
+}
+
+pub async fn create_object(
+    State(state): State<Arc<AppState>>,
+    Json(mut object): Json<DomainObject>,
+) -> Result<Json<DomainObject>, ServerError> {
+    state.store.save_object(&mut object)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(object))
+}
+
+pub async fn update_object(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+    Json(mut object): Json<DomainObject>,
+) -> Result<Json<DomainObject>, ServerError> {
+    let id: ObjectId = id_raw.parse()?;
+    if object.id != id {
+        return Err(ServerError::BadRequest(format!(
+            "body object id `{}` does not match path id `{id}`",
+            object.id
+        )));
+    }
+    object.updated_at = Utc::now();
+    state.store.save_object(&mut object)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(object))
+}
+
+pub async fn delete_object(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+) -> Result<Json<Value>, ServerError> {
+    let id: ObjectId = id_raw.parse()?;
+    let deleted = state.store.delete_object(&id)?;
+    if !deleted {
+        return Err(ServerError::NotFound(format!("object `{id}` not found")));
+    }
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(json!({ "deleted": id })))
+}
+
+pub async fn list_tracker_links(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<TrackerLink>>, ServerError> {
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.tracker_links().links.clone()))
+}
+
+pub async fn create_tracker_link(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<UpsertTrackerLinkRequest>,
+) -> Result<Json<TrackerLink>, ServerError> {
+    let (ticket_key, title, url, layer) = normalize_and_validate_tracker_fields(
+        &req.ticket_key,
+        &req.title,
+        req.url.as_deref(),
+        &req.layer,
+    )?;
+
+    let id = match req.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(explicit) => explicit.to_owned(),
+        None => generate_tracker_link_id(),
+    };
+    let now = Utc::now();
+    let created_at = req.created_at.unwrap_or(now);
+    let updated_at = req.updated_at.unwrap_or(created_at);
+
+    let link = TrackerLink {
+        id: id.clone(),
+        entity_id: req.entity_id,
+        provider: req.provider,
+        ticket_key,
+        title,
+        url,
+        layer,
+        status: req.status,
+        created_at,
+        updated_at,
+    };
+
+    let mut file = {
+        let guard = read_graph(&state)?;
+        guard.tracker_links().clone()
+    };
+    if file.links.iter().any(|existing| existing.id == id) {
+        return Err(ServerError::Conflict(format!(
+            "tracker link `{id}` already exists"
+        )));
+    }
+    file.links.push(link.clone());
+    state.store.save_tracker_links(&file)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(link))
+}
+
+pub async fn update_tracker_link(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+    Json(req): Json<UpsertTrackerLinkRequest>,
+) -> Result<Json<TrackerLink>, ServerError> {
+    let id = id_raw.trim();
+    if id.is_empty() {
+        return Err(ServerError::BadRequest(
+            "tracker link id cannot be empty".to_owned(),
+        ));
+    }
+    if let Some(body_id) = req.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if body_id != id {
+            return Err(ServerError::BadRequest(format!(
+                "body tracker link id `{body_id}` does not match path id `{id}`"
+            )));
+        }
+    }
+    let (ticket_key, title, url, layer) = normalize_and_validate_tracker_fields(
+        &req.ticket_key,
+        &req.title,
+        req.url.as_deref(),
+        &req.layer,
+    )?;
+
+    let mut file = {
+        let guard = read_graph(&state)?;
+        guard.tracker_links().clone()
+    };
+    let Some(existing) = file.links.iter_mut().find(|l| l.id == id) else {
+        return Err(ServerError::NotFound(format!(
+            "tracker link `{id}` not found"
+        )));
+    };
+    existing.entity_id = req.entity_id;
+    existing.provider = req.provider;
+    existing.ticket_key = ticket_key;
+    existing.title = title;
+    existing.url = url;
+    existing.layer = layer;
+    existing.status = req.status;
+    existing.updated_at = req.updated_at.unwrap_or_else(Utc::now);
+    let updated = existing.clone();
+
+    state.store.save_tracker_links(&file)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(updated))
+}
+
+pub async fn delete_tracker_link(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+) -> Result<Json<Value>, ServerError> {
+    let mut file = {
+        let guard = read_graph(&state)?;
+        guard.tracker_links().clone()
+    };
+    let before = file.links.len();
+    file.links.retain(|l| l.id != id_raw);
+    if file.links.len() == before {
+        return Err(ServerError::NotFound(format!(
+            "tracker link `{id_raw}` not found"
+        )));
+    }
+    state.store.save_tracker_links(&file)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(json!({ "deleted": id_raw })))
+}
+
+pub async fn get_compile(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<CompiledBundle>, ServerError> {
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.compile_product_spec()))
+}
+
+pub async fn post_export_linear(
+    State(state): State<Arc<AppState>>,
+    body: Option<Json<LinearExportRequest>>,
+) -> Result<Json<Value>, ServerError> {
+    let req = body.map_or_default(|Json(r)| r);
+    if !req.dry_run {
+        if state.offline {
+            return Err(ServerError::BadRequest(
+                "live Linear export is unavailable while daemon is offline; use dry_run: true"
+                    .to_owned(),
+            ));
+        }
+        let has_key = std::env::var("LINEAR_API_KEY").is_ok_and(|k| !k.trim().is_empty());
+        if !has_key {
+            return Err(ServerError::BadRequest(
+                "LINEAR_API_KEY environment variable is not set; use dry_run: true for offline export"
+                    .to_owned(),
+            ));
+        }
+        return Err(ServerError::BadRequest(
+            "live Linear API sync is not enabled in this offline MVP build; use dry_run: true to export the Linear JSON backlog"
+                .to_owned(),
+        ));
+    }
+
+    let bundle = {
+        let guard = read_graph(&state)?;
+        guard.compile_product_spec()
+    };
+    let raw_json = DefaultTrackerExporter.export_linear_json(&bundle)?;
+    let linear_json: Value = serde_json::from_str(&raw_json)?;
+
+    Ok(Json(json!({
+        "dry_run": true,
+        "ticket_count": bundle.tickets.len(),
+        "linear_json": linear_json,
+    })))
+}
+
+fn generate_tracker_link_id() -> String {
+    let mut bytes = [0_u8; 8];
+    rand::rng().fill_bytes(&mut bytes);
+    let mut id = String::with_capacity(20);
+    id.push_str("trk_");
+    for b in bytes {
+        let _ = write!(id, "{b:02x}");
+    }
+    id
+}
+
+fn normalize_and_validate_tracker_fields(
+    ticket_key: &str,
+    title: &str,
+    url: Option<&str>,
+    layer: &str,
+) -> Result<(String, String, Option<String>, String), ServerError> {
+    let ticket_key = ticket_key.trim().to_owned();
+    let title = title.trim().to_owned();
+    if ticket_key.is_empty() {
+        return Err(ServerError::BadRequest(
+            "tracker link ticket_key cannot be empty".to_owned(),
+        ));
+    }
+    if title.is_empty() {
+        return Err(ServerError::BadRequest(
+            "tracker link title cannot be empty".to_owned(),
+        ));
+    }
+    let url = url
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let layer = layer.trim().to_owned();
+    Ok((ticket_key, title, url, layer))
 }
 
 pub async fn put_layout(
