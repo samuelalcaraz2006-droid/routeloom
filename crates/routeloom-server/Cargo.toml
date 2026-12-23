@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+publish = false
 description = "Hardened loopback HTTP/SSE daemon for RouteLoom (axum 0.8)."
 
 [lints]

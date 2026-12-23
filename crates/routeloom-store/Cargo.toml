@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+publish = false
 description = "Canonical TOML repository store, atomic writes, fs2 locking, and debounced watcher for RouteLoom."
 
 [lints]

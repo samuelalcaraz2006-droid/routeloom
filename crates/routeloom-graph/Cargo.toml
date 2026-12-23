@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+publish = false
 description = "In-memory semantic product graph, rev_hash cascade detection, diagnostics, blast radius, and tiered context packs for RouteLoom."
 
 [lints]

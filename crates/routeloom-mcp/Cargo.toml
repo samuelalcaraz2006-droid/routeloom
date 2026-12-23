@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+publish = false
 description = "JSON-RPC 2.0 stdio MCP server with loopback HTTP bridge and standalone fallback for RouteLoom."
 
 [lints]
