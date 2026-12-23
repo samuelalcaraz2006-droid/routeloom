@@ -4,6 +4,9 @@ members = [
     "crates/routeloom-model",
     "crates/routeloom-store",
     "crates/routeloom-graph",
+    "crates/routeloom-ports",
+    "crates/routeloom-scanner-nextjs",
+    "crates/routeloom-cli",
 ]
 
 [workspace.package]
@@ -11,7 +14,7 @@ version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/samuelalcaraz2006-droid/routeloom"
-rust-version = "1.80"
+rust-version = "1.98"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -26,11 +29,22 @@ missing_panics_doc = "allow"
 [workspace.dependencies]
 routeloom-model = { path = "crates/routeloom-model" }
 routeloom-store = { path = "crates/routeloom-store" }
+routeloom-graph = { path = "crates/routeloom-graph" }
+routeloom-ports = { path = "crates/routeloom-ports" }
+routeloom-scanner-nextjs = { path = "crates/routeloom-scanner-nextjs" }
 blake3 = "1"
 chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.6", features = ["derive"] }
 fs2 = "0.4"
+ignore = "0.4"
 notify = "8"
 notify-debouncer-mini = "0.6"
+oxc_allocator = "0.164"
+oxc_ast = "0.164"
+oxc_ast_visit = "0.164"
+oxc_parser = "0.164"
+oxc_resolver = "11"
+oxc_span = "0.164"
 petgraph = "0.7"
 schemars = { version = "0.8", features = ["chrono"] }
 serde = { version = "1", features = ["derive"] }

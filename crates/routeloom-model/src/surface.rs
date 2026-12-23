@@ -95,7 +95,9 @@ pub enum BindingOrigin {
 }
 
 /// Match confidence of a `CodeBinding`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema, TS,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum BindingConfidence {
     Exact,

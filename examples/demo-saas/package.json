@@ -1,0 +1,10 @@
+{
+  "name": "demo-saas",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Fictional Next.js App Router SaaS fixture for RouteLoom scanner and CLI tests.",
+  "dependencies": {
+    "next": "15.0.0",
+    "react": "19.0.0"
+  }
+}
