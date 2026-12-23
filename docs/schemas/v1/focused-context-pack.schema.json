@@ -1,0 +1,75 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "FocusedContextPack",
+  "description": "Level-2 focused context pack scoped around a target entity.",
+  "type": "object",
+  "required": [
+    "estimated_tokens",
+    "items",
+    "target_id",
+    "truncated_ids"
+  ],
+  "properties": {
+    "estimated_tokens": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ContextItem"
+      }
+    },
+    "target_id": {
+      "$ref": "#/definitions/EntityId"
+    },
+    "truncated_ids": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/EntityId"
+      }
+    }
+  },
+  "definitions": {
+    "ContextItem": {
+      "description": "Single item embedded inside a Level-2 focused context pack.",
+      "type": "object",
+      "required": [
+        "id",
+        "payload",
+        "priority",
+        "provenance",
+        "untrusted"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "payload": true,
+        "priority": {
+          "$ref": "#/definitions/ContextPriority"
+        },
+        "provenance": {
+          "type": "string"
+        },
+        "untrusted": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ContextPriority": {
+      "description": "Priority bucket used when assembling a focused N2 context pack.",
+      "type": "string",
+      "enum": [
+        "P1",
+        "P2",
+        "P3"
+      ]
+    },
+    "EntityId": {
+      "description": "Generic immutable identifier accepting any RouteLoom entity prefix.",
+      "type": "string"
+    }
+  }
+}

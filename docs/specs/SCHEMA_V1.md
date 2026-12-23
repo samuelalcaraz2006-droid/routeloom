@@ -88,7 +88,7 @@ Conformément à [`ADR-0002`](../adr/0002-single-source-decisions-with-cascade-i
 schema_version = 1
 
 [project]
-id = "proj_01j9example0000000000000000"
+id = "proj_01j9pr0j000000000000000001"
 name = "demo-saas"
 description = "SaaS de facturation fictif pour démonstration"
 default_locale = "fr"
@@ -141,7 +141,7 @@ rev_hash = "9e2b44c1"
 ### 4.3 `.routeloom/surfaces/surf_<ulid>.toml`
 
 ```toml
-id = "surf_01j9surf000000000000000001"
+id = "surf_01j9srf0000000000000000001"
 title = "Liste des devis"
 summary = "Vue principale permettant de filtrer, consulter et initier l'édition d'un devis."
 kind = "page"        # "page" | "drawer" | "modal" | "command" | "off_app"
@@ -165,7 +165,7 @@ error = "covered"        # error.tsx détecté
 unauthorized = "missing"
 
 [[edges]]
-target_id = "surf_01j9surf000000000000000002"
+target_id = "surf_01j9srf0000000000000000002"
 kind = "navigation"      # "navigation" | "data_impact" | "ergonomic_proposal"
 trigger = "Clic sur une ligne"
 from_state = "normal"
@@ -188,13 +188,13 @@ rev_hash = "31ac770e"
 ```toml
 # Géométrie visuelle du canvas (exclu du rev_hash : déplacer une carte ne déclenche aucun "À réconcilier").
 
-[nodes."surf_01j9surf000000000000000001"]
+[nodes."surf_01j9srf0000000000000000001"]
 x = 120.0
 y = 180.0
 collapsed = true
 group = "Quotes"
 
-[nodes."surf_01j9surf000000000000000002"]
+[nodes."surf_01j9srf0000000000000000002"]
 x = 520.0
 y = 180.0
 collapsed = false
@@ -204,7 +204,7 @@ group = "Quotes"
 ### 4.5 `.routeloom/local/proposals/prop_<ulid>.toml`
 
 ```toml
-id = "prop_01j9prop000000000000000001"
+id = "prop_01j9prp0000000000000000001"
 author = "mcp:agent-client"
 lens = "ergonomics" # "explorer" | "ergonomics" | "simulator" | "security"
 kind = "ghost_surface" # "finding" | "ghost_surface" | "decision_draft" | "edge_proposal" | "reconcile_suggestion"
@@ -214,7 +214,7 @@ state = "pending" # "pending" | "accepted" | "rejected"
 created_at = "2026-12-23T12:05:00Z"
 
 [target_ref]
-surface_id = "surf_01j9surf000000000000000001"
+surface_id = "surf_01j9srf0000000000000000001"
 # decision_id = "..."
 
 [patch]

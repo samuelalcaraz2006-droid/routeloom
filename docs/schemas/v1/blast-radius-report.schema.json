@@ -1,0 +1,59 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BlastRadiusReport",
+  "description": "Dry-run BFS impact report computed before modifying or superseding a Decision.",
+  "type": "object",
+  "required": [
+    "decision_id",
+    "impacted",
+    "total"
+  ],
+  "properties": {
+    "decision_id": {
+      "$ref": "#/definitions/DecisionId"
+    },
+    "impacted": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ImpactedNode"
+      }
+    },
+    "total": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    }
+  },
+  "definitions": {
+    "DecisionId": {
+      "description": "Immutable identifier for a Decision (`dec_<ulid>`).",
+      "type": "string"
+    },
+    "EntityId": {
+      "description": "Generic immutable identifier accepting any RouteLoom entity prefix.",
+      "type": "string"
+    },
+    "ImpactedNode": {
+      "description": "Node impacted by a simulated Decision change (*Blast Radius*).",
+      "type": "object",
+      "required": [
+        "depth",
+        "id",
+        "title"
+      ],
+      "properties": {
+        "depth": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "id": {
+          "$ref": "#/definitions/EntityId"
+        },
+        "title": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

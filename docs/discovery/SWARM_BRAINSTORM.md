@@ -1,7 +1,8 @@
-# RouteLoom — Synthèse du Brainstorm Multi-Spécialistes
+# RouteLoom — Synthèse du Brainstorm Multi-Spécialistes (Archive de cadrage)
 
-> **Statut** : Synthèse critique issue de 4 analyses spécialisées (*Produit & Innovation*, *UX & Ergonomie*, *Entreprise, Sécurité & Open Source*, *Architecture Systèmes Rust/TS*) suivies d'une revue croisée.  
-> **Règle de gouvernance** : Aucun fichier officiel ([`GLOSSARY.md`](../GLOSSARY.md), [`docs/BRAINSTORM.md`](./BRAINSTORM.md), [`docs/adr/`](./adr/)) n'a été modifié. Les propositions et légers amendements d'ADR identifiés ici sont soumis à validation explicite en [section 7](#7-arbitrages-clés-à-soumettre-à-lutilisateur).
+> **Archive** : Document de synthèse issu de la phase de découverte, conservé à titre historique. Les décisions normatives, schémas et spécifications vivent désormais dans [`docs/adr/`](../adr/) et [`docs/specs/`](../specs/).  
+> **Statut d'origine** : Synthèse critique issue de 4 analyses spécialisées (*Produit & Innovation*, *UX & Ergonomie*, *Entreprise, Sécurité & Open Source*, *Architecture Systèmes Rust/TS*) suivies d'une revue croisée.  
+> **Règle de gouvernance** : Aucun fichier officiel ([`GLOSSARY.md`](../../GLOSSARY.md), [`BRAINSTORM.md`](./BRAINSTORM.md), [`docs/adr/`](../adr/)) n'a été modifié lors de la rédaction initiale. Les propositions et légers amendements d'ADR identifiés ici sont soumis à validation explicite en [section 7](#7-arbitrages-clés-à-soumettre-à-lutilisateur).
 
 ---
 

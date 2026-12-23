@@ -1,6 +1,6 @@
 # RouteLoom — Feuille de Route (V0.1 → V1.0 & au-delà)
 
-> **Statut** : Plan de livraison officiel issu de la synthèse [`SWARM_BRAINSTORM.md`](./SWARM_BRAINSTORM.md) et des ADR [`0001` à `0014`](./adr/).  
+> **Statut** : Plan de livraison officiel issu de la synthèse [`discovery/SWARM_BRAINSTORM.md`](./discovery/SWARM_BRAINSTORM.md) et des ADR [`0001` à `0014`](./adr/).  
 > **Versionnement & Canaux** : SemVer 2.0.0 ([`ADR-0014`](./adr/0014-git-staging-semver-release-workflow.md))
 
 ---

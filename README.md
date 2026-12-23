@@ -49,8 +49,8 @@ Voir la [Feuille de route détaillée](./docs/ROADMAP.md) :
 - [GLOSSARY.md](./GLOSSARY.md) — Langage métier canonique du domaine RouteLoom
 - [docs/adr/](./docs/adr/) — Décisions d'architecture (`ADR-0001` à `ADR-0014`)
 - [docs/ROADMAP.md](./docs/ROADMAP.md) — Paliers de livraison et canaux de release
-- [docs/BRAINSTORM.md](./docs/BRAINSTORM.md) — Carnet de cadrage
-- [docs/SWARM_BRAINSTORM.md](./docs/SWARM_BRAINSTORM.md) — Synthèse critique multi-spécialistes
+- [docs/discovery/BRAINSTORM.md](./docs/discovery/BRAINSTORM.md) — Carnet de cadrage (archive)
+- [docs/discovery/SWARM_BRAINSTORM.md](./docs/discovery/SWARM_BRAINSTORM.md) — Synthèse critique multi-spécialistes (archive)
 - [SECURITY.md](./SECURITY.md) — Modèle de menaces et divulgation coordonnée
 - [CONTRIBUTING.md](./CONTRIBUTING.md) — Workflow collaboratif (`feat/* → staging → main`), DCO et SemVer
 - [OPEN_CORE_PLEDGE.md](./OPEN_CORE_PLEDGE.md) — Garantie Apache-2.0 du cœur

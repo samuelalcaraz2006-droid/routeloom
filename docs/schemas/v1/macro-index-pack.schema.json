@@ -1,0 +1,160 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "MacroIndexPack",
+  "description": "Level-1 ultra-light macro index pack (`<= 2 000` tokens target).",
+  "type": "object",
+  "required": [
+    "active_decisions",
+    "estimated_tokens",
+    "missing_ref_count",
+    "stale_count",
+    "surfaces"
+  ],
+  "properties": {
+    "active_decisions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/MacroDecisionEntry"
+      }
+    },
+    "estimated_tokens": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "missing_ref_count": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "stale_count": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "surfaces": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/MacroSurfaceEntry"
+      }
+    }
+  },
+  "definitions": {
+    "DecisionId": {
+      "description": "Immutable identifier for a Decision (`dec_<ulid>`).",
+      "type": "string"
+    },
+    "DecisionStatus": {
+      "description": "Lifecycle status of a Decision.",
+      "type": "string",
+      "enum": [
+        "active",
+        "superseded",
+        "deprecated"
+      ]
+    },
+    "Fidelity": {
+      "description": "Progressive fidelity level of a Surface.",
+      "type": "string",
+      "enum": [
+        "intention",
+        "wireframe",
+        "live_mockup",
+        "shipped"
+      ]
+    },
+    "MacroDecisionEntry": {
+      "description": "Entry for an active Decision in the N1 macro context pack.",
+      "type": "object",
+      "required": [
+        "code",
+        "id",
+        "stale",
+        "status",
+        "title"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/definitions/DecisionId"
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "status": {
+          "$ref": "#/definitions/DecisionStatus"
+        },
+        "title": {
+          "type": "string"
+        }
+      }
+    },
+    "MacroSurfaceEntry": {
+      "description": "Entry for a Surface in the N1 macro context pack.",
+      "type": "object",
+      "required": [
+        "fidelity",
+        "id",
+        "missing_states",
+        "stale",
+        "status",
+        "title"
+      ],
+      "properties": {
+        "fidelity": {
+          "$ref": "#/definitions/Fidelity"
+        },
+        "id": {
+          "$ref": "#/definitions/SurfaceId"
+        },
+        "missing_states": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SurfaceStateKey"
+          }
+        },
+        "route_pattern": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "status": {
+          "$ref": "#/definitions/SurfaceStatus"
+        },
+        "title": {
+          "type": "string"
+        }
+      }
+    },
+    "SurfaceId": {
+      "description": "Immutable identifier for a Surface (`surf_<ulid>`).",
+      "type": "string"
+    },
+    "SurfaceStateKey": {
+      "description": "Named sub-states owned by a Surface card.",
+      "type": "string",
+      "enum": [
+        "normal",
+        "empty",
+        "loading",
+        "error",
+        "unauthorized"
+      ]
+    },
+    "SurfaceStatus": {
+      "description": "Existence status of a Surface relative to the codebase.",
+      "type": "string",
+      "enum": [
+        "ghost",
+        "existing",
+        "deprecated"
+      ]
+    }
+  }
+}
