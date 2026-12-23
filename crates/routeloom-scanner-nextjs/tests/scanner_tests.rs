@@ -178,3 +178,72 @@ fn denies_sensitive_files_and_rejects_traversal_and_escaping_symlinks() {
         .iter()
         .any(|w| w.message.contains("escapes repository root")));
 }
+
+#[test]
+fn scans_monorepo_apps_web_with_local_tsconfig_alias() {
+    let repo = TempDir::new().expect("repo tempdir");
+    let web_dir = repo.path().join("apps/web");
+    fs::create_dir_all(web_dir.join("src/app/pricing")).expect("mkdir pricing");
+    fs::create_dir_all(web_dir.join("src/components")).expect("mkdir components");
+
+    fs::write(
+        web_dir.join("tsconfig.json"),
+        r#"{
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  }
+}"#,
+    )
+    .expect("write tsconfig");
+
+    fs::write(
+        web_dir.join("src/components/Nav.tsx"),
+        r#"import Link from "next/link";
+export function Nav() {
+  return <Link href="/pricing">Pricing</Link>;
+}
+"#,
+    )
+    .expect("write Nav");
+
+    fs::write(
+        web_dir.join("src/app/page.tsx"),
+        r#"import { Nav } from "@/components/Nav";
+export default function Home() {
+  return <Nav />;
+}
+"#,
+    )
+    .expect("write home page");
+
+    fs::write(
+        web_dir.join("src/app/pricing/page.tsx"),
+        "export default function Pricing() { return <div />; }\n",
+    )
+    .expect("write pricing page");
+
+    let result = NextjsScanner
+        .scan(repo.path(), &ScanOptions::default())
+        .expect("monorepo scan succeeds");
+
+    let routes: BTreeSet<&str> = result
+        .surfaces
+        .iter()
+        .map(|s| s.route_pattern.as_str())
+        .collect();
+    assert_eq!(routes.len(), 2);
+    assert!(routes.contains("/"));
+    assert!(routes.contains("/pricing"));
+
+    let home = result
+        .surfaces
+        .iter()
+        .find(|s| s.route_pattern == "/")
+        .expect("home surface");
+    assert!(
+        home.edges.iter().any(|e| e.target_route == "/pricing"),
+        "expected / -> /pricing edge resolved via apps/web/tsconfig.json alias"
+    );
+}

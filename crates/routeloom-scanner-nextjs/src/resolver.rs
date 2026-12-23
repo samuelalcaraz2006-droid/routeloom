@@ -17,19 +17,20 @@ impl ConfinedResolver {
     /// only when it resides inside the repository root and passes security checks.
     #[must_use]
     pub fn new(canonical_repo_root: PathBuf) -> Self {
-        let tsconfig_path = canonical_repo_root.join("tsconfig.json");
-        let tsconfig = if tsconfig_path.is_file() {
-            confine_existing_path(&canonical_repo_root, &tsconfig_path)
-                .ok()
-                .map(|config_file| {
-                    TsconfigDiscovery::Manual(TsconfigOptions {
-                        config_file,
-                        references: TsconfigReferences::Disabled,
-                    })
-                })
-        } else {
-            None
-        };
+        let root_copy = canonical_repo_root.clone();
+        Self::for_app_root(canonical_repo_root, &root_copy)
+    }
+
+    /// Builds a resolver confined to `canonical_repo_root`, walking upward from `app_root`
+    /// to `canonical_repo_root` (inclusive) to locate the nearest confined `tsconfig.json`.
+    #[must_use]
+    pub fn for_app_root(canonical_repo_root: PathBuf, app_root: &Path) -> Self {
+        let tsconfig = find_confined_tsconfig(&canonical_repo_root, app_root).map(|config_file| {
+            TsconfigDiscovery::Manual(TsconfigOptions {
+                config_file,
+                references: TsconfigReferences::Disabled,
+            })
+        });
 
         let options = ResolveOptions {
             extensions: vec![
@@ -66,5 +67,31 @@ impl ConfinedResolver {
             return None;
         }
         Some(confined)
+    }
+}
+
+fn find_confined_tsconfig(canonical_repo_root: &Path, app_root: &Path) -> Option<PathBuf> {
+    let mut current = if app_root.starts_with(canonical_repo_root) {
+        app_root.to_path_buf()
+    } else {
+        canonical_repo_root.to_path_buf()
+    };
+
+    loop {
+        if !current.starts_with(canonical_repo_root) {
+            return None;
+        }
+        let candidate = current.join("tsconfig.json");
+        if candidate.is_file() {
+            if let Ok(confined) = confine_existing_path(canonical_repo_root, &candidate) {
+                return Some(confined);
+            }
+        }
+        if current == canonical_repo_root {
+            return None;
+        }
+        if !current.pop() {
+            return None;
+        }
     }
 }

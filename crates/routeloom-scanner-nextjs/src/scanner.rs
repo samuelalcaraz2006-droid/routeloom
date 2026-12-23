@@ -71,7 +71,7 @@ impl ScannerPort for NextjsScanner {
             return Err(PortError::InvalidRoot(canonical_root));
         }
 
-        let resolver = ConfinedResolver::new(canonical_root.clone());
+        let mut resolvers: BTreeMap<PathBuf, ConfinedResolver> = BTreeMap::new();
         let mut tree = discover_conventions(&canonical_root, options);
         tree.pages
             .sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.1.cmp(&b.1)));
@@ -85,9 +85,12 @@ impl ScannerPort for NextjsScanner {
         let mut surfaces_by_route: BTreeMap<String, DiscoveredSurface> = BTreeMap::new();
 
         for (app_root, page_path, route_pattern) in &tree.pages {
+            let resolver = resolvers.entry(app_root.clone()).or_insert_with(|| {
+                ConfinedResolver::for_app_root(canonical_root.clone(), app_root)
+            });
             if let Some(surface) = analyze_page(
                 &canonical_root,
-                &resolver,
+                resolver,
                 options,
                 &tree,
                 &known_routes,
@@ -118,6 +121,7 @@ impl ScannerPort for NextjsScanner {
 
 fn discover_conventions(canonical_root: &Path, options: &ScanOptions) -> DiscoveredTree {
     let mut tree = DiscoveredTree::new();
+    let mut found_root = false;
 
     for app_root_rel in &options.app_roots {
         let app_root = match confine_relative_root(canonical_root, app_root_rel) {
@@ -134,10 +138,63 @@ fn discover_conventions(canonical_root: &Path, options: &ScanOptions) -> Discove
             }
         };
 
+        found_root = true;
         walk_app_root(canonical_root, &app_root, options, &mut tree);
     }
 
+    if !found_root {
+        for app_root in discover_monorepo_app_roots(canonical_root, options) {
+            walk_app_root(canonical_root, &app_root, options, &mut tree);
+        }
+    }
+
     tree
+}
+
+fn discover_monorepo_app_roots(canonical_root: &Path, options: &ScanOptions) -> Vec<PathBuf> {
+    let mut roots = BTreeSet::new();
+    for container_name in ["apps", "packages"] {
+        let container_path = canonical_root.join(container_name);
+        if !container_path.is_dir() {
+            continue;
+        }
+        let Ok(confined_container) = confine_existing_path(canonical_root, &container_path) else {
+            continue;
+        };
+        let Ok(entries) = fs::read_dir(&confined_container) else {
+            continue;
+        };
+        let mut children: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .collect();
+        children.sort();
+
+        for child in children {
+            let Some(name) = child.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name.starts_with('.') || options.exclude.iter().any(|ex| ex == name) {
+                continue;
+            }
+            if !child.is_dir() {
+                continue;
+            }
+            let Ok(confined_child) = confine_existing_path(canonical_root, &child) else {
+                continue;
+            };
+            for candidate in ["src/app", "app"] {
+                let app_dir = confined_child.join(candidate);
+                if app_dir.is_dir() {
+                    if let Ok(confined_app) = confine_existing_path(canonical_root, &app_dir) {
+                        roots.insert(confined_app);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    roots.into_iter().collect()
 }
 
 fn walk_app_root(

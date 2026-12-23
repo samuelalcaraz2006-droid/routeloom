@@ -1,4 +1,5 @@
-import { AlertTriangle, CheckCircle2, ClipboardCopy, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { AlertTriangle, CheckCircle2, ClipboardCopy, Link2, X } from "lucide-react";
 import type { StateCoverage, SurfaceStateKey } from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
 import { SURFACE_STATES } from "./SurfaceNode";
@@ -19,6 +20,32 @@ function coverageDotColor(coverage: StateCoverage): string {
   }
 }
 
+function InlineCodeText({ text }: { text: string }) {
+  const parts = text.split(/(`[^`]+`)/g);
+  return (
+    <>
+      {parts.map((part, idx): ReactNode => {
+        if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+          return (
+            <code
+              key={idx}
+              className="font-mono-code rounded-[5px] border px-1 py-0.5 text-[11px]"
+              style={{
+                backgroundColor: "var(--surface-s2)",
+                borderColor: "var(--outline-low)",
+                color: "var(--text-high)",
+              }}
+            >
+              {part.slice(1, -1)}
+            </code>
+          );
+        }
+        return <span key={idx}>{part}</span>;
+      })}
+    </>
+  );
+}
+
 export function InspectorDrawer() {
   const inspectorOpen = useStudioStore((s) => s.inspectorOpen);
   const selectedId = useStudioStore((s) => s.selectedId);
@@ -29,6 +56,8 @@ export function InspectorDrawer() {
   const updateSurface = useStudioStore((s) => s.updateSurface);
   const reconcileSurface = useStudioStore((s) => s.reconcileSurface);
   const copyContextPack = useStudioStore((s) => s.copyContextPack);
+
+  const [selectedDecisionId, setSelectedDecisionId] = useState("");
 
   if (!inspectorOpen || !selectedId) {
     return null;
@@ -50,6 +79,57 @@ export function InspectorDrawer() {
     await updateSurface({
       ...surface,
       states: { ...surface.states, [key]: value },
+    });
+  }
+
+  const linkedDecisions = surface
+    ? Object.entries(surface.validated_refs)
+        .map(([refId, rev]) => {
+          const dec = decisions.find((d) => d.id === refId);
+          return dec ? { decision: dec, validatedRev: rev } : null;
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null)
+    : [];
+
+  const availableDecisions = surface
+    ? decisions.filter(
+        (d) => d.status === "active" && !(d.id in surface.validated_refs),
+      )
+    : [];
+
+  const effectiveSelectedDecisionId = availableDecisions.some(
+    (d) => d.id === selectedDecisionId,
+  )
+    ? selectedDecisionId
+    : (availableDecisions[0]?.id ?? "");
+
+  async function handleLinkDecision() {
+    if (!surface || !effectiveSelectedDecisionId) {
+      return;
+    }
+    const target = availableDecisions.find((d) => d.id === effectiveSelectedDecisionId);
+    if (!target) {
+      return;
+    }
+    await updateSurface({
+      ...surface,
+      validated_refs: {
+        ...surface.validated_refs,
+        [target.id]: target.rev_hash,
+      },
+    });
+    setSelectedDecisionId("");
+  }
+
+  async function handleUnlinkDecision(decisionId: string) {
+    if (!surface) {
+      return;
+    }
+    const nextRefs = { ...surface.validated_refs };
+    delete nextRefs[decisionId];
+    await updateSurface({
+      ...surface,
+      validated_refs: nextRefs,
     });
   }
 
@@ -139,8 +219,11 @@ export function InspectorDrawer() {
                 >
                   Intention
                 </p>
-                <p className="text-pretty mt-1.5 leading-relaxed" style={{ color: "var(--text-med)" }}>
-                  {surface.summary}
+                <p
+                  className="text-pretty mt-1.5 leading-relaxed"
+                  style={{ color: "var(--text-med)" }}
+                >
+                  <InlineCodeText text={surface.summary} />
                 </p>
               </div>
             )}
@@ -193,6 +276,109 @@ export function InspectorDrawer() {
                   </div>
                 ))}
               </div>
+            </div>
+
+            <div>
+              <p
+                className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em]"
+                style={{ color: "var(--text-low)" }}
+              >
+                Décisions rattachées
+              </p>
+
+              {decisions.length === 0 ? (
+                <p
+                  className="text-pretty rounded-[10px] border px-3 py-2.5 text-[11px] leading-relaxed"
+                  style={{
+                    backgroundColor: "var(--surface-s1)",
+                    borderColor: "var(--outline-low)",
+                    color: "var(--text-med)",
+                  }}
+                >
+                  Aucune Décision enregistrée. Créez-en une dans l&apos;onglet Décisions pour
+                  ancrer cette Surface.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {linkedDecisions.length > 0 && (
+                    <ul className="space-y-1.5">
+                      {linkedDecisions.map(({ decision: dec, validatedRev }) => {
+                        const outdated =
+                          dec.status !== "active" || validatedRev !== dec.rev_hash;
+                        return (
+                          <li
+                            key={dec.id}
+                            className="flex items-center justify-between gap-2 rounded-[10px] border px-2.5 py-2"
+                            style={{
+                              backgroundColor: outdated
+                                ? "var(--warning-tint)"
+                                : "var(--surface-s1)",
+                              borderColor: outdated
+                                ? "var(--warning-border)"
+                                : "var(--outline-low)",
+                            }}
+                          >
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <Chip
+                                tone={outdated ? "warning" : "brand"}
+                                mono
+                                dot={outdated}
+                                className="px-1.5 py-0 text-[10px]"
+                              >
+                                {dec.code}
+                              </Chip>
+                              <span
+                                className="truncate font-medium"
+                                style={{ color: "var(--text-high)" }}
+                                title={dec.title}
+                              >
+                                {dec.title}
+                              </span>
+                            </div>
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => void handleUnlinkDecision(dec.id)}
+                              aria-label={`Délier ${dec.code}`}
+                              className="h-6 w-6 shrink-0 p-0"
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            </Button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+
+                  {availableDecisions.length > 0 && (
+                    <div className="flex items-center gap-1.5">
+                      <label htmlFor="link-decision-select" className="visually-hidden">
+                        Choisir une Décision à rattacher
+                      </label>
+                      <select
+                        id="link-decision-select"
+                        value={effectiveSelectedDecisionId}
+                        onChange={(e) => setSelectedDecisionId(e.target.value)}
+                        className="at-input min-w-0 flex-1 px-2 py-1.5 text-xs"
+                      >
+                        {availableDecisions.map((dec) => (
+                          <option key={dec.id} value={dec.id}>
+                            {dec.code} — {dec.title}
+                          </option>
+                        ))}
+                      </select>
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        onClick={() => void handleLinkDecision()}
+                      >
+                        <Link2 className="h-3 w-3" aria-hidden="true" />
+                        <span>Lier</span>
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </>
         )}

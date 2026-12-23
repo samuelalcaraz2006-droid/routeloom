@@ -336,6 +336,56 @@ async fn rest_crud_cycles_blast_radius_reconcile_layout_and_proposals() {
         macro_pack["surfaces"].as_array().expect("surfaces").len(),
         2
     );
+
+    // Supersede D1 -> D3, then reconcile S1 and confirm validated_refs migrates to D3.
+    let (status, _, sup_resp) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            &format!("/api/decisions/{}/supersede", d1.id),
+            Some(json!({
+                "code": "DEC-003",
+                "title": "Quotes Drawer v2",
+                "statement": "Use full-height slide-over drawer."
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let d3_id = sup_resp["replacement"]["id"].as_str().expect("d3 id");
+    let d3_rev = sup_resp["replacement"]["rev_hash"]
+        .as_str()
+        .expect("d3 rev");
+
+    let (_, _, stale_before) = send(
+        &router,
+        authed_req(Method::GET, "/api/check?scope=stale", None),
+    )
+    .await;
+    assert!(
+        !stale_before["items"].as_array().expect("items").is_empty(),
+        "expected S1 to be stale after D1 superseded"
+    );
+
+    let (status, _, reconciled) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            &format!("/api/surfaces/{}/reconcile", s1.id),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reconciled["validated_refs"][d3_id], d3_rev);
+    assert!(reconciled["validated_refs"].get(d1.id.as_str()).is_none());
+
+    let (_, _, stale_after) = send(
+        &router,
+        authed_req(Method::GET, "/api/check?scope=stale", None),
+    )
+    .await;
+    assert_eq!(stale_after["items"], json!([]));
 }
 
 #[tokio::test]
