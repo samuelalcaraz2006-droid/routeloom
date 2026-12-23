@@ -1645,7 +1645,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "routeloom-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "clap",
@@ -1666,7 +1666,7 @@ dependencies = [
 
 [[package]]
 name = "routeloom-graph"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "petgraph",
@@ -1680,7 +1680,7 @@ dependencies = [
 
 [[package]]
 name = "routeloom-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "http",
@@ -1701,7 +1701,7 @@ dependencies = [
 
 [[package]]
 name = "routeloom-model"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -1716,7 +1716,7 @@ dependencies = [
 
 [[package]]
 name = "routeloom-ports"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "routeloom-model",
  "serde",
@@ -1726,7 +1726,7 @@ dependencies = [
 
 [[package]]
 name = "routeloom-scanner-nextjs"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "ignore",
@@ -1744,7 +1744,7 @@ dependencies = [
 
 [[package]]
 name = "routeloom-scanner-sql"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ignore",
  "oxc_allocator",
@@ -1760,7 +1760,7 @@ dependencies = [
 
 [[package]]
 name = "routeloom-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "chacha20poly1305",
@@ -1789,7 +1789,7 @@ dependencies = [
 
 [[package]]
 name = "routeloom-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "fs2",

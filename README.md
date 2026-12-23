@@ -4,7 +4,7 @@
 
 RouteLoom relie vos **Décisions**, vos **Règles métier**, votre **Contrat Design System**, votre **Passe Sécurité Fonctionnelle** et vos **Surfaces vivantes** (React / Next.js) dans un canvas 2D calme et versionnable dans Git — tout en alimentant vos agents IA via des **Packs de contexte** ciblés et des **Propositions** maintenues en quarantaine humaine.
 
-> **Statut du projet** : **`v0.1.0`** (stable sur `main` ; développement V0.2 sur `staging`).  
+> **Statut du projet** : **`v0.2.0`** (stable sur `main` ; prochaines évolutions sur `staging`).  
 > **Licence** : [Apache-2.0](./LICENSE) · **Zéro télémétrie** · **Engagement anti-rug-pull** : [OPEN_CORE_PLEDGE.md](./OPEN_CORE_PLEDGE.md)
 
 ---
@@ -44,19 +44,26 @@ Voir la [Feuille de route détaillée](./docs/ROADMAP.md) :
 
 ---
 
-## Démarrage rapide (V0.1)
+## Démarrage rapide
 
 ```bash
 # Construire le Studio et vérifier tout le workspace
 make check
 
-# Initialiser et cartographier un dépôt Next.js App Router (ex. fixture demo-saas)
+# Initialiser et ingérer un dépôt Next.js + SQL/RLS (ex. fixture demo-saas)
 cargo run -p routeloom-cli -- --root examples/demo-saas init --name demo-saas
 cargo run -p routeloom-cli -- --root examples/demo-saas scan --apply
-cargo run -p routeloom-cli -- --root examples/demo-saas check
+cargo run -p routeloom-cli -- --root examples/demo-saas check --scope security --format sarif
+
+# Compiler SPEC.md / ROADMAP.md / backlog JSON Linear (travail restant uniquement)
+cargo run -p routeloom-cli -- --root examples/demo-saas compile --only-gaps --out-dir ./out
 
 # Lancer le Studio 2D + API loopback (127.0.0.1:4747)
 cargo run -p routeloom-cli -- --root examples/demo-saas dev
+
+# Émettre les packs agentiques compacts (ingestion & Page IA)
+cargo run -p routeloom-cli -- --root examples/demo-saas pack ingestion --json
+cargo run -p routeloom-cli -- --root examples/demo-saas pack page-ia <surface_id> --json
 
 # Brancher un agent IA en MCP (stdio JSON-RPC 2.0, pont live vers le daemon si actif)
 cargo run -p routeloom-cli -- --root examples/demo-saas mcp

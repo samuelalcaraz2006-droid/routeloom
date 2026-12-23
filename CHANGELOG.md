@@ -6,6 +6,17 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce pr
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
+Deuxième version **stable** (`main`, canal `stable`) de RouteLoom — regroupant le **MVP fonctionnel complet**, le **Moteur d'ingestion fidèle (4 lots)** et l'**Atelier Page IA (`P1 / P2 / P3`)**.
+
+### Summary
+
+- **Design, parcours & sécurité live** : Matrice des trous V1, Wireframe sémantique 10 blocs & split loopback, proxy d'authentification `*.localhost` chiffré AEAD (`ChaCha20Poly1305`) avec simulateur 4 états, Personas/Lentille Canvas, Scénarios d'usage & Walkthrough `W` pas-à-pas.
+- **Gouvernance métier & compilation produit** : Règles métier `RM-XXX`, Objets métier & matrice RLS, Passe Sécurité Fonctionnelle (`rls_ui_asymmetry`, `object_missing_rls`, `rule_unbound`, `stale_tracker_ticket`), export CI SARIF 2.1.0, compilateur `SPEC.md` / `ROADMAP.md` / backlog JSON Linear (`--only-gaps` par zone).
+- **Moteur d'ingestion fidèle (`routeloom-scanner-nextjs`, `routeloom-scanner-sql`)** : zones auto-détectées + masquage navigation globale (`navigation_chrome`), détection AST réelle des états & `middleware.ts`, parser SQL chronologique pur Rust avec support des boucles PL/pgSQL `DO $$ FOREACH`, extracteur de rôles TypeScript (`persona_draft`), API routes, Server Actions, surfaces `off-app/email` et Pack d'ingestion MCP (`≤ 3 000` tokens).
+- **Page IA & performance à grande échelle** : classement **`Pivot` / `Satellite` / `Technical`**, pré-composition **`P1 / P2 / P3`**, jauge **Budget Cognitif**, **Lentille Persona intra-wireframe**, **questions Grill-me** ciblées, Pack Page IA MCP (`read_page_ia_pack`), `UpdateWireframe` en quarantaine et pagination complète de l'UI Studio (`Règles`, `Specs`, `Diagnostics`, `Tickets`).
+
 ### Added
 
 - **Page IA & Organisateur d'information intra-page V0.7 (`routeloom-model`, `routeloom-graph`, `routeloom-mcp`, `routeloom-server`, `routeloom-cli`, `apps/studio`)** :
