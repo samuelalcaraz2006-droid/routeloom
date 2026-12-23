@@ -1,0 +1,16 @@
+[package]
+name = "routeloom-ports"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Framework-agnostic port traits and DTOs for RouteLoom adapters (ADR-0012)."
+
+[lints]
+workspace = true
+
+[dependencies]
+routeloom-model.workspace = true
+serde.workspace = true
+thiserror.workspace = true

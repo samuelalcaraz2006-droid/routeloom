@@ -1,0 +1,12 @@
+//! Framework-agnostic port traits and data transfer objects for RouteLoom (`ADR-0012`).
+
+pub mod error;
+pub mod reconcile;
+pub mod scanner;
+
+pub use error::PortError;
+pub use reconcile::{compute_scan_diff, ScanDiff, SurfaceUpdate};
+pub use scanner::{
+    DiscoveredEdge, DiscoveredSurface, ScanOptions, ScanResult, ScanWarning, ScannerCapabilities,
+    ScannerPort, DEFAULT_MAX_DEPTH, DEFAULT_MAX_FILE_BYTES,
+};
