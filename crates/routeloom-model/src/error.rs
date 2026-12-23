@@ -15,6 +15,12 @@ pub enum ModelError {
     #[error("off_app surface `{0}` must define a channel")]
     MissingOffAppChannel(String),
 
+    #[error("invalid persona: {0}")]
+    InvalidPersona(String),
+
+    #[error("invalid scenario: {0}")]
+    InvalidScenario(String),
+
     #[error("non-finite coordinate for canvas node `{0}`")]
     NonFiniteCoordinate(String),
 

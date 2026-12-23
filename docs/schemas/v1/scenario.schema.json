@@ -1,0 +1,127 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Scenario",
+  "description": "Usage Scenario connecting a Persona to an ordered sequence of Surface steps.\n\nScalar fields precede array/map tables so TOML serialization never triggers `ValueAfterTable`.",
+  "type": "object",
+  "required": [
+    "code",
+    "created_at",
+    "id",
+    "rev_hash",
+    "title",
+    "updated_at"
+  ],
+  "properties": {
+    "code": {
+      "type": "string"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "goal": {
+      "default": "",
+      "type": "string"
+    },
+    "id": {
+      "$ref": "#/definitions/ScenarioId"
+    },
+    "persona_id": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/PersonaId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "rev_hash": {
+      "$ref": "#/definitions/RevHash"
+    },
+    "steps": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ScenarioStep"
+      }
+    },
+    "title": {
+      "type": "string"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "validated_refs": {
+      "default": {},
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/RevHash"
+      }
+    }
+  },
+  "definitions": {
+    "PersonaId": {
+      "description": "Immutable identifier for a Persona (`pers_<ulid>`).",
+      "type": "string"
+    },
+    "RevHash": {
+      "description": "Short semantic revision hash: first 8 lowercase hex characters of `blake3`.",
+      "type": "string"
+    },
+    "ScenarioId": {
+      "description": "Immutable identifier for a Scenario (`scen_<ulid>`).",
+      "type": "string"
+    },
+    "ScenarioStep": {
+      "description": "Ordered step in a human-paced usage Scenario / Walkthrough.",
+      "type": "object",
+      "required": [
+        "action",
+        "surface_id"
+      ],
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "expected_outcome": {
+          "default": "",
+          "type": "string"
+        },
+        "friction_note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "default": "normal",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SurfaceStateKey"
+            }
+          ]
+        },
+        "surface_id": {
+          "$ref": "#/definitions/SurfaceId"
+        }
+      }
+    },
+    "SurfaceId": {
+      "description": "Immutable identifier for a Surface (`surf_<ulid>`).",
+      "type": "string"
+    },
+    "SurfaceStateKey": {
+      "description": "Named sub-states owned by a Surface card.",
+      "type": "string",
+      "enum": [
+        "normal",
+        "empty",
+        "loading",
+        "error",
+        "unauthorized"
+      ]
+    }
+  }
+}

@@ -1,9 +1,10 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use notify::{RecommendedWatcher, RecursiveMode};
-use notify_debouncer_mini::{new_debouncer, DebounceEventResult, Debouncer};
+use notify::event::ModifyKind;
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::error::StoreError;
 
@@ -11,11 +12,26 @@ use crate::error::StoreError;
 pub const DEFAULT_DEBOUNCE_MS: u64 = 120;
 
 /// Coarse event classification emitted by [`RepoWatcher`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum WatchKind {
     GraphChanged,
     LayoutChanged,
     ProposalChanged,
+}
+
+/// Returns `true` only for filesystem events that mutate content or tree structure.
+///
+/// Strictly ignores `EventKind::Access(_)` (`IN_OPEN`, `IN_ACCESS`, `IN_CLOSE_NOWRITE`),
+/// metadata-only updates, and `Other` events so reading `.toml` files during snapshot reload
+/// can never trigger an infinite watcher/SSE feedback loop.
+#[must_use]
+pub const fn is_mutating_event(kind: &EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::Create(_)
+            | EventKind::Remove(_)
+            | EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Name(_) | ModifyKind::Any)
+    )
 }
 
 /// Pure classifier mapping a filesystem event path to a [`WatchKind`].
@@ -59,6 +75,8 @@ pub fn classify_watch_path(repo_root: &Path, path: &Path) -> Option<WatchKind> {
     } else if inner == "manifest.toml"
         || inner.starts_with("decisions/")
         || inner.starts_with("surfaces/")
+        || inner.starts_with("personas/")
+        || inner.starts_with("scenarios/")
     {
         Some(WatchKind::GraphChanged)
     } else {
@@ -68,7 +86,7 @@ pub fn classify_watch_path(repo_root: &Path, path: &Path) -> Option<WatchKind> {
 
 /// Debounced watcher observing `<repo_root>/.routeloom/`.
 pub struct RepoWatcher {
-    _debouncer: Debouncer<RecommendedWatcher>,
+    _watcher: RecommendedWatcher,
 }
 
 impl RepoWatcher {
@@ -79,33 +97,55 @@ impl RepoWatcher {
     ) -> Result<(Self, mpsc::Receiver<WatchKind>), StoreError> {
         let routeloom_dir = repo_root.join(".routeloom");
         let root_owned = repo_root.to_path_buf();
-        let (tx, rx) = mpsc::channel();
+        let (raw_tx, raw_rx) = mpsc::channel::<WatchKind>();
+        let (out_tx, out_rx) = mpsc::channel::<WatchKind>();
 
-        let mut debouncer = new_debouncer(
-            Duration::from_millis(debounce_ms),
-            move |result: DebounceEventResult| {
-                let Ok(events) = result else {
-                    return;
-                };
-                for event in events {
-                    if let Some(kind) = classify_watch_path(&root_owned, &event.path) {
-                        let _ = tx.send(kind);
-                    }
+        let mut watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
+            let Ok(event) = result else {
+                return;
+            };
+            if !is_mutating_event(&event.kind) {
+                return;
+            }
+            for path in &event.paths {
+                if let Some(kind) = classify_watch_path(&root_owned, path) {
+                    let _ = raw_tx.send(kind);
                 }
-            },
-        )
+            }
+        })
         .map_err(|err| StoreError::Watch(err.to_string()))?;
 
-        debouncer
-            .watcher()
+        watcher
             .watch(&routeloom_dir, RecursiveMode::Recursive)
             .map_err(|err| StoreError::Watch(err.to_string()))?;
 
-        Ok((
-            Self {
-                _debouncer: debouncer,
-            },
-            rx,
-        ))
+        let window = Duration::from_millis(debounce_ms.max(1));
+        std::thread::spawn(move || {
+            while let Ok(first) = raw_rx.recv() {
+                let mut pending = BTreeSet::new();
+                pending.insert(first);
+                let deadline = Instant::now() + window;
+                loop {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    match raw_rx.recv_timeout(remaining) {
+                        Ok(kind) => {
+                            pending.insert(kind);
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => break,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    }
+                }
+                for kind in pending {
+                    if out_tx.send(kind).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+
+        Ok((Self { _watcher: watcher }, out_rx))
     }
 }

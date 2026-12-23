@@ -7,6 +7,8 @@ export function TopBar() {
   const setActiveTab = useStudioStore((s) => s.setActiveTab);
   const surfaces = useStudioStore((s) => s.surfaces);
   const decisions = useStudioStore((s) => s.decisions);
+  const scenarios = useStudioStore((s) => s.scenarios);
+  const diagnostics = useStudioStore((s) => s.diagnostics);
   const proposals = useStudioStore((s) => s.proposals);
   const proposalsOpen = useStudioStore((s) => s.proposalsOpen);
   const setProposalsOpen = useStudioStore((s) => s.setProposalsOpen);
@@ -15,6 +17,9 @@ export function TopBar() {
   const selectedId = useStudioStore((s) => s.selectedId);
 
   const pendingCount = proposals.filter((p) => p.state === "pending").length;
+  const scenarioWarningCount =
+    diagnostics?.items.filter((i) => i.code.startsWith("scenario_") && i.severity === "warning")
+      .length ?? 0;
   const missingCount = surfaces.reduce((acc, s) => {
     const states = s.states;
     return (
@@ -121,6 +126,28 @@ export function TopBar() {
             className="at-switcher-item"
           >
             <span>Wireframe</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("scenarios")}
+            aria-pressed={activeTab === "scenarios"}
+            className="at-switcher-item"
+          >
+            <span>Parcours</span>
+            <span
+              className="tabular-nums font-mono-code rounded-[5px] px-1.5 py-0.5 text-[10px] leading-none"
+              style={{
+                backgroundColor:
+                  scenarioWarningCount > 0
+                    ? "var(--warning-tint)"
+                    : activeTab === "scenarios"
+                      ? "var(--surface-s2)"
+                      : "transparent",
+                color: scenarioWarningCount > 0 ? "var(--warning-text)" : "var(--text-med)",
+              }}
+            >
+              {scenarios.length}
+            </span>
           </button>
         </nav>
       </div>

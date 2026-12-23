@@ -3,10 +3,12 @@ use std::collections::BTreeMap;
 use chrono::{TimeZone, Utc};
 use routeloom_model::{
     all_json_schemas, BindingConfidence, BindingOrigin, CanvasLayout, CanvasNodeLayout,
-    CodeBinding, Decision, DecisionId, DecisionStatus, EdgeKind, EntityId, Fidelity, Manifest,
-    OffAppChannel, Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState,
-    ProposalTargetRef, RelativePath, RevHash, StateCoverage, Surface, SurfaceArchetype,
+    CodeBinding, Decision, DecisionId, DecisionStatus, EdgeKind, EntityId, ErrorCost, Fidelity,
+    Manifest, OffAppChannel, Persona, PersonaAccessLevel, PersonaId, Proposal, ProposalId,
+    ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef, RelativePath,
+    RevHash, Scenario, ScenarioId, ScenarioStep, StateCoverage, Surface, SurfaceArchetype,
     SurfaceEdge, SurfaceId, SurfaceKind, SurfaceStateKey, SurfaceStates, SurfaceStatus,
+    TechComfort, UsageFrequency,
 };
 
 fn sample_decision() -> Decision {
@@ -223,9 +225,104 @@ fn toml_roundtrip_is_deterministic_for_all_core_documents() {
 #[test]
 fn generates_all_json_schemas() {
     let schemas = all_json_schemas();
-    assert_eq!(schemas.len(), 10);
+    assert_eq!(schemas.len(), 12);
     for (name, schema) in schemas {
         let json = serde_json::to_string(&schema).unwrap();
         assert!(!json.is_empty(), "empty schema for {name}");
     }
+}
+
+#[test]
+fn persona_and_scenario_ids_validate_hash_and_toml_roundtrip() {
+    let pers_id = PersonaId::generate();
+    assert!(pers_id.as_str().starts_with("pers_"));
+    let pers_entity = EntityId::from(pers_id.clone());
+    assert_eq!(pers_entity.prefix(), "pers");
+
+    let scen_id = ScenarioId::generate();
+    assert!(scen_id.as_str().starts_with("scen_"));
+    let scen_entity = EntityId::from(scen_id.clone());
+    assert_eq!(scen_entity.prefix(), "scen");
+
+    let surf_a = SurfaceId::generate();
+    let surf_b = SurfaceId::generate();
+
+    let mut persona = Persona {
+        id: pers_id.clone(),
+        name: " Invité ".to_owned(),
+        role: " guest ".to_owned(),
+        plan: " free ".to_owned(),
+        context: "Découvre l'outil sans compte".to_owned(),
+        frequency: UsageFrequency::Occasional,
+        tech_comfort: TechComfort::Low,
+        error_cost: ErrorCost::Medium,
+        created_at: Utc.with_ymd_and_hms(2026, 12, 23, 12, 0, 0).unwrap(),
+        updated_at: Utc.with_ymd_and_hms(2026, 12, 23, 12, 0, 0).unwrap(),
+        rev_hash: RevHash::try_from("00000000".to_owned()).unwrap(),
+        surface_access: std::collections::BTreeMap::from([(
+            surf_b.clone(),
+            PersonaAccessLevel::Blocked,
+        )]),
+        validated_refs: std::collections::BTreeMap::new(),
+    };
+    persona.normalize();
+    assert_eq!(persona.name, "Invité");
+    persona.refresh_rev_hash().unwrap();
+    persona.validate().unwrap();
+    assert_eq!(persona.access_for(&surf_a), PersonaAccessLevel::Allowed);
+    assert_eq!(persona.access_for(&surf_b), PersonaAccessLevel::Blocked);
+
+    let pers_toml = toml::to_string_pretty(&persona).unwrap();
+    let pers_parsed: Persona = toml::from_str(&pers_toml).unwrap();
+    assert_eq!(persona, pers_parsed);
+
+    let mut empty_name = persona.clone();
+    empty_name.name = "   ".to_owned();
+    assert!(empty_name.validate().is_err());
+
+    let mut scen = Scenario {
+        id: scen_id,
+        code: " SC-001 ".to_owned(),
+        title: " Créer un devis ".to_owned(),
+        goal: "Envoyer un devis rapidement".to_owned(),
+        persona_id: Some(pers_id),
+        created_at: Utc.with_ymd_and_hms(2026, 12, 23, 12, 0, 0).unwrap(),
+        updated_at: Utc.with_ymd_and_hms(2026, 12, 23, 12, 0, 0).unwrap(),
+        rev_hash: RevHash::try_from("00000000".to_owned()).unwrap(),
+        steps: vec![
+            ScenarioStep {
+                surface_id: surf_a.clone(),
+                state: SurfaceStateKey::Normal,
+                action: "Ouvrir le tableau de bord".to_owned(),
+                expected_outcome: "Accéder à la liste des devis".to_owned(),
+                friction_note: Some("  ".to_owned()),
+            },
+            ScenarioStep {
+                surface_id: surf_b.clone(),
+                state: SurfaceStateKey::Empty,
+                action: "Cliquer sur Nouveau devis".to_owned(),
+                expected_outcome: "Voir l'état vide guidé".to_owned(),
+                friction_note: Some("CTA peu visible".to_owned()),
+            },
+        ],
+        validated_refs: std::collections::BTreeMap::new(),
+    };
+    scen.normalize();
+    assert_eq!(scen.code, "SC-001");
+    assert!(scen.steps[0].friction_note.is_none());
+    scen.refresh_rev_hash().unwrap();
+    scen.validate().unwrap();
+
+    // Reordering steps changes semantic rev_hash.
+    let mut reordered = scen.clone();
+    reordered.steps.reverse();
+    assert_ne!(scen.rev_hash, reordered.compute_semantic_hash().unwrap());
+
+    let scen_toml = toml::to_string_pretty(&scen).unwrap();
+    let scen_parsed: Scenario = toml::from_str(&scen_toml).unwrap();
+    assert_eq!(scen, scen_parsed);
+
+    let mut empty_code = scen.clone();
+    empty_code.code = String::new();
+    assert!(empty_code.validate().is_err());
 }

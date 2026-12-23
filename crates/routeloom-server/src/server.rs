@@ -98,6 +98,22 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/surfaces/{id}/reconcile",
             post(routes::post_reconcile_surface),
         )
+        .route(
+            "/personas",
+            get(routes::list_personas).post(routes::create_persona),
+        )
+        .route(
+            "/personas/{id}",
+            put(routes::update_persona).delete(routes::delete_persona),
+        )
+        .route(
+            "/scenarios",
+            get(routes::list_scenarios).post(routes::create_scenario),
+        )
+        .route(
+            "/scenarios/{id}",
+            put(routes::update_scenario).delete(routes::delete_scenario),
+        )
         .route("/layout", put(routes::put_layout))
         .route(
             "/proposals",

@@ -3,4 +3,4 @@
 /**
  * Stable machine-readable diagnostic codes.
  */
-export type DiagnosticCode = "missing_ref" | "decision_cycle" | "duplicate_code" | "stale_element" | "dead_end_surface" | "orphan_surface" | "missing_state";
+export type DiagnosticCode = "missing_ref" | "decision_cycle" | "duplicate_code" | "stale_element" | "dead_end_surface" | "orphan_surface" | "missing_state" | "scenario_empty" | "scenario_blocked_step" | "scenario_missing_step_state" | "scenario_broken_transition";

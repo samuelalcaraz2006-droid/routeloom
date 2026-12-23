@@ -5,16 +5,20 @@ import type {
   DaemonEvent,
   Decision,
   DiagnosticReport,
+  Persona,
+  Scenario,
   StaleStatus,
   Surface,
 } from "../generated";
 import { api, type ProposalListItem, type ScanResponse, type SupersedePayload } from "../api/client";
 
-export type ActiveTab = "canvas" | "decisions" | "matrix" | "wireframe";
+export type ActiveTab = "canvas" | "decisions" | "matrix" | "wireframe" | "scenarios";
 
 export interface StudioState {
   decisions: Decision[];
   surfaces: Surface[];
+  personas: Persona[];
+  scenarios: Scenario[];
   statuses: Record<string, StaleStatus>;
   missingRefs: string[];
   layout: CanvasLayout;
@@ -26,6 +30,9 @@ export interface StudioState {
   proposalsOpen: boolean;
   commandPaletteOpen: boolean;
   blastRadius: BlastRadiusReport | null;
+  activePersonaId: string | null;
+  walkthroughScenarioId: string | null;
+  walkthroughStepIndex: number;
   expandedSurfaceIds: Record<string, boolean>;
   lastScanResult: ScanResponse | null;
   toast: string | null;
@@ -42,6 +49,11 @@ export interface StudioState {
   setInspectorOpen: (open: boolean) => void;
   setProposalsOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
+  setActivePersonaId: (id: string | null) => void;
+  startWalkthrough: (scenarioId: string) => void;
+  stepWalkthrough: (delta: -1 | 1) => void;
+  setWalkthroughStepIndex: (index: number) => void;
+  stopWalkthrough: () => void;
   toggleSurfaceExpanded: (id: string) => void;
   setToast: (message: string | null) => void;
 
@@ -50,6 +62,12 @@ export interface StudioState {
   createSurface: (surface: Surface) => Promise<Surface>;
   updateSurface: (surface: Surface) => Promise<Surface>;
   reconcileSurface: (id: string) => Promise<void>;
+  createPersona: (persona: Persona) => Promise<Persona>;
+  updatePersona: (persona: Persona) => Promise<Persona>;
+  deletePersona: (id: string) => Promise<void>;
+  createScenario: (scenario: Scenario) => Promise<Scenario>;
+  updateScenario: (scenario: Scenario) => Promise<Scenario>;
+  deleteScenario: (id: string) => Promise<void>;
   createDecision: (decision: Decision) => Promise<Decision>;
   updateDecision: (decision: Decision) => Promise<Decision>;
   simulateBlastRadius: (decisionId: string) => Promise<void>;
@@ -63,7 +81,7 @@ export interface StudioState {
 
 const CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz";
 
-export function generateUlidId(prefix: "dec" | "surf" | "prop"): string {
+export function generateUlidId(prefix: "dec" | "surf" | "prop" | "pers" | "scen"): string {
   // First char 0..7 keeps the 128-bit ULID valid.
   let out = "01j9";
   const bytes = new Uint8Array(22);
@@ -83,6 +101,8 @@ export function generateUlidId(prefix: "dec" | "surf" | "prop"): string {
 export const useStudioStore = create<StudioState>((set, get) => ({
   decisions: [],
   surfaces: [],
+  personas: [],
+  scenarios: [],
   statuses: {},
   missingRefs: [],
   layout: { nodes: {} },
@@ -94,6 +114,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   proposalsOpen: false,
   commandPaletteOpen: false,
   blastRadius: null,
+  activePersonaId: null,
+  walkthroughScenarioId: null,
+  walkthroughStepIndex: 0,
   expandedSurfaceIds: {},
   lastScanResult: null,
   toast: null,
@@ -115,6 +138,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       set({
         decisions: graph.decisions,
         surfaces: graph.surfaces,
+        personas: graph.personas ?? [],
+        scenarios: graph.scenarios ?? [],
         statuses,
         missingRefs: graph.missing_refs,
         layout: graph.layout,
@@ -143,10 +168,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       set({
         decisions: graph.decisions,
         surfaces: graph.surfaces,
+        personas: graph.personas ?? [],
+        scenarios: graph.scenarios ?? [],
         statuses,
         missingRefs: graph.missing_refs,
         layout: graph.layout,
         diagnostics,
+        error: null,
       });
     } catch (err) {
       set({ error: err instanceof Error ? err.message : "Erreur de synchronisation" });
@@ -181,6 +209,54 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),
   setProposalsOpen: (proposalsOpen) => set({ proposalsOpen }),
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+  setActivePersonaId: (activePersonaId) => set({ activePersonaId }),
+  startWalkthrough: (scenarioId) => {
+    const scenario = get().scenarios.find((s) => s.id === scenarioId);
+    if (!scenario) {
+      return;
+    }
+    if (scenario.steps.length === 0) {
+      set({
+        toast: `Le scénario ${scenario.code} n'a pas encore d'étapes.`,
+        activeTab: "scenarios",
+      });
+      return;
+    }
+    set((state) => ({
+      activeTab: "canvas",
+      inspectorOpen: false,
+      walkthroughScenarioId: scenarioId,
+      walkthroughStepIndex: 0,
+      activePersonaId: scenario.persona_id ?? state.activePersonaId,
+      toast: `Walkthrough ${scenario.code} démarré (← / → pour avancer, Échap pour quitter).`,
+    }));
+  },
+  stepWalkthrough: (delta) =>
+    set((state) => {
+      if (!state.walkthroughScenarioId) {
+        return state;
+      }
+      const scenario = state.scenarios.find((s) => s.id === state.walkthroughScenarioId);
+      if (!scenario || scenario.steps.length === 0) {
+        return { walkthroughScenarioId: null, walkthroughStepIndex: 0 };
+      }
+      const next = Math.max(
+        0,
+        Math.min(scenario.steps.length - 1, state.walkthroughStepIndex + delta),
+      );
+      return { walkthroughStepIndex: next };
+    }),
+  setWalkthroughStepIndex: (index) =>
+    set((state) => {
+      const scenario = state.scenarios.find((s) => s.id === state.walkthroughScenarioId);
+      if (!scenario || scenario.steps.length === 0) {
+        return { walkthroughStepIndex: 0 };
+      }
+      return {
+        walkthroughStepIndex: Math.max(0, Math.min(scenario.steps.length - 1, index)),
+      };
+    }),
+  stopWalkthrough: () => set({ walkthroughScenarioId: null, walkthroughStepIndex: 0 }),
   toggleSurfaceExpanded: (id) =>
     set((state) => ({
       expandedSurfaceIds: {
@@ -244,6 +320,52 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const saved = await api.reconcileSurface(id);
     await get().refreshGraph();
     set({ toast: `Surface « ${saved.title} » réconciliée.` });
+  },
+
+  createPersona: async (persona) => {
+    const saved = await api.createPersona(persona);
+    await get().refreshGraph();
+    set({ toast: `Persona « ${saved.name} » créé.` });
+    return saved;
+  },
+
+  updatePersona: async (persona) => {
+    const saved = await api.updatePersona(persona);
+    await get().refreshGraph();
+    set({ toast: `Persona « ${saved.name} » enregistré.` });
+    return saved;
+  },
+
+  deletePersona: async (id) => {
+    await api.deletePersona(id);
+    if (get().activePersonaId === id) {
+      set({ activePersonaId: null });
+    }
+    await get().refreshGraph();
+    set({ toast: "Persona supprimé." });
+  },
+
+  createScenario: async (scenario) => {
+    const saved = await api.createScenario(scenario);
+    await get().refreshGraph();
+    set({ toast: `Scénario ${saved.code} créé.` });
+    return saved;
+  },
+
+  updateScenario: async (scenario) => {
+    const saved = await api.updateScenario(scenario);
+    await get().refreshGraph();
+    set({ toast: `Scénario ${saved.code} enregistré.` });
+    return saved;
+  },
+
+  deleteScenario: async (id) => {
+    await api.deleteScenario(id);
+    if (get().walkthroughScenarioId === id) {
+      set({ walkthroughScenarioId: null, walkthroughStepIndex: 0 });
+    }
+    await get().refreshGraph();
+    set({ toast: "Scénario supprimé." });
   },
 
   createDecision: async (decision) => {

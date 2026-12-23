@@ -9,9 +9,10 @@ use axum::Json;
 use chrono::Utc;
 use routeloom_graph::{DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET};
 use routeloom_model::{
-    CanvasLayout, DaemonEvent, Decision, DecisionId, DecisionStatus, EntityId, Fidelity, Proposal,
-    ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
-    RevHash, Surface, SurfaceId, SurfaceKind, SurfaceStatus, SCHEMA_VERSION,
+    CanvasLayout, DaemonEvent, Decision, DecisionId, DecisionStatus, EntityId, Fidelity, Persona,
+    PersonaId, Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState,
+    ProposalTargetRef, RevHash, Scenario, ScenarioId, Surface, SurfaceId, SurfaceKind,
+    SurfaceStatus, SCHEMA_VERSION,
 };
 use routeloom_ports::{compute_scan_diff, ScanOptions, ScannerPort};
 use routeloom_scanner_nextjs::NextjsScanner;
@@ -94,12 +95,16 @@ pub async fn get_graph(State(state): State<Arc<AppState>>) -> Result<Json<Value>
     let guard = read_graph(&state)?;
     let decisions: Vec<&Decision> = guard.decisions().values().collect();
     let surfaces: Vec<&Surface> = guard.surfaces().values().collect();
+    let personas: Vec<&Persona> = guard.personas().values().collect();
+    let scenarios: Vec<&Scenario> = guard.scenarios().values().collect();
     let statuses = guard.entity_status_summaries();
     let missing_refs: Vec<&EntityId> = guard.missing_refs().iter().collect();
 
     Ok(Json(json!({
         "decisions": decisions,
         "surfaces": surfaces,
+        "personas": personas,
+        "scenarios": scenarios,
         "statuses": statuses,
         "missing_refs": missing_refs,
         "layout": guard.layout(),
@@ -354,6 +359,106 @@ pub async fn post_reconcile_surface(
     state.reload_graph()?;
     state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
     Ok(Json(surface))
+}
+
+pub async fn list_personas(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<Persona>>, ServerError> {
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.personas().values().cloned().collect()))
+}
+
+pub async fn create_persona(
+    State(state): State<Arc<AppState>>,
+    Json(mut persona): Json<Persona>,
+) -> Result<Json<Persona>, ServerError> {
+    state.store.save_persona(&mut persona)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(persona))
+}
+
+pub async fn update_persona(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+    Json(mut persona): Json<Persona>,
+) -> Result<Json<Persona>, ServerError> {
+    let id: PersonaId = id_raw.parse()?;
+    if persona.id != id {
+        return Err(ServerError::BadRequest(format!(
+            "body persona id `{}` does not match path id `{id}`",
+            persona.id
+        )));
+    }
+    persona.updated_at = Utc::now();
+    state.store.save_persona(&mut persona)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(persona))
+}
+
+pub async fn delete_persona(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+) -> Result<Json<Value>, ServerError> {
+    let id: PersonaId = id_raw.parse()?;
+    let deleted = state.store.delete_persona(&id)?;
+    if !deleted {
+        return Err(ServerError::NotFound(format!("persona `{id}` not found")));
+    }
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(json!({ "deleted": id })))
+}
+
+pub async fn list_scenarios(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<Scenario>>, ServerError> {
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.scenarios().values().cloned().collect()))
+}
+
+pub async fn create_scenario(
+    State(state): State<Arc<AppState>>,
+    Json(mut scenario): Json<Scenario>,
+) -> Result<Json<Scenario>, ServerError> {
+    state.store.save_scenario(&mut scenario)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(scenario))
+}
+
+pub async fn update_scenario(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+    Json(mut scenario): Json<Scenario>,
+) -> Result<Json<Scenario>, ServerError> {
+    let id: ScenarioId = id_raw.parse()?;
+    if scenario.id != id {
+        return Err(ServerError::BadRequest(format!(
+            "body scenario id `{}` does not match path id `{id}`",
+            scenario.id
+        )));
+    }
+    scenario.updated_at = Utc::now();
+    state.store.save_scenario(&mut scenario)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(scenario))
+}
+
+pub async fn delete_scenario(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+) -> Result<Json<Value>, ServerError> {
+    let id: ScenarioId = id_raw.parse()?;
+    let deleted = state.store.delete_scenario(&id)?;
+    if !deleted {
+        return Err(ServerError::NotFound(format!("scenario `{id}` not found")));
+    }
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(json!({ "deleted": id })))
 }
 
 pub async fn put_layout(

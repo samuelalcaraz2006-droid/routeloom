@@ -27,6 +27,20 @@
       "format": "uint",
       "minimum": 0.0
     },
+    "personas": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/MacroPersonaEntry"
+      }
+    },
+    "scenarios": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/MacroScenarioEntry"
+      }
+    },
     "stale_count": {
       "type": "integer",
       "format": "uint",
@@ -91,6 +105,70 @@
         }
       }
     },
+    "MacroPersonaEntry": {
+      "description": "Entry for a Persona in the N1 macro context pack.",
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "plan",
+        "role"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/PersonaId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        }
+      }
+    },
+    "MacroScenarioEntry": {
+      "description": "Entry for a usage Scenario in the N1 macro context pack.",
+      "type": "object",
+      "required": [
+        "code",
+        "id",
+        "stale",
+        "step_count",
+        "title"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/definitions/ScenarioId"
+        },
+        "persona_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PersonaId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "step_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "title": {
+          "type": "string"
+        }
+      }
+    },
     "MacroSurfaceEntry": {
       "description": "Entry for a Surface in the N1 macro context pack.",
       "type": "object",
@@ -131,6 +209,14 @@
           "type": "string"
         }
       }
+    },
+    "PersonaId": {
+      "description": "Immutable identifier for a Persona (`pers_<ulid>`).",
+      "type": "string"
+    },
+    "ScenarioId": {
+      "description": "Immutable identifier for a Scenario (`scen_<ulid>`).",
+      "type": "string"
     },
     "SurfaceId": {
       "description": "Immutable identifier for a Surface (`surf_<ulid>`).",

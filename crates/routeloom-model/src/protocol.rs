@@ -4,7 +4,7 @@ use ts_rs::TS;
 
 use crate::decision::DecisionStatus;
 use crate::hash::StaleStatus;
-use crate::ids::{DecisionId, EntityId, ProposalId, SurfaceId};
+use crate::ids::{DecisionId, EntityId, PersonaId, ProposalId, ScenarioId, SurfaceId};
 use crate::surface::{Fidelity, SurfaceStateKey, SurfaceStatus};
 
 /// Entry for a Surface in the N1 macro context pack.
@@ -31,11 +31,37 @@ pub struct MacroDecisionEntry {
     pub stale: bool,
 }
 
+/// Entry for a Persona in the N1 macro context pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct MacroPersonaEntry {
+    pub id: PersonaId,
+    pub name: String,
+    pub role: String,
+    pub plan: String,
+}
+
+/// Entry for a usage Scenario in the N1 macro context pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct MacroScenarioEntry {
+    pub id: ScenarioId,
+    pub code: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub persona_id: Option<PersonaId>,
+    pub step_count: usize,
+    pub stale: bool,
+}
+
 /// Level-1 ultra-light macro index pack (`<= 2 000` tokens target).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct MacroIndexPack {
     pub surfaces: Vec<MacroSurfaceEntry>,
     pub active_decisions: Vec<MacroDecisionEntry>,
+    #[serde(default)]
+    pub personas: Vec<MacroPersonaEntry>,
+    #[serde(default)]
+    pub scenarios: Vec<MacroScenarioEntry>,
     pub stale_count: usize,
     pub missing_ref_count: usize,
     pub estimated_tokens: usize,
@@ -106,6 +132,10 @@ pub enum DiagnosticCode {
     DeadEndSurface,
     OrphanSurface,
     MissingState,
+    ScenarioEmpty,
+    ScenarioBlockedStep,
+    ScenarioMissingStepState,
+    ScenarioBrokenTransition,
 }
 
 /// Single diagnostic entry emitted by `routeloom check` or MCP `read_diagnostics`.
