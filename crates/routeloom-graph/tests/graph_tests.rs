@@ -2001,3 +2001,97 @@ fn intra_page_wireframe_diagnostics_flag_overload_unrepresented_rule_and_orphan_
     assert!(bp.unrepresented_rules[0].contains("RM-601"));
     assert_eq!(bp.cognitive_budget.level, "overloaded");
 }
+
+#[test]
+fn off_app_skips_missing_states_and_dead_end_and_e2e_direct_nav_is_info() {
+    let dir = TempDir::new().unwrap();
+    let store = RepoStore::new(dir.path());
+    store.init("demo", "Test").unwrap();
+    let mut s1 = make_surface("surf_01j9srf0000000000000000901", "Page A");
+    let mut s2 = make_surface("surf_01j9srf0000000000000000902", "Page B");
+    let mut email = make_surface("surf_01j9srf0000000000000000903", "Email Welcome");
+    email.kind = SurfaceKind::OffApp;
+    email.channel = Some(OffAppChannel::Email);
+    email.states = SurfaceStates::default();
+    s1.edges.push(SurfaceEdge {
+        target_id: email.id.clone(),
+        kind: EdgeKind::Navigation,
+        trigger: Some("send".to_owned()),
+        from_state: None,
+        to_state: None,
+        preserves_context: None,
+    });
+    let s1_id = s1.id.clone();
+    let s2_id = s2.id.clone();
+    let email_id = email.id.clone();
+    for s in [&mut s1, &mut s2, &mut email] {
+        store.save_surface(s).unwrap();
+    }
+
+    let now = ts();
+    let rev: RevHash = "00000000".parse().unwrap();
+    let make_sc = |id: &str, code: &str| Scenario {
+        id: id.parse::<ScenarioId>().unwrap(),
+        code: code.to_owned(),
+        title: code.to_owned(),
+        goal: String::new(),
+        persona_id: None,
+        steps: vec![
+            ScenarioStep {
+                surface_id: s1_id.clone(),
+                state: SurfaceStateKey::Normal,
+                action: "open A".to_owned(),
+                expected_outcome: "A shown".to_owned(),
+                friction_note: None,
+            },
+            ScenarioStep {
+                surface_id: s2_id.clone(),
+                state: SurfaceStateKey::Normal,
+                action: "goto B".to_owned(),
+                expected_outcome: "B shown".to_owned(),
+                friction_note: None,
+            },
+        ],
+        validated_refs: BTreeMap::new(),
+        created_at: now,
+        updated_at: now,
+        rev_hash: rev.clone(),
+    };
+    let mut e2e_sc = make_sc("scen_01j9scn0000000000000000901", "E2E-001");
+    let mut manual_sc = make_sc("scen_01j9scn0000000000000000902", "SC-001");
+    let e2e_eid = EntityId::from(e2e_sc.id.clone());
+    let manual_eid = EntityId::from(manual_sc.id.clone());
+    store.save_scenario(&mut e2e_sc).unwrap();
+    store.save_scenario(&mut manual_sc).unwrap();
+
+    let graph = ProductGraph::from_snapshot(store.load_snapshot().unwrap());
+    let report = graph.run_diagnostics(DiagnosticScope::All);
+    assert_eq!(
+        routeloom_graph::missing_states_for(graph.surface(&email_id).unwrap()),
+        Vec::<SurfaceStateKey>::new()
+    );
+    assert!(!report.items.iter().any(|i| {
+        i.code == DiagnosticCode::DeadEndSurface
+            && i.entity_id.as_ref() == Some(&EntityId::from(email_id.clone()))
+    }));
+    let e2e_broken = report
+        .items
+        .iter()
+        .find(|i| {
+            i.code == DiagnosticCode::ScenarioBrokenTransition
+                && i.entity_id.as_ref() == Some(&e2e_eid)
+        })
+        .expect("e2e broken transition");
+    assert_eq!(e2e_broken.severity, DiagnosticSeverity::Info);
+    assert!(e2e_broken.message.contains("navigation directe E2E"));
+
+    let manual_broken = report
+        .items
+        .iter()
+        .find(|i| {
+            i.code == DiagnosticCode::ScenarioBrokenTransition
+                && i.entity_id.as_ref() == Some(&manual_eid)
+        })
+        .expect("manual broken transition");
+    assert_eq!(manual_broken.severity, DiagnosticSeverity::Warning);
+}

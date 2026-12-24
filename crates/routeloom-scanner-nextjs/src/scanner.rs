@@ -56,6 +56,7 @@ impl DiscoveredTree {
 
 struct CachedFile {
     rel_path: Option<RelativePath>,
+    line_count: usize,
     signals: FileAstSignals,
 }
 
@@ -407,6 +408,7 @@ fn load_cached_file<'a>(
         let loaded = match read_confined_file(canonical_root, file_path, options.max_file_bytes) {
             Ok((canonical_file, source)) => {
                 counters.scanned_files += 1;
+                let line_count = source.lines().count();
                 let signals = analyze_source(
                     &canonical_file,
                     &source,
@@ -415,6 +417,7 @@ fn load_cached_file<'a>(
                 );
                 Some(CachedFile {
                     rel_path: rel_str.parse::<RelativePath>().ok(),
+                    line_count,
                     signals,
                 })
             }
@@ -488,6 +491,8 @@ fn analyze_page(
         return None;
     };
 
+    let mut max_component_lines = source.lines().count();
+    let is_redirect_only = signals.has_redirect_or_not_found && !signals.has_jsx;
     let mut overlays = signals.overlays;
     let mut auth_hint = signals.has_auth_guard_hint;
     let mut loading_hint = signals.has_loading_hint;
@@ -546,6 +551,7 @@ fn analyze_page(
         let edge_kind = if is_chrome_file(imp_rel) {
             EdgeKind::NavigationChrome
         } else {
+            max_component_lines = max_component_lines.max(cached.line_count);
             EdgeKind::Navigation
         };
 
@@ -637,7 +643,12 @@ fn analyze_page(
     }
 
     let zone = extract_zone(app_root, page_dir, route_pattern);
-    let external_entry = is_external_entry_route(route_pattern);
+    let is_showcase_route = matches!(
+        route_pattern,
+        "/design-system" | "/styleguide" | "/storybook"
+    ) || route_pattern.starts_with("/design-system/");
+    let external_entry =
+        is_external_entry_route(route_pattern) || is_redirect_only || is_showcase_route;
     let static_public = is_static_public_route(zone.as_deref(), route_pattern);
     let auth_route = is_auth_route(zone.as_deref(), route_pattern);
     let middleware_protects = middleware.is_some_and(|mw| mw.protects_route(route_pattern));
@@ -653,41 +664,72 @@ fn analyze_page(
 
     states.normal = StateCoverage::Covered;
 
-    if states.loading != StateCoverage::Covered {
-        if loading_hint {
-            states.loading = StateCoverage::Covered;
-        } else if static_public && !data_or_form_hint {
-            states.loading = StateCoverage::Na;
-        } else {
-            states.loading = StateCoverage::Missing;
+    if is_redirect_only {
+        states.empty = StateCoverage::Na;
+        states.loading = StateCoverage::Na;
+        states.error = StateCoverage::Na;
+        states.unauthorized = StateCoverage::Na;
+    } else if is_showcase_route && !data_or_form_hint {
+        states.empty = StateCoverage::Na;
+        states.loading = StateCoverage::Na;
+        states.unauthorized = StateCoverage::Na;
+        if states.error != StateCoverage::Covered {
+            states.error = if error_boundary_hint {
+                StateCoverage::Covered
+            } else {
+                StateCoverage::Missing
+            };
         }
-    }
+    } else {
+        if states.loading != StateCoverage::Covered {
+            if loading_hint {
+                states.loading = StateCoverage::Covered;
+            } else if static_public && !data_or_form_hint {
+                states.loading = StateCoverage::Na;
+            } else {
+                states.loading = StateCoverage::Missing;
+            }
+        }
 
-    if states.error != StateCoverage::Covered {
-        states.error = if error_boundary_hint {
+        if states.error != StateCoverage::Covered {
+            states.error = if error_boundary_hint {
+                StateCoverage::Covered
+            } else {
+                StateCoverage::Missing
+            };
+        }
+
+        if states.unauthorized != StateCoverage::Covered {
+            if auth_hint || middleware_protects {
+                states.unauthorized = StateCoverage::Covered;
+            } else if static_public || auth_route || external_entry {
+                states.unauthorized = StateCoverage::Na;
+            } else {
+                states.unauthorized = StateCoverage::Missing;
+            }
+        }
+
+        states.empty = if empty_hint {
             StateCoverage::Covered
+        } else if static_public || auth_route {
+            StateCoverage::Na
         } else {
             StateCoverage::Missing
         };
     }
 
-    if states.unauthorized != StateCoverage::Covered {
-        if auth_hint || middleware_protects {
-            states.unauthorized = StateCoverage::Covered;
-        } else if static_public || auth_route || external_entry {
-            states.unauthorized = StateCoverage::Na;
-        } else {
-            states.unauthorized = StateCoverage::Missing;
-        }
+    let mut complexity_warnings = Vec::new();
+    if max_component_lines >= 1000 {
+        complexity_warnings.push(format!(
+            "Écran monolithique : composant principal de {max_component_lines} lignes"
+        ));
     }
-
-    states.empty = if empty_hint {
-        StateCoverage::Covered
-    } else if static_public || auth_route {
-        StateCoverage::Na
-    } else {
-        StateCoverage::Missing
-    };
+    let colocated_overlays = count_colocated_overlay_files(page_dir);
+    if colocated_overlays >= 15 {
+        complexity_warnings.push(format!(
+            "Surcharge locale : {colocated_overlays} tiroirs/modales dans le dossier de la route"
+        ));
+    }
 
     let edges = build_discovered_edges(raw_edges, ctx.known_routes);
 
@@ -709,9 +751,60 @@ fn analyze_page(
             has_not_found,
             overlays: overlays.into_iter().collect(),
             edges,
+            complexity_warnings,
         },
         hop1_contribs,
     ))
+}
+
+fn count_colocated_overlay_files(page_dir: &Path) -> usize {
+    let mut count = 0_usize;
+    for sub in ["_components", "components"] {
+        let root = page_dir.join(sub);
+        if !root.is_dir() {
+            continue;
+        }
+        count += count_overlay_files_recursive(&root, 0);
+    }
+    count
+}
+
+fn count_overlay_files_recursive(dir: &Path, depth: usize) -> usize {
+    if depth > 3 {
+        return 0;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut count = 0_usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            count += count_overlay_files_recursive(&path, depth + 1);
+            continue;
+        }
+        let ext_ok = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("tsx") || e.eq_ignore_ascii_case("jsx"));
+        if !ext_ok {
+            continue;
+        }
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if name.contains("modal")
+            || name.contains("dialog")
+            || name.contains("drawer")
+            || name.contains("sheet")
+            || name.contains("feuille")
+        {
+            count += 1;
+        }
+    }
+    count
 }
 
 fn find_nearest_layout<'a>(
@@ -1021,6 +1114,7 @@ mod subzone_tests {
             has_not_found: false,
             overlays: Vec::new(),
             edges: Vec::new(),
+            complexity_warnings: Vec::new(),
         }
     }
 
@@ -1100,5 +1194,64 @@ mod subzone_tests {
         assert!(p1.object_hints.contains(&"audit_events".to_owned()));
         assert!(!p1.direct_object_hints.contains(&"audit_events".to_owned()));
         assert!(p1.direct_object_hints.contains(&"invoices".to_owned()));
+    }
+
+    #[test]
+    fn marks_redirect_and_showcase_routes_and_flags_monolithic_complexity() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        fs::create_dir_all(app.join("old")).unwrap();
+        fs::create_dir_all(app.join("design-system")).unwrap();
+        fs::create_dir_all(app.join("giant")).unwrap();
+        fs::write(
+            app.join("old/page.tsx"),
+            "import { redirect } from 'next/navigation';\nexport default function Old() { redirect('/giant'); }\n",
+        )
+        .unwrap();
+        fs::write(
+            app.join("design-system/page.tsx"),
+            "export default function DS() { return <section>Tokens</section>; }\n",
+        )
+        .unwrap();
+        let mut giant_src =
+            String::from("export default function Giant() {\n  return (\n    <div>\n");
+        for i in 0..1005 {
+            use std::fmt::Write as _;
+            let _ = writeln!(giant_src, "      <span>{i}</span>");
+        }
+        giant_src.push_str("    </div>\n  );\n}\n");
+        fs::write(app.join("giant/page.tsx"), giant_src).unwrap();
+
+        let res = NextjsScanner
+            .scan(dir.path(), &ScanOptions::default())
+            .unwrap();
+        let old = res
+            .surfaces
+            .iter()
+            .find(|s| s.route_pattern == "/old")
+            .unwrap();
+        assert!(old.external_entry);
+        assert_eq!(old.states.empty, StateCoverage::Na);
+        assert_eq!(old.states.loading, StateCoverage::Na);
+        assert_eq!(old.states.error, StateCoverage::Na);
+        assert_eq!(old.states.unauthorized, StateCoverage::Na);
+
+        let ds = res
+            .surfaces
+            .iter()
+            .find(|s| s.route_pattern == "/design-system")
+            .unwrap();
+        assert!(ds.external_entry);
+        assert_eq!(ds.states.empty, StateCoverage::Na);
+
+        let giant = res
+            .surfaces
+            .iter()
+            .find(|s| s.route_pattern == "/giant")
+            .unwrap();
+        assert!(giant
+            .complexity_warnings
+            .iter()
+            .any(|w| w.contains("Écran monolithique")));
     }
 }

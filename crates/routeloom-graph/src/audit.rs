@@ -360,7 +360,8 @@ impl ProductGraph {
             if matches!(
                 surface.status,
                 SurfaceStatus::Deprecated | SurfaceStatus::Ghost
-            ) {
+            ) || surface.kind == routeloom_model::SurfaceKind::OffApp
+            {
                 continue;
             }
             for key in [

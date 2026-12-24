@@ -407,6 +407,33 @@ fn apply_overlay_signals(
     (desired.len(), true)
 }
 
+fn apply_complexity_signals(surface: &mut Surface, warnings: &[String]) -> bool {
+    let desired: Vec<SurfaceSignal> = warnings
+        .iter()
+        .enumerate()
+        .map(|(idx, msg)| SurfaceSignal {
+            id: format!("complexity:{idx}"),
+            source: "scanner-complexity".to_owned(),
+            severity: "warning".to_owned(),
+            summary: msg.clone(),
+            count: 1,
+        })
+        .collect();
+    let prev: Vec<SurfaceSignal> = surface
+        .signals
+        .iter()
+        .filter(|s| s.source == "scanner-complexity")
+        .cloned()
+        .collect();
+    if prev == desired {
+        return false;
+    }
+    surface.signals.retain(|s| s.source != "scanner-complexity");
+    surface.signals.extend(desired);
+    surface.signals.sort();
+    true
+}
+
 fn upsert_domain_objects(
     store: &RepoStore,
     existing: &RepoSnapshot,
@@ -702,9 +729,10 @@ fn upsert_surfaces(
         );
         let (ov_count, ov_changed) =
             apply_overlay_signals(surface, route_overlays.get(&discovered.route_pattern));
+        let complexity_changed = apply_complexity_signals(surface, &discovered.complexity_warnings);
         edges_wired += wired;
         overlay_routes_attached += ov_count;
-        *changed |= edge_changed || ov_changed;
+        *changed |= edge_changed || ov_changed || complexity_changed;
     }
 
     let mut saved: BTreeMap<SurfaceId, Surface> = BTreeMap::new();

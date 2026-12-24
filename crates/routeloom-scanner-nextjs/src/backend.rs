@@ -681,12 +681,13 @@ fn analyze_email_file(
             normal: StateCoverage::Covered,
             empty: StateCoverage::Na,
             loading: StateCoverage::Na,
-            error: StateCoverage::Missing,
+            error: StateCoverage::Na,
             unauthorized: StateCoverage::Na,
         },
         has_not_found: false,
         overlays: Vec::new(),
         edges: edges_by_target.into_values().collect(),
+        complexity_warnings: Vec::new(),
     })
 }
 

@@ -34,6 +34,8 @@ pub struct FileAstSignals {
     pub has_empty_hint: bool,
     pub has_error_boundary_hint: bool,
     pub has_data_or_form_hint: bool,
+    pub has_jsx: bool,
+    pub has_redirect_or_not_found: bool,
     pub is_use_server: bool,
     pub table_refs: BTreeSet<String>,
     pub api_calls: BTreeSet<String>,
@@ -242,6 +244,7 @@ impl<'a> Visit<'a> for SignalCollector<'a> {
     }
 
     fn visit_jsx_element(&mut self, elem: &JSXElement<'a>) {
+        self.signals.has_jsx = true;
         let name = jsx_element_name(&elem.opening_element.name);
 
         if let Some(ref name_str) = name {
@@ -319,7 +322,8 @@ impl<'a> Visit<'a> for SignalCollector<'a> {
             }
             Expression::Identifier(ident) => {
                 let fn_name = ident.name.as_str();
-                if fn_name == "redirect" {
+                if fn_name == "redirect" || fn_name == "permanentRedirect" {
+                    self.signals.has_redirect_or_not_found = true;
                     if let Some(first) = call.arguments.first() {
                         if let Some((route, confidence)) = extract_route_from_arg(first) {
                             if is_auth_redirect_target(&route) {
@@ -332,6 +336,8 @@ impl<'a> Visit<'a> for SignalCollector<'a> {
                             });
                         }
                     }
+                } else if fn_name == "notFound" {
+                    self.signals.has_redirect_or_not_found = true;
                 } else if matches!(
                     fn_name,
                     "unauthorized" | "forbidden" | "getUser" | "getSession"

@@ -331,12 +331,25 @@ impl<'a> Visit<'a> for SpecVisitor {
                     let action = self.current_test_title.clone().unwrap_or_default();
                     self.raw_steps.push((route, action));
                 }
+            } else if !is_ignored_helper_method(method_name) {
+                if let Some(route) = helper_route_arg(&expr.arguments) {
+                    let action = self.current_test_title.clone().unwrap_or_default();
+                    self.raw_steps.push((route, action));
+                }
             }
         } else if is_identifier_callee(&expr.callee, "test") {
             if let Some(label) = first_string_arg(&expr.arguments) {
                 self.test_titles.push(label.clone());
                 self.current_test_title = Some(label);
                 entered_test = true;
+            }
+        } else if let Expression::Identifier(id) = &expr.callee {
+            let fn_name = id.name.as_str();
+            if !is_ignored_helper_fn(fn_name) {
+                if let Some(route) = helper_route_arg(&expr.arguments) {
+                    let action = self.current_test_title.clone().unwrap_or_default();
+                    self.raw_steps.push((route, action));
+                }
             }
         }
 
@@ -386,15 +399,138 @@ fn first_string_arg(args: &[Argument<'_>]) -> Option<String> {
     }
 }
 
-fn first_route_arg(args: &[Argument<'_>]) -> Option<String> {
-    match args.first()? {
+fn is_ignored_helper_fn(name: &str) -> bool {
+    matches!(
+        name,
+        "describe"
+            | "test"
+            | "it"
+            | "expect"
+            | "fetch"
+            | "require"
+            | "import"
+            | "console"
+            | "Promise"
+            | "Array"
+            | "Object"
+            | "JSON"
+            | "setTimeout"
+            | "setInterval"
+            | "RegExp"
+            | "URL"
+    )
+}
+
+fn is_ignored_helper_method(name: &str) -> bool {
+    name.starts_with("getBy")
+        || matches!(
+            name,
+            "describe"
+                | "test"
+                | "skip"
+                | "only"
+                | "fixme"
+                | "slow"
+                | "use"
+                | "step"
+                | "locator"
+                | "frameLocator"
+                | "filter"
+                | "expect"
+                | "toBe"
+                | "toEqual"
+                | "toContain"
+                | "toMatch"
+                | "toBeVisible"
+                | "toHaveText"
+                | "toContainText"
+                | "toHaveAttribute"
+                | "toHaveClass"
+                | "fill"
+                | "click"
+                | "press"
+                | "type"
+                | "selectOption"
+                | "setInputFiles"
+                | "route"
+                | "unroute"
+                | "fetch"
+                | "request"
+                | "get"
+                | "post"
+                | "put"
+                | "patch"
+                | "delete"
+                | "log"
+                | "warn"
+                | "error"
+                | "info"
+                | "debug"
+                | "join"
+                | "resolve"
+                | "startsWith"
+                | "endsWith"
+                | "includes"
+                | "split"
+                | "replace"
+                | "match"
+                | "push"
+                | "map"
+                | "forEach"
+                | "some"
+                | "every"
+                | "find"
+        )
+}
+
+fn route_from_single_arg(arg: &Argument<'_>) -> Option<String> {
+    match arg {
         Argument::StringLiteral(s) => Some(string_literal_value(s)),
         Argument::RegExpLiteral(re) => Some(regexp_route_hint(re)),
-        Argument::TemplateLiteral(tpl) if tpl.expressions.is_empty() => {
-            tpl.quasis.first().map(|q| q.value.raw.to_string())
+        Argument::TemplateLiteral(tpl) => {
+            if tpl.expressions.is_empty() {
+                tpl.quasis.first().map(|q| q.value.raw.to_string())
+            } else {
+                let mut out = String::new();
+                for (idx, quasi) in tpl.quasis.iter().enumerate() {
+                    let raw = quasi.value.raw.as_str();
+                    if idx == 0 && raw.is_empty() {
+                        // Leading `${baseUrl}/path` — skip the dynamic origin placeholder.
+                        continue;
+                    }
+                    if idx > 0 {
+                        let next_starts_with_slash = raw.starts_with('/');
+                        if idx == 1 && tpl.quasis[0].value.raw.is_empty() && next_starts_with_slash
+                        {
+                            // Already skipped leading origin placeholder.
+                        } else {
+                            out.push_str("[param]");
+                        }
+                    }
+                    out.push_str(raw);
+                }
+                (!out.is_empty()).then_some(out)
+            }
         }
         _ => None,
     }
+}
+
+fn first_route_arg(args: &[Argument<'_>]) -> Option<String> {
+    route_from_single_arg(args.first()?)
+}
+
+fn helper_route_arg(args: &[Argument<'_>]) -> Option<String> {
+    for arg in args.iter().take(2) {
+        if let Some(candidate) = route_from_single_arg(arg) {
+            if let Some(norm) = normalize_route_candidate(&candidate) {
+                if norm.starts_with('/') && norm.len() > 1 {
+                    return Some(norm);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn string_literal_value(s: &StringLiteral<'_>) -> String {
@@ -517,5 +653,43 @@ mod tests {
         assert!(sc.goal.contains("Checkout user journey"));
         let routes: Vec<&str> = sc.steps.iter().map(|s| s.target_route.as_str()).collect();
         assert_eq!(routes, vec!["/login", "/dashboard", "/items/[id]"]);
+    }
+
+    #[test]
+    fn extracts_dynamic_template_literals_and_helper_calls() {
+        let dir = tempdir().unwrap();
+        let e2e = dir.path().join("tests/e2e");
+        fs::create_dir_all(&e2e).unwrap();
+
+        fs::write(
+            e2e.join("dynamic.spec.ts"),
+            r"
+            import { test } from '@playwright/test';
+            const loginAndOpen = async (page: any, path: string) => { await page.goto(path); };
+
+            test('visits dynamic edit route and helper route', async ({ page }) => {
+              const itemId = '42';
+              const baseUrl = 'http://127.0.0.1:3000';
+              await page.goto(`/items/${itemId}/edit`);
+              await page.goto(`${baseUrl}/dashboard`);
+              await loginAndOpen(page, '/settings');
+            });
+            ",
+        )
+        .unwrap();
+
+        let known: BTreeSet<String> = ["/items/[id]/edit", "/dashboard", "/settings"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+
+        let scenarios = scan_e2e_scenarios(dir.path(), &known, &[], 512 * 1024).unwrap();
+        assert_eq!(scenarios.len(), 1);
+        let routes: Vec<&str> = scenarios[0]
+            .steps
+            .iter()
+            .map(|s| s.target_route.as_str())
+            .collect();
+        assert_eq!(routes, vec!["/items/[id]/edit", "/dashboard", "/settings"]);
     }
 }

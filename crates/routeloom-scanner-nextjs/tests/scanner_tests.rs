@@ -702,7 +702,7 @@ export function OrderConfirmEmail({ id }: { id: string }) {
     assert_eq!(email.states.normal, StateCoverage::Covered);
     assert_eq!(email.states.empty, StateCoverage::Na);
     assert_eq!(email.states.loading, StateCoverage::Na);
-    assert_eq!(email.states.error, StateCoverage::Missing);
+    assert_eq!(email.states.error, StateCoverage::Na);
     assert_eq!(email.states.unauthorized, StateCoverage::Na);
     assert!(email.edges.iter().any(|e| e.target_route == "/orders/[id]"));
     assert!(!result

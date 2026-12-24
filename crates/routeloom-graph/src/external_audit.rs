@@ -455,7 +455,7 @@ pub fn parse_knip_json(raw_json: &str) -> Result<Vec<ExternalAuditFinding>, Stri
     if let Some(files) = doc.get("files").and_then(Value::as_array) {
         for f in files.iter().filter_map(Value::as_str) {
             let norm = normalize_relative_path(f);
-            if norm.is_empty() {
+            if norm.is_empty() || is_test_source_path(&norm) {
                 continue;
             }
             let message = format!("Fichier potentiellement inutilisé : `{norm}`.");
@@ -515,6 +515,12 @@ pub fn parse_knip_json(raw_json: &str) -> Result<Vec<ExternalAuditFinding>, Stri
                         .and_then(Value::as_str)
                         .or_else(|| item.as_str())
                         .unwrap_or("unknown");
+                    if field == "files"
+                        && (is_test_source_path(name)
+                            || file_path.as_deref().is_some_and(is_test_source_path))
+                    {
+                        continue;
+                    }
                     let line = item
                         .get("line")
                         .and_then(Value::as_u64)
@@ -1201,13 +1207,19 @@ mod tests {
         assert_eq!(lh_findings.len(), 2);
 
         let knip = r#"{
-            "files": ["apps/web/src/app/(dashboard)/factures/[id]/old.tsx"],
+            "files": [
+                "apps/web/src/app/(dashboard)/factures/[id]/old.tsx",
+                "apps/web/src/app/(dashboard)/factures/[id]/scanner.test.ts"
+            ],
             "issues": [{
                 "file": "package.json",
                 "unused": [],
                 "dependencies": [{ "name": "left-pad" }],
                 "exports": [],
-                "files": [{ "name": "apps/web/src/unused-v6.tsx" }]
+                "files": [
+                    { "name": "apps/web/src/unused-v6.tsx" },
+                    { "name": "apps/web/src/helper.spec.ts" }
+                ]
             }]
         }"#;
         let knip_findings = parse_knip_json(knip).expect("knip");
@@ -1215,6 +1227,12 @@ mod tests {
         assert!(knip_findings
             .iter()
             .any(|f| f.rule_id == "unused-file" && f.message.contains("unused-v6.tsx")));
+        assert!(
+            !knip_findings
+                .iter()
+                .any(|f| f.message.contains("scanner.test.ts")
+                    || f.message.contains("helper.spec.ts"))
+        );
 
         let axe = r#"{
             "url": "http://127.0.0.1:3000/factures/inv_99",

@@ -910,7 +910,10 @@ impl ProductGraph {
             };
 
             if active_surface_count > 1 {
-                if surface.edges.is_empty() && incoming_surfaces.contains(&surface.id) {
+                if surface.edges.is_empty()
+                    && incoming_surfaces.contains(&surface.id)
+                    && surface.kind != SurfaceKind::OffApp
+                {
                     items.push(DiagnosticItem {
                         code: DiagnosticCode::DeadEndSurface,
                         severity: non_blocking_sev,
@@ -1142,15 +1145,16 @@ impl ProductGraph {
                     {
                         if !self.has_surface_link(&prev.surface_id, &step.surface_id) {
                             let is_auth_redirect = is_auth_surface(prev_surf);
-                            let severity = if is_auth_redirect {
-                                DiagnosticSeverity::Info
+                            let is_auto_e2e = scenario.code.starts_with("E2E-");
+                            let (severity, suffix) = if is_auth_redirect {
+                                (
+                                    DiagnosticSeverity::Info,
+                                    " (probable redirection serveur post-auth)",
+                                )
+                            } else if is_auto_e2e {
+                                (DiagnosticSeverity::Info, " (navigation directe E2E)")
                             } else {
-                                DiagnosticSeverity::Warning
-                            };
-                            let suffix = if is_auth_redirect {
-                                " (probable redirection serveur post-auth)"
-                            } else {
-                                ""
+                                (DiagnosticSeverity::Warning, "")
                             };
                             items.push(DiagnosticItem {
                                 code: DiagnosticCode::ScenarioBrokenTransition,
@@ -1482,6 +1486,9 @@ const fn state_key_label(key: SurfaceStateKey) -> &'static str {
 /// Lists every UI state currently marked as [`StateCoverage::Missing`] on `surface`.
 #[must_use]
 pub fn missing_states_for(surface: &Surface) -> Vec<SurfaceStateKey> {
+    if surface.kind == SurfaceKind::OffApp {
+        return Vec::new();
+    }
     let mut missing = Vec::new();
     for (key, cov) in [
         (SurfaceStateKey::Normal, surface.states.normal),

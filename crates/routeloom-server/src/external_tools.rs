@@ -347,19 +347,18 @@ pub fn run_external_tool(
         ),
         "gitleaks" => {
             let out = tmp_dir.path().join("gitleaks.sarif");
-            let mut cmd_args = if repo_root.join(".git").exists() {
-                vec!["detect".to_owned(), "--source".to_owned(), ".".to_owned()]
-            } else {
-                vec!["dir".to_owned(), ".".to_owned()]
-            };
-            cmd_args.extend([
+            // Audit the active working tree (`dir`) so cleaned historical commits do not penalize HEAD;
+            // full git history remains audited by `gitleaks detect` in CI.
+            let cmd_args = vec![
+                "dir".to_owned(),
+                ".".to_owned(),
                 "--no-banner".to_owned(),
                 "--redact".to_owned(),
                 "--report-format".to_owned(),
                 "sarif".to_owned(),
                 "--report-path".to_owned(),
                 out.to_string_lossy().into_owned(),
-            ]);
+            ];
             (cmd_args, Some(out), ExternalAuditFormat::Sarif)
         }
         "osv-scanner" => (
@@ -548,37 +547,62 @@ pub fn run_external_tool(
     }
 }
 
+const SQUAWK_RECENT_MIGRATIONS: usize = 5;
+
 fn squawk_json_to_sarif(raw: &str) -> Option<String> {
     let start = raw.find('[')?;
     let items: Vec<serde_json::Value> = serde_json::from_str(&raw[start..]).ok()?;
+
+    // Keep original severity only on the most recent SQL migration files; downgrade older
+    // already-applied migrations to `note` (Info) so they remain visible without distorting scores.
+    let mut unique_files: BTreeSet<String> = BTreeSet::new();
+    for item in &items {
+        if let Some(f) = item.get("file").and_then(serde_json::Value::as_str) {
+            if !f.is_empty() {
+                unique_files.insert(f.to_owned());
+            }
+        }
+    }
+    let recent_files: BTreeSet<String> = unique_files
+        .into_iter()
+        .rev()
+        .take(SQUAWK_RECENT_MIGRATIONS)
+        .collect();
+
     let mut results = Vec::with_capacity(items.len());
     for item in items {
         let rule_id = item
             .get("rule_name")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("squawk-rule");
+        let file = item
+            .get("file")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let is_recent = file.is_empty() || recent_files.contains(file);
         let level_raw = item
             .get("level")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("Warning");
-        let level = match level_raw.to_ascii_lowercase().as_str() {
-            "error" => "error",
-            "info" | "note" => "note",
-            _ => "warning",
+        let level = if is_recent {
+            match level_raw.to_ascii_lowercase().as_str() {
+                "error" => "error",
+                "info" | "note" => "note",
+                _ => "warning",
+            }
+        } else {
+            "note"
         };
         let msg = item
             .get("message")
             .and_then(serde_json::Value::as_str)
             .unwrap_or(rule_id);
         let help = item.get("help").and_then(serde_json::Value::as_str);
+        let prefix = if is_recent { "" } else { "[historique] " };
         let full_msg = match help {
-            Some(h) if !h.trim().is_empty() => format!("{msg} ({h})"),
-            _ => msg.to_owned(),
+            Some(h) if !h.trim().is_empty() => format!("{prefix}{msg} ({h})"),
+            _ => format!("{prefix}{msg}"),
         };
-        let file = item
-            .get("file")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("");
         let line = item
             .get("line")
             .and_then(serde_json::Value::as_u64)
@@ -961,5 +985,36 @@ mod tests {
         assert_eq!(parsed[0].rule_id, "require-lock-timeout");
         assert_eq!(parsed[0].line, Some(13));
         assert!(parsed[0].message.contains("set lock_timeout"));
+        assert_eq!(
+            parsed[0].severity,
+            routeloom_model::DiagnosticSeverity::Warning
+        );
+
+        let multi = r#"[
+            {"file":"/repo/supabase/migrations/001.sql","line":1,"level":"Warning","message":"old","rule_name":"r1"},
+            {"file":"/repo/supabase/migrations/002.sql","line":1,"level":"Warning","message":"m2","rule_name":"r1"},
+            {"file":"/repo/supabase/migrations/003.sql","line":1,"level":"Warning","message":"m3","rule_name":"r1"},
+            {"file":"/repo/supabase/migrations/004.sql","line":1,"level":"Warning","message":"m4","rule_name":"r1"},
+            {"file":"/repo/supabase/migrations/005.sql","line":1,"level":"Warning","message":"m5","rule_name":"r1"},
+            {"file":"/repo/supabase/migrations/006.sql","line":1,"level":"Warning","message":"m6","rule_name":"r1"}
+        ]"#;
+        let sarif_multi = squawk_json_to_sarif(multi).expect("squawk multi");
+        let parsed_multi = parse_external_audit(
+            ExternalAuditFormat::Sarif,
+            &sarif_multi,
+            Some("squawk"),
+            None,
+        )
+        .expect("parse multi");
+        assert_eq!(parsed_multi.len(), 6);
+        assert_eq!(
+            parsed_multi[0].severity,
+            routeloom_model::DiagnosticSeverity::Info
+        );
+        assert!(parsed_multi[0].message.starts_with("[historique] "));
+        assert_eq!(
+            parsed_multi[5].severity,
+            routeloom_model::DiagnosticSeverity::Warning
+        );
     }
 }

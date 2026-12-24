@@ -69,10 +69,14 @@ impl Token {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)]
 struct TableState {
     schema: String,
     table_name: String,
     rls_enabled: bool,
+    revoked_public: bool,
+    revoked_anon: bool,
+    revoked_authenticated: bool,
     fields: Vec<ObjectField>,
     source_file: Option<RelativePath>,
 }
@@ -329,6 +333,55 @@ fn replay_statement(
         }
     } else if stmt[0].is_word("DO") {
         handle_do_block(stmt, source_file, state);
+    } else if stmt[0].is_word("REVOKE") {
+        handle_revoke(stmt, source_file, state);
+    }
+}
+
+fn handle_revoke(stmt: &[Token], source_file: &RelativePath, state: &mut ReplayState) {
+    let Some(on_pos) = stmt.iter().position(|t| t.is_word("ON")) else {
+        return;
+    };
+    let Some(from_pos) = stmt[on_pos + 1..].iter().position(|t| t.is_word("FROM")) else {
+        return;
+    };
+    let from_idx = on_pos + 1 + from_pos;
+    let mut target_idx = on_pos + 1;
+    if stmt.get(target_idx).is_some_and(|t| t.is_word("TABLE")) {
+        target_idx += 1;
+    }
+    if target_idx >= from_idx {
+        return;
+    }
+    // Skip `REVOKE ... ON ALL TABLES IN SCHEMA ...` — only match explicit table targets.
+    if stmt.get(target_idx).is_some_and(|t| t.is_word("ALL")) {
+        return;
+    }
+    let Some((schema, table_name, _)) = parse_qualified_name(stmt, target_idx) else {
+        return;
+    };
+    if is_internal_schema(&schema) {
+        return;
+    }
+    let table_key = make_table_key(&schema, &table_name);
+    let Some(table) = state.tables.get_mut(&table_key) else {
+        return;
+    };
+
+    for role_tok in &stmt[from_idx + 1..] {
+        let Some(role) = role_tok.ident_value() else {
+            continue;
+        };
+        if role.eq_ignore_ascii_case("PUBLIC") {
+            table.revoked_public = true;
+        } else if role.eq_ignore_ascii_case("anon") {
+            table.revoked_anon = true;
+        } else if role.eq_ignore_ascii_case("authenticated") {
+            table.revoked_authenticated = true;
+        }
+        if table.source_file.is_none() {
+            table.source_file = Some(source_file.clone());
+        }
     }
 }
 
@@ -960,6 +1013,9 @@ fn handle_create_table(
             schema,
             table_name,
             rls_enabled: false,
+            revoked_public: false,
+            revoked_anon: false,
+            revoked_authenticated: false,
             fields,
             source_file: Some(source_file.clone()),
         },
@@ -1789,12 +1845,26 @@ fn build_discovered_objects(state: &ReplayState) -> Vec<DiscoveredObject> {
         if is_internal_schema(&table.schema) {
             continue;
         }
-        let policies = policies_by_table.remove(table_key).unwrap_or_default();
+        let mut policies = policies_by_table.remove(table_key).unwrap_or_default();
+        let revoked_client_access =
+            table.revoked_public || (table.revoked_anon && table.revoked_authenticated);
+        let rls_enabled = table.rls_enabled || revoked_client_access;
+        if !table.rls_enabled && revoked_client_access {
+            if let Some(src) = table.source_file.clone() {
+                policies.push(DiscoveredRlsPolicy {
+                    name: "internal service_role-only (REVOKE FROM anon, authenticated)".to_owned(),
+                    commands: RlsPermissions::default(),
+                    sql_roles: vec!["service_role".to_owned()],
+                    app_roles: Vec::new(),
+                    source_file: src,
+                });
+            }
+        }
         objects.push(DiscoveredObject {
             table_name: table.table_name.clone(),
             schema: table.schema.clone(),
             display_name: humanize_identifier(&table.table_name),
-            rls_enabled: table.rls_enabled,
+            rls_enabled,
             fields: table.fields.clone(),
             policies,
             source_file: table.source_file.clone(),
