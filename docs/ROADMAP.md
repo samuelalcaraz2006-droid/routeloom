@@ -1,6 +1,6 @@
 # RouteLoom — Feuille de Route Master (9 Thèmes, Phases 1 → 6)
 
-> **Statut** : Plan de livraison officiel issu de la synthèse [`discovery/SWARM_BRAINSTORM.md`](./discovery/SWARM_BRAINSTORM.md) et des ADR [`0001` à `0018`](./adr/).  
+> **Statut** : Plan de livraison officiel issu de la synthèse [`discovery/SWARM_BRAINSTORM.md`](./discovery/SWARM_BRAINSTORM.md) et des ADR [`0001` à `0019`](./adr/).  
 > **Versionnement & Canaux** : SemVer 2.0.0 calme pré-1.0 ([`ADR-0014`](./adr/0014-git-staging-semver-release-workflow.md)) — les versions paquets restent en **`0.2.x`** / **`0.3.0-alpha.N`** sur `staging` jusqu'au jalon groupé **`v0.3.0`**.  
 > **Invariants non négociables** : Apache-2.0, 100 % open-source et agnostique, local-first & Git-native (`.routeloom/` = vérité officielle unique), zéro télémétrie, zéro exécution du code cible, travail local sur `staging` (aucun `git push` sans accord explicite).
 
@@ -28,10 +28,11 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **Phase 1** | `v0.3.0-alpha.N` *(livré sur `staging`)* | **Flux, Design Tokens, Parité & Audit 6 axes** | Socle `v0.3` | Sous-zones & layout topologique, parité V1↔V2, Contrats Page/Feature, scanners ADR/E2E, audit API `route.ts`, WCAG 2.1, diff Git. |
 | **Phase 2** | `v0.3.0-alpha.N` *(livré sur `staging`)* | **Accessibilité, Truth-Driven & Invariants Data** | 1, 2, 4 | Débutant Jour-1 ↔ Dev 20 ans d’XP, zones `sandbox`, cycles de vie métier & migrations SQL sûres. |
-| **Phase 3** | `v0.3.0-alpha.N` *(en cours)* | **Atelier DA Vivant « Anti-Stitch » & Terrain Réel** | 9, 9 bis, 3 | DA maïeutique, variantes live remixables, vraies librairies actuelles, budget d’expressivité & contraintes terrain. |
-| **Phase 4** | `v0.3.0-alpha.N` | **Gouvernance Anti-Triche, Contrats Versionnés & AgentOps** | 5, 6 | Cliquet anti-triche, `contract_hash`, découpage parallèle `slice`, `AiProviderPort` BYO-AI & routage `TaskTier`. |
-| **Phase 5** | **`v0.3.0`** *(stable)* | **Distribution 1-Commande, Sync Trackers & Écosystème** | 8 | Magie `< 10s` via `npx routeloom`/Homebrew, Linear bidirectionnel, Loom Packs & scanners multi-stacks. |
-| **Phase 6** | **`v0.4.0`** *(opt-in)* | **Hub 100+ Agents, Prod Vivante & Conformité RGPD** | 5 (temps réel), 7 | `routeloom-hub` self-hosted (`Semantic Leases`, Radar Live), boucle Sentry/CI → Canvas, PII/RGPD & Audit Trail. |
+| **Phase 3** | `v0.3.0-alpha.N` *(livré sur `staging`)* | **Atelier DA Vivant « Anti-Stitch » & Terrain Réel** | 9, 9 bis, 3 | DA maïeutique, variantes live remixables, vraies librairies actuelles, budget d’expressivité & contraintes terrain. |
+| **Phase 4** | `v0.3.0-alpha.N` *(livré sur `staging`)* | **Gouvernance Anti-Triche, Contrats Versionnés & AgentOps** | 5, 6 | Cliquet anti-triche, `contract_hash`, découpage parallèle `slice`, `AiProviderPort` BYO-AI & routage `TaskTier`. |
+| **Phase 5** | **`v0.3.0`** *(livré sur `staging`, pré-release)* | **Distribution 1-Commande, Sync Trackers & Écosystème** | 8 | Magie `< 10s` via `npx routeloom`/Homebrew, Linear bidirectionnel, Loom Packs & scanners multi-stacks. |
+| **Phase 6** | **`v0.4.0`** *(livré sur `staging`, opt-in)* | **Hub 100+ Agents, Prod Vivante & Conformité RGPD** | 5 (temps réel), 7 | `routeloom-hub` self-hosted (`Semantic Leases`, Radar Live), boucle Sentry/CI → Canvas, PII/RGPD & Audit Trail. |
+| **Fédération OSS** | `ADR-0019` *(livré sur `staging`)* | **Moteurs Open Source Fédérés (SARIF/JSON, AST SQL, `axe-core`)** | 4, 5, 7 | `sqlparser` AST Postgres, ingesteur SARIF 2.1.0 + Lighthouse/Knip/`axe-core`, runner CLI safe (`gitleaks`/`osv-scanner`/`oxlint`), priorité sécurité équitable. |
 | **Post-terrain** | **`v1.0.0`** | **Stabilisation 1.0** | — | Réservé à la stabilisation après **≥ 1 mois d’usage réel** sur `v0.3.x` / `v0.4.x` sans régression bloquante. |
 
 ---

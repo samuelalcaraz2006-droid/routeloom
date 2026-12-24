@@ -14,9 +14,10 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use crate::bridge::LoopbackBridge;
 use crate::tools::{
     tool_definitions, validate_proposal_patch, McpMode, ProposeChangeParams, ReadAuditReportParams,
-    ReadContextPackParams, ReadDiagnosticsParams, ReadEntityParams, ReadFeatureContractParams,
-    ReadFeatureSlicesParams, ReadIngestionPackParams, ReadMacroIndexParams, ReadPageContractParams,
-    ReadPageIaPackParams, SimulateBlastRadiusParams, VerifyContractParams,
+    ReadComplianceReportParams, ReadContextPackParams, ReadDiagnosticsParams, ReadEntityParams,
+    ReadFeatureContractParams, ReadFeatureSlicesParams, ReadIngestionPackParams,
+    ReadMacroIndexParams, ReadPageContractParams, ReadPageIaPackParams, RunRatchetCheckParams,
+    SimulateBlastRadiusParams, VerifyContractParams,
 };
 
 /// Hard maximum incoming JSON-RPC request size (`64 KiB`).
@@ -175,6 +176,8 @@ impl McpServer {
             "verify_contract" => self.call_verify_contract(args),
             "read_audit_report" => self.call_read_audit_report(args).await,
             "list_audit_tools" => self.call_list_audit_tools().await,
+            "read_compliance_report" => self.call_read_compliance_report(args).await,
+            "run_ratchet_check" => self.call_run_ratchet_check(args).await,
             "read_context_pack" => self.call_read_context_pack(args).await,
             "read_entity" => self.call_read_entity(args).await,
             "read_diagnostics" => self.call_read_diagnostics(args).await,
@@ -445,6 +448,102 @@ impl McpServer {
             "stored_tools": stored_tools,
             "axe_core_available": axe_core_available,
         }))
+    }
+
+    async fn call_read_compliance_report(&self, args: Value) -> Result<Value, (i64, String)> {
+        let params: ReadComplianceReportParams = parse_args(args)?;
+        let want_md = params
+            .format
+            .as_deref()
+            .is_some_and(|f| f.eq_ignore_ascii_case("md"));
+
+        let val = if let Some(bridge) = LoopbackBridge::connect_if_alive(&self.store).await {
+            if let Ok((status, resp)) = bridge.request(Method::GET, "/api/compliance", None).await {
+                if status.is_success() {
+                    Some(resp)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let report_val = if let Some(v) = val {
+            v
+        } else {
+            let graph = self.load_graph()?;
+            serde_json::to_value(graph.build_compliance_report())
+                .map_err(|err| (-32603, err.to_string()))?
+        };
+
+        if want_md {
+            Ok(json!({
+                "pii_without_rls_count": report_val.get("pii_without_rls_count"),
+                "audit_trail_markdown": report_val
+                    .get("audit_trail_markdown")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            }))
+        } else {
+            Ok(report_val)
+        }
+    }
+
+    async fn call_run_ratchet_check(&self, args: Value) -> Result<Value, (i64, String)> {
+        let params: RunRatchetCheckParams = parse_args(args)?;
+        let base_ref = params
+            .base_ref
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("HEAD")
+            .to_owned();
+        if base_ref.len() > 128
+            || base_ref.starts_with('-')
+            || base_ref.contains("..")
+            || base_ref
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || c == '\0')
+        {
+            return Err((-32602, format!("invalid base_ref `{base_ref}`")));
+        }
+
+        if let Some(bridge) = LoopbackBridge::connect_if_alive(&self.store).await {
+            let uri = format!("/api/ratchet?base={base_ref}");
+            if let Ok((status, resp)) = bridge.request(Method::GET, &uri, None).await {
+                if status.is_success() {
+                    return Ok(resp);
+                }
+            }
+        }
+
+        let head = self.load_graph()?;
+        let project_id = head.snapshot().manifest.project.id.as_str().to_owned();
+        let stored_external = routeloom_server::PreviewProfileStore::for_project(&project_id)
+            .map_or_default(|p| {
+                routeloom_server::ExternalAuditStore::new_at(p.repo_dir()).load_findings()
+            });
+        let correlated = routeloom_graph::correlate_external_findings(
+            &head,
+            Some(self.store.repo_root()),
+            stored_external,
+        );
+        let base_graph =
+            match routeloom_store::load_snapshot_from_git_ref(self.store.repo_root(), &base_ref) {
+                Ok(Some(snap)) => ProductGraph::from_snapshot(snap),
+                _ => ProductGraph::from_snapshot(head.snapshot().clone()),
+            };
+        let report = routeloom_graph::ratchet::evaluate_ratchet_with_external(
+            &base_graph,
+            &head,
+            &base_ref,
+            Some(self.store.repo_root()),
+            &correlated,
+        );
+        serde_json::to_value(report).map_err(|err| (-32603, err.to_string()))
     }
 
     async fn call_read_context_pack(&self, args: Value) -> Result<Value, (i64, String)> {

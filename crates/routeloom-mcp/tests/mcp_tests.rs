@@ -33,7 +33,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     );
     assert_eq!(
         list_ro["result"]["tools"].as_array().expect("tools").len(),
-        13
+        15
     );
 
     let blocked = parse_resp(
@@ -59,7 +59,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     );
     assert_eq!(blocked["error"]["code"], -32602);
 
-    // Propose mode exposes 14 tools and rejects oversized / unknown fields / invalid off_app patch.
+    // Propose mode exposes 16 tools and rejects oversized / unknown fields / invalid off_app patch.
     let mut rw = McpServer::new(dir.path(), McpMode::Propose).with_rate_limit(3);
     let propose_tools = parse_resp(
         rw.handle_line(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string())
@@ -70,7 +70,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
             .as_array()
             .expect("tools")
             .len(),
-        14
+        16
     );
 
     let unknown = parse_resp(
@@ -622,6 +622,7 @@ async fn mcp_read_feature_contract_standalone_and_bridged() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn mcp_verify_contract_and_read_feature_slices() {
     let dir = init_fixture_repo();
     let store = RepoStore::new(dir.path());
@@ -716,4 +717,41 @@ async fn mcp_verify_contract_and_read_feature_slices() {
             .len(),
         1
     );
+
+    // read_compliance_report and run_ratchet_check work standalone.
+    let compliance = parse_resp(
+        mcp.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {
+                    "name": "read_compliance_report",
+                    "arguments": { "format": "md" }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    );
+    assert_eq!(compliance["result"]["isError"], false);
+    assert!(compliance["result"]["structuredContent"]["audit_trail_markdown"].is_string());
+
+    let ratchet = parse_resp(
+        mcp.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {
+                    "name": "run_ratchet_check",
+                    "arguments": { "base_ref": "HEAD" }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    );
+    assert_eq!(ratchet["result"]["isError"], false);
+    assert_eq!(ratchet["result"]["structuredContent"]["passed"], true);
 }

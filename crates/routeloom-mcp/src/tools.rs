@@ -63,6 +63,20 @@ pub struct ListAuditToolsParams {}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ReadComplianceReportParams {
+    #[serde(default)]
+    pub format: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunRatchetCheckParams {
+    #[serde(default)]
+    pub base_ref: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ReadContextPackParams {
     pub target_id: String,
     #[serde(default)]
@@ -202,6 +216,16 @@ pub fn tool_definitions(mode: McpMode) -> Value {
             "name": "list_audit_tools",
             "description": "Lists supported external open-source audit CLI tools (Semgrep, Gitleaks, OSV-Scanner, Trivy, Oxlint, Squawk, Knip, Lighthouse) detected on PATH, axe-core availability, and stored external finding counts.",
             "inputSchema": schema_for!(ListAuditToolsParams),
+        }),
+        json!({
+            "name": "read_compliance_report",
+            "description": "Returns the deterministic PII/RGPD compliance classification and immutable Git audit trail as JSON or Markdown (`format: \"md\"`).",
+            "inputSchema": schema_for!(ReadComplianceReportParams),
+        }),
+        json!({
+            "name": "run_ratchet_check",
+            "description": "Evaluates the anti-regression ratchet gate against `base_ref` (default `HEAD`), checking audit score regression, weakened RLS, removed API guards, permissive SQL policies, skipped E2E tests, direct `.routeloom/` edits, and external security errors.",
+            "inputSchema": schema_for!(RunRatchetCheckParams),
         }),
         json!({
             "name": "read_context_pack",

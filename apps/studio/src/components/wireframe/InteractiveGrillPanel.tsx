@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
-import { AlertTriangle, Check, ChevronDown, ChevronRight, FileText, Gavel, LayoutGrid, Scale } from "lucide-react";
-import type { PageIaBlueprint, PageObjectRole, Surface, WireframeBlock } from "../../generated";
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, Check, ChevronDown, ChevronRight, FileText, Gavel, LayoutGrid, Scale, Sparkles } from "lucide-react";
+import { api } from "../../api/client";
+import type { PageGrillQuestion, PageIaBlueprint, PageObjectRole, Surface, WireframeBlock } from "../../generated";
 import { generateUlidId, useStudioStore } from "../../store/useStudioStore";
 import { Button, Chip, InfoNote, type Tone } from "../ui";
 
@@ -46,12 +47,50 @@ export function InteractiveGrillPanel({ surface, blueprint, open, onToggleOpen, 
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [confirmations, setConfirmations] = useState<Record<string, string>>({});
+  const [aiQuestions, setAiQuestions] = useState<PageGrillQuestion[]>([]);
+  const [aiSource, setAiSource] = useState<string | null>(null);
+  const [aiProvider, setAiProvider] = useState<string | null>(null);
+  const [aiNote, setAiNote] = useState<string | null>(null);
+  const [loadingAiGrill, setLoadingAiGrill] = useState(false);
 
   useEffect(() => {
     setShowAllRankedObjects(false);
     setAnswers({});
     setConfirmations({});
+    setAiQuestions([]);
+    setAiSource(null);
+    setAiProvider(null);
+    setAiNote(null);
   }, [surface.id]);
+
+  const mergedQuestions = useMemo(() => {
+    const seen = new Set<string>();
+    const out: PageGrillQuestion[] = [];
+    for (const q of [...blueprint.grill_questions, ...aiQuestions]) {
+      const key = q.question.trim().toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(q);
+      }
+    }
+    return out;
+  }, [blueprint.grill_questions, aiQuestions]);
+
+  async function handleRunAiGrill() {
+    setLoadingAiGrill(true);
+    setAiNote(null);
+    try {
+      const res = await api.runAiGrill(surface.id);
+      setAiQuestions(res.questions ?? []);
+      setAiSource(res.source);
+      setAiProvider(res.provider);
+      setAiNote(res.note ?? null);
+    } catch (err) {
+      setAiNote(err instanceof Error ? err.message : "Approfondissement BYO-AI indisponible.");
+    } finally {
+      setLoadingAiGrill(false);
+    }
+  }
 
   const confirm = (qId: string, msg: string) => setConfirmations((prev) => ({ ...prev, [qId]: msg }));
 
@@ -222,12 +261,28 @@ export function InteractiveGrillPanel({ surface, blueprint, open, onToggleOpen, 
           </div>
 
           <div className="space-y-2">
-            <h2 className="font-display text-xs font-semibold">Grill-me de cette page ({blueprint.grill_questions.length})</h2>
-            {blueprint.grill_questions.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2 className="font-display text-xs font-semibold">Grill-me de cette page ({mergedQuestions.length})</h2>
+                {aiSource && (
+                  <Chip tone={aiSource === "ai" ? "brand" : "neutral"} mono className="px-1.5 py-0 text-[10px]">
+                    {aiSource === "ai" ? `BYO-AI · ${aiProvider ?? "provider"}` : "local"}
+                  </Chip>
+                )}
+              </div>
+              <Button variant="secondary" size="xs" disabled={loadingAiGrill} onClick={() => void handleRunAiGrill()}>
+                <Sparkles className="h-3 w-3" aria-hidden="true" />
+                <span>{loadingAiGrill ? "Analyse…" : "Approfondir (BYO-AI)"}</span>
+              </Button>
+            </div>
+            {aiNote && (
+              <p className="text-[11px]" style={{ color: "var(--text-med)" }}>{aiNote}</p>
+            )}
+            {mergedQuestions.length === 0 ? (
               <p className="text-[11px]" style={{ color: "var(--text-med)" }}>Aucune question ouverte sur cette Surface.</p>
             ) : (
               <ul className="space-y-2.5">
-                {blueprint.grill_questions.map((q) => {
+                {mergedQuestions.map((q) => {
                   const answer = answers[q.id] ?? "";
                   const disabled = !answer.trim() || (busyKey !== null && busyKey.startsWith(`${q.id}:`));
                   const confirmedMsg = confirmations[q.id];

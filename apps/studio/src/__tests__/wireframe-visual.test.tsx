@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../api/client";
 import { WireframeStudioView } from "../components/WireframeStudioView";
 import type { Decision, PageIaBlueprint, Surface } from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
@@ -251,5 +252,39 @@ describe("Visual Wireframe Studio & Interactive Grill-me", () => {
     fireEvent.click(addP2Btn);
     expect(screen.getByText("Bloc P2 ajouté (non enregistré)")).toBeInTheDocument();
     expect(screen.getByText("3 blocs")).toBeInTheDocument();
+  });
+
+  it("augments Grill-me questions via BYO-AI endpoint", async () => {
+    const grillSpy = vi.spyOn(api, "runAiGrill").mockResolvedValue({
+      surface_id: BASE_SURFACE.id,
+      source: "ai",
+      provider: "openai_compatible",
+      questions: [
+        {
+          id: "ai_q1",
+          category: "risk",
+          question: "Que se passe-t-il si le réseau coupe pendant l'action ?",
+          context: "Mode hors ligne",
+        },
+      ],
+    });
+
+    useStudioStore.setState({
+      surfaces: [BASE_SURFACE],
+      selectedId: BASE_SURFACE.id,
+      decisions: [],
+      rules: [],
+      personas: [],
+    });
+
+    render(<WireframeStudioView />);
+    fireEvent.click(await screen.findByRole("button", { name: /Objets classés & Grill-me de cette page/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Approfondir \(BYO-AI\)/i }));
+
+    await waitFor(() => expect(grillSpy).toHaveBeenCalledWith(BASE_SURFACE.id));
+    expect(
+      await screen.findByText(/Que se passe-t-il si le réseau coupe pendant l'action/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/BYO-AI · openai_compatible/i)).toBeInTheDocument();
   });
 });

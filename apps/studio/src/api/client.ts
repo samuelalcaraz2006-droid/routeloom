@@ -26,6 +26,7 @@ import type {
   GeneratedTicket,
   GraphDiffReport,
   MacroIndexPack,
+  PageGrillQuestion,
   PageIaBlueprint,
   PageImplementationContract,
   Persona,
@@ -364,6 +365,14 @@ export interface ArtDirectionRequest {
   reference_urls: string[];
 }
 
+export interface AiGrillResponse {
+  surface_id: string;
+  source: string;
+  provider: string;
+  questions: PageGrillQuestion[];
+  note?: string;
+}
+
 export interface ArtDirectionResponse {
   source: "ai" | "maieutic-local";
   summary: string;
@@ -655,6 +664,11 @@ export const api = {
     requestJson<LiveRegistriesResponse>(
       `/api/design/registries/live?q=${encodeURIComponent(query)}`,
     ),
+  runAiGrill: (surfaceId: string) =>
+    requestJson<AiGrillResponse>("/api/ai/grill", {
+      method: "POST",
+      body: JSON.stringify({ surface_id: surfaceId }),
+    }),
   fetchAiConfig: () => requestJson<AiConfigView>("/api/ai/config"),
   saveAiConfig: (cfg: AiConfigInput) =>
     requestJson<AiConfigView>("/api/ai/config", {

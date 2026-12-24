@@ -219,7 +219,7 @@ export function SidebarNav() {
                       }}
                       aria-current={active ? "page" : undefined}
                       aria-pressed={active}
-                      aria-label={item.label}
+                      aria-label={sidebarCollapsed ? item.label : undefined}
                       title={sidebarCollapsed ? item.label : undefined}
                       className={`relative flex w-full cursor-pointer items-center rounded-[10px] border text-xs transition-colors ${
                         active ? "font-semibold" : "font-medium"

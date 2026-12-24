@@ -317,6 +317,7 @@ pub fn evaluate_ratchet(
     if let Some(root) = repo_root {
         scan_permissive_rls_policies(root, &mut violations);
         scan_skipped_e2e_tests(root, &mut violations);
+        scan_unauthorized_routeloom_edits(root, base_ref, &mut violations);
     }
 
     let passed = violations
@@ -546,6 +547,85 @@ fn collect_files_recursive(
             out.push(path);
         }
     }
+}
+
+fn is_safe_git_ref(base_ref: &str) -> bool {
+    let trimmed = base_ref.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= 128
+        && !trimmed.starts_with('-')
+        && !trimmed.contains("..")
+        && !trimmed
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '\0')
+}
+
+/// Flags direct modifications to canonical `.routeloom/` files outside `staged-proposals/`
+/// and `local/` when comparing against `base_ref`, plus missing `CODEOWNERS` protection.
+fn scan_unauthorized_routeloom_edits(
+    root: &Path,
+    base_ref: &str,
+    violations: &mut Vec<RatchetViolation>,
+) {
+    if !is_safe_git_ref(base_ref) {
+        return;
+    }
+    let output = std::process::Command::new("git")
+        .args(["diff", "--name-only", base_ref, "--", ".routeloom"])
+        .current_dir(root)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output();
+    let Ok(out) = output else {
+        return;
+    };
+    if !out.status.success() {
+        return;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut found_direct = false;
+    for raw_line in stdout.lines() {
+        let rel = raw_line.trim().replace('\\', "/");
+        if rel.is_empty()
+            || !rel.starts_with(".routeloom/")
+            || rel.starts_with(".routeloom/staged-proposals/")
+            || rel.starts_with(".routeloom/local/")
+        {
+            continue;
+        }
+        found_direct = true;
+        violations.push(RatchetViolation {
+            kind: "direct_routeloom_edit".to_owned(),
+            severity: DiagnosticSeverity::Warning,
+            message: "Direct edit to canonical `.routeloom/` file outside `staged-proposals/` (requires human review / CODEOWNERS).".to_owned(),
+            file: Some(rel),
+        });
+    }
+
+    if found_direct && !has_routeloom_codeowners(root) {
+        violations.push(RatchetViolation {
+            kind: "missing_routeloom_codeowners".to_owned(),
+            severity: DiagnosticSeverity::Warning,
+            message: "No `CODEOWNERS` rule protects `.routeloom/` from unreviewed direct edits."
+                .to_owned(),
+            file: None,
+        });
+    }
+}
+
+fn has_routeloom_codeowners(root: &Path) -> bool {
+    for rel in [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"] {
+        let path = root.join(rel);
+        if let Ok(content) = fs::read_to_string(path) {
+            if content.lines().any(|line| {
+                let t = line.trim();
+                !t.starts_with('#') && t.contains(".routeloom")
+            }) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn relative_display(root: &Path, path: &Path) -> String {
@@ -909,5 +989,72 @@ mod tests {
         assert!(!stale.up_to_date);
         assert!(stale.delta_markdown.contains("OUTDATED"));
         assert!(stale.delta_markdown.contains("## 1. Architecture"));
+    }
+
+    #[test]
+    fn ratchet_flags_direct_routeloom_edits_outside_staged_proposals() {
+        let temp = tempfile::TempDir::new().expect("temp dir");
+        let root = temp.path();
+
+        let run_git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(root)
+                .env("GIT_AUTHOR_NAME", "test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .status()
+                .expect("git command");
+            assert!(status.success(), "git {args:?} failed");
+        };
+
+        fs::create_dir_all(root.join(".routeloom/decisions")).expect("dec dir");
+        fs::create_dir_all(root.join(".routeloom/staged-proposals")).expect("staged dir");
+        fs::write(root.join(".routeloom/decisions/dec.toml"), "v = 1\n").expect("write dec");
+        fs::write(
+            root.join(".routeloom/staged-proposals/prop.toml"),
+            "p = 1\n",
+        )
+        .expect("write prop");
+
+        run_git(&["init", "-q"]);
+        run_git(&["add", "."]);
+        run_git(&["commit", "-q", "-m", "init"]);
+
+        // Modify both canonical and staged proposal files.
+        fs::write(root.join(".routeloom/decisions/dec.toml"), "v = 2\n").expect("edit dec");
+        fs::write(
+            root.join(".routeloom/staged-proposals/prop.toml"),
+            "p = 2\n",
+        )
+        .expect("edit prop");
+
+        let mut violations = Vec::new();
+        scan_unauthorized_routeloom_edits(root, "HEAD", &mut violations);
+        let direct: Vec<_> = violations
+            .iter()
+            .filter(|v| v.kind == "direct_routeloom_edit")
+            .collect();
+        assert_eq!(direct.len(), 1);
+        assert_eq!(
+            direct[0].file.as_deref(),
+            Some(".routeloom/decisions/dec.toml")
+        );
+        assert!(violations
+            .iter()
+            .any(|v| v.kind == "missing_routeloom_codeowners"));
+
+        // Adding CODEOWNERS silences missing_routeloom_codeowners while keeping direct_routeloom_edit.
+        fs::create_dir_all(root.join(".github")).expect("gh dir");
+        fs::write(root.join(".github/CODEOWNERS"), ".routeloom/ @owners\n").expect("codeowners");
+        let mut violations2 = Vec::new();
+        scan_unauthorized_routeloom_edits(root, "HEAD", &mut violations2);
+        assert!(!violations2
+            .iter()
+            .any(|v| v.kind == "missing_routeloom_codeowners"));
+        assert!(violations2
+            .iter()
+            .any(|v| v.kind == "direct_routeloom_edit"));
     }
 }

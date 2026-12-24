@@ -14,6 +14,47 @@ function isSensitiveProposal(prop: ProposalListItem): boolean {
   );
 }
 
+type ProposalGovernanceTier = 0 | 1 | 2;
+
+const TIER_META: Record<
+  ProposalGovernanceTier,
+  { label: string; shortLabel: string; tone: "success" | "info" | "warning" }
+> = {
+  0: { label: "Palier 0 · Preuve statique", shortLabel: "Palier 0", tone: "success" },
+  1: { label: "Palier 1 · Regroupé", shortLabel: "Palier 1", tone: "info" },
+  2: { label: "Palier 2 · Gate humaine", shortLabel: "Palier 2", tone: "warning" },
+};
+
+function classifyProposalTier(prop: ProposalListItem): ProposalGovernanceTier {
+  if (
+    isSensitiveProposal(prop) ||
+    prop.patch.op === "create_decision" ||
+    prop.patch.op === "create_business_rule" ||
+    prop.patch.op === "create_scenario"
+  ) {
+    return 2;
+  }
+  const op = prop.patch.op as string;
+  if (
+    prop.author.toLowerCase().includes("scanner") ||
+    op === "update_wireframe" ||
+    op === "update_surface"
+  ) {
+    return 0;
+  }
+  return 1;
+}
+
+function proposalDedupKey(prop: ProposalListItem): string {
+  return `${prop.patch.op}::${JSON.stringify(prop.target_ref)}::${prop.title.trim().toLowerCase()}`;
+}
+
+interface GroupedProposal {
+  primary: ProposalListItem;
+  duplicates: ProposalListItem[];
+  tier: ProposalGovernanceTier;
+}
+
 function ProposalPatchPreview({
   patch,
   surfaces,
@@ -202,6 +243,35 @@ export function ProposalsDrawer() {
 
   const pending = proposals.filter((p) => p.state === "pending");
   const pendingPersonaDrafts = pending.filter((p) => p.kind === "persona_draft");
+  const [tierFilter, setTierFilter] = useState<"all" | ProposalGovernanceTier>("all");
+  const [acceptingTier0, setAcceptingTier0] = useState(false);
+
+  const groupedPending: GroupedProposal[] = (() => {
+    const groups = new Map<string, GroupedProposal>();
+    for (const prop of pending) {
+      const key = proposalDedupKey(prop);
+      const existing = groups.get(key);
+      if (existing) {
+        existing.duplicates.push(prop);
+      } else {
+        groups.set(key, {
+          primary: prop,
+          duplicates: [],
+          tier: classifyProposalTier(prop),
+        });
+      }
+    }
+    return Array.from(groups.values());
+  })();
+
+  const tierCounts: Record<ProposalGovernanceTier, number> = { 0: 0, 1: 0, 2: 0 };
+  for (const g of groupedPending) {
+    tierCounts[g.tier] += 1;
+  }
+  const tier0Primaries = groupedPending.filter((g) => g.tier === 0).map((g) => g.primary);
+  const visibleGroups =
+    tierFilter === "all" ? groupedPending : groupedPending.filter((g) => g.tier === tierFilter);
+
   const [focusedIndex, setFocusedIndex] = useState(0);
   const [acceptingAll, setAcceptingAll] = useState(false);
   const [pendingReject, setPendingReject] = useState<ProposalListItem | null>(null);
@@ -216,7 +286,26 @@ export function ProposalsDrawer() {
   const [duelOptionBStatement, setDuelOptionBStatement] = useState("");
   const [duelWinner, setDuelWinner] = useState<"a" | "b">("a");
   const [duelRationale, setDuelRationale] = useState("");
-  const active = pending[focusedIndex] ?? pending[0] ?? null;
+  const active = visibleGroups[focusedIndex]?.primary ?? visibleGroups[0]?.primary ?? null;
+
+  async function handleAcceptAllTier0() {
+    setAcceptingTier0(true);
+    try {
+      for (const prop of tier0Primaries) {
+        await acceptProposal(prop.id);
+      }
+      setToast(`${tier0Primaries.length} proposition(s) Palier 0 acceptée(s).`);
+    } finally {
+      setAcceptingTier0(false);
+    }
+  }
+
+  async function handleRejectDuplicates(duplicates: ProposalListItem[]) {
+    for (const dup of duplicates) {
+      await rejectProposal(dup.id, "Doublon dédupliqué");
+    }
+    setToast(`${duplicates.length} doublon(s) rejeté(s).`);
+  }
 
   async function handleSubmitDuel(e: React.FormEvent) {
     e.preventDefault();
@@ -503,6 +592,55 @@ export function ProposalsDrawer() {
           )}
         </div>
 
+        {groupedPending.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filtrer par palier de gouvernance">
+            <button
+              type="button"
+              onClick={() => setTierFilter("all")}
+              aria-pressed={tierFilter === "all"}
+              className="cursor-pointer rounded-[7px]"
+            >
+              <Chip tone={tierFilter === "all" ? "brand" : "neutral"} mono className="px-2 py-0.5 text-[10px]">
+                Tous ({groupedPending.length})
+              </Chip>
+            </button>
+            {([0, 1, 2] as const).map((tier) => (
+              <button
+                key={tier}
+                type="button"
+                onClick={() => setTierFilter(tier)}
+                aria-pressed={tierFilter === tier}
+                className="cursor-pointer rounded-[7px]"
+              >
+                <Chip
+                  tone={tierFilter === tier ? TIER_META[tier].tone : "neutral"}
+                  mono
+                  className="px-2 py-0.5 text-[10px]"
+                >
+                  {TIER_META[tier].shortLabel} ({tierCounts[tier]})
+                </Chip>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {tier0Primaries.length > 0 && (
+          <Button
+            variant="secondary"
+            size="xs"
+            disabled={acceptingTier0}
+            onClick={() => void handleAcceptAllTier0()}
+            className="w-full justify-center"
+          >
+            <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              {acceptingTier0
+                ? "Acceptation Palier 0..."
+                : `Tout accepter (Palier 0 · ${tier0Primaries.length})`}
+            </span>
+          </Button>
+        )}
+
         {pendingPersonaDrafts.length >= 2 && (
           <Button
             variant="success"
@@ -535,8 +673,10 @@ export function ProposalsDrawer() {
             </p>
           </InfoNote>
         ) : (
-          pending.map((prop, idx) => {
+          visibleGroups.map((group, idx) => {
+            const prop = group.primary;
             const isActive = active?.id === prop.id;
+            const tierMeta = TIER_META[group.tier];
             return (
               <article
                 key={prop.id}
@@ -548,13 +688,25 @@ export function ProposalsDrawer() {
                   boxShadow: isActive ? "var(--ring-primary), var(--shadow-e2)" : "var(--shadow-e1)",
                 }}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <Chip tone="brand" mono className="px-1.5 py-0 text-[10px]">
-                    {prop.lens} · {prop.kind}
-                  </Chip>
-                  <Chip tone="neutral" className="px-1.5 py-0 text-[10px]">
-                    {prop.origin}
-                  </Chip>
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Chip tone="brand" mono className="px-1.5 py-0 text-[10px]">
+                      {prop.lens} · {prop.kind}
+                    </Chip>
+                    <Chip tone={tierMeta.tone} className="px-1.5 py-0 text-[10px]">
+                      {tierMeta.label}
+                    </Chip>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {group.duplicates.length > 0 && (
+                      <Chip tone="warning" mono className="px-1.5 py-0 text-[10px]">
+                        ×{group.duplicates.length + 1} doublons
+                      </Chip>
+                    )}
+                    <Chip tone="neutral" className="px-1.5 py-0 text-[10px]">
+                      {prop.origin}
+                    </Chip>
+                  </div>
                 </div>
                 <h2 className="mt-2.5 text-sm font-semibold" style={{ color: "var(--text-high)" }}>
                   {prop.title}
@@ -596,6 +748,15 @@ export function ProposalsDrawer() {
                   >
                     <span>Rejeter (R)</span>
                   </Button>
+                  {group.duplicates.length > 0 && (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => void handleRejectDuplicates(group.duplicates)}
+                    >
+                      <span>Rejeter {group.duplicates.length} doublon(s)</span>
+                    </Button>
+                  )}
                   {prop.origin === "local" && (
                     <Button
                       variant="secondary"
