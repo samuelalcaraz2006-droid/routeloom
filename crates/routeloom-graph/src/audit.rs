@@ -86,7 +86,7 @@ impl ProductGraph {
 
         let security_axis = self.score_security(&diagnostics, &api_endpoints);
         let states_axis = self.score_states();
-        let ergonomics_axis = score_ergonomics(&diagnostics);
+        let ergonomics_axis = self.score_ergonomics(&diagnostics);
         let e2e_axis = self.score_e2e(e2e_covered_surfaces, e2e_target_surfaces);
         let design_axis = self.score_design(&contrast_checks);
         let truth_axis = self.score_truth();
@@ -499,6 +499,42 @@ impl ProductGraph {
             issues_count: missing_intents,
         }
     }
+
+    fn score_ergonomics(&self, diagnostics: &routeloom_model::DiagnosticReport) -> AuditAxisScore {
+        let active_surfaces = self
+            .surfaces()
+            .values()
+            .filter(|s| s.status != SurfaceStatus::Deprecated)
+            .count();
+        let denom = active_surfaces.max(10);
+        let overloaded = diagnostics
+            .items
+            .iter()
+            .filter(|i| i.code == DiagnosticCode::SurfaceCognitiveOverload)
+            .count();
+        let orphans = diagnostics
+            .items
+            .iter()
+            .filter(|i| i.code == DiagnosticCode::OrphanSurface)
+            .count();
+        let dead_ends = diagnostics
+            .items
+            .iter()
+            .filter(|i| i.code == DiagnosticCode::DeadEndSurface)
+            .count();
+        let penalty = (overloaded * 120 + orphans * 150 + dead_ends * 100) / denom;
+        let score = clamp_u8(100_usize.saturating_sub(penalty));
+        let issues_count = overloaded + orphans + dead_ends;
+        AuditAxisScore {
+            key: "ergonomics".to_owned(),
+            label: "Ergonomie & Graphe".to_owned(),
+            score,
+            summary: format!(
+                "{overloaded} surchargées · {orphans} orphelines · {dead_ends} culs-de-sac"
+            ),
+            issues_count,
+        }
+    }
 }
 
 fn classify_api_risk(ep: &ApiEndpointSummary) -> &'static str {
@@ -525,36 +561,6 @@ fn risk_rank(risk: &str) -> u8 {
 
 fn clamp_u8(v: usize) -> u8 {
     u8::try_from(v.min(100)).unwrap_or(100)
-}
-
-fn score_ergonomics(diagnostics: &routeloom_model::DiagnosticReport) -> AuditAxisScore {
-    let overloaded = diagnostics
-        .items
-        .iter()
-        .filter(|i| i.code == DiagnosticCode::SurfaceCognitiveOverload)
-        .count();
-    let orphans = diagnostics
-        .items
-        .iter()
-        .filter(|i| i.code == DiagnosticCode::OrphanSurface)
-        .count();
-    let dead_ends = diagnostics
-        .items
-        .iter()
-        .filter(|i| i.code == DiagnosticCode::DeadEndSurface)
-        .count();
-    let penalty = overloaded * 4 + orphans * 5 + dead_ends * 3;
-    let score = clamp_u8(100_usize.saturating_sub(penalty));
-    let issues_count = overloaded + orphans + dead_ends;
-    AuditAxisScore {
-        key: "ergonomics".to_owned(),
-        label: "Ergonomie & Graphe".to_owned(),
-        score,
-        summary: format!(
-            "{overloaded} surchargées · {orphans} orphelines · {dead_ends} culs-de-sac"
-        ),
-        issues_count,
-    }
 }
 
 fn format_endpoint_label(method: &str, path: &str) -> String {
@@ -812,6 +818,76 @@ fn render_markdown_brief(
 #[cfg(test)]
 mod tests {
     use super::format_endpoint_label;
+    use crate::ProductGraph;
+    use chrono::Utc;
+    use routeloom_model::{
+        DiagnosticCode, DiagnosticItem, DiagnosticReport, DiagnosticSeverity, Fidelity, Manifest,
+        RevHash, Surface, SurfaceId, SurfaceKind, SurfaceStates, SurfaceStatus,
+    };
+    use routeloom_store::RepoSnapshot;
+    use std::collections::BTreeMap;
+
+    fn make_graph_with_surfaces(count: usize) -> ProductGraph {
+        let now = Utc::now();
+        let rev: RevHash = "00000000".parse().expect("rev");
+        let mut surfaces = BTreeMap::new();
+        for i in 0..count {
+            let sid: SurfaceId = format!("surf_01j00000000000000000000{:03}", i + 1)
+                .parse()
+                .expect("sid");
+            surfaces.insert(
+                sid.clone(),
+                Surface {
+                    id: sid,
+                    title: format!("Page {i}"),
+                    summary: String::new(),
+                    kind: SurfaceKind::Page,
+                    channel: None,
+                    fidelity: Fidelity::Intention,
+                    status: SurfaceStatus::Existing,
+                    archetype: None,
+                    zone: None,
+                    external_entry: false,
+                    object_refs: Vec::new(),
+                    direct_object_refs: Vec::new(),
+                    replaces_surface_id: None,
+                    code_binding: None,
+                    states: SurfaceStates::default(),
+                    edges: Vec::new(),
+                    signals: Vec::new(),
+                    dom_probe_findings: Vec::new(),
+                    wireframe: None,
+                    validated_refs: BTreeMap::new(),
+                    created_at: now,
+                    updated_at: now,
+                    rev_hash: rev.clone(),
+                },
+            );
+        }
+        ProductGraph::from_snapshot(RepoSnapshot {
+            manifest: Manifest::new("demo", "demo"),
+            decisions: BTreeMap::new(),
+            surfaces,
+            personas: BTreeMap::new(),
+            scenarios: BTreeMap::new(),
+            rules: BTreeMap::new(),
+            objects: BTreeMap::new(),
+            design: None,
+            proposals: BTreeMap::new(),
+            layout: routeloom_model::CanvasLayout::default(),
+            tracker_links: routeloom_model::TrackerLinksFile::default(),
+            parse_errors: Vec::new(),
+        })
+    }
+
+    fn diag_item(code: DiagnosticCode) -> DiagnosticItem {
+        DiagnosticItem {
+            code,
+            severity: DiagnosticSeverity::Warning,
+            entity_id: None,
+            message: String::new(),
+        }
+    }
 
     #[test]
     fn avoids_duplicate_action_prefix_in_endpoint_label() {
@@ -823,5 +899,34 @@ mod tests {
             format_endpoint_label("POST", "/api/invoices"),
             "POST /api/invoices"
         );
+    }
+
+    #[test]
+    fn ergonomics_score_scales_proportionally_with_surface_count() {
+        let small = make_graph_with_surfaces(5);
+        let clean = DiagnosticReport::default();
+        assert_eq!(small.score_ergonomics(&clean).score, 100);
+
+        let mut defects = Vec::new();
+        for _ in 0..14 {
+            defects.push(diag_item(DiagnosticCode::SurfaceCognitiveOverload));
+        }
+        for _ in 0..4 {
+            defects.push(diag_item(DiagnosticCode::OrphanSurface));
+        }
+        for _ in 0..3 {
+            defects.push(diag_item(DiagnosticCode::DeadEndSurface));
+        }
+        let report = DiagnosticReport {
+            warning_count: defects.len(),
+            error_count: 0,
+            items: defects,
+        };
+
+        let large = make_graph_with_surfaces(81);
+        let large_score = large.score_ergonomics(&report).score;
+        assert_eq!(large_score, 69);
+        assert!(large_score > 0);
+        assert!(small.score_ergonomics(&report).score < large_score);
     }
 }

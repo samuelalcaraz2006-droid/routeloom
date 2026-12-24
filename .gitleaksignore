@@ -1,0 +1,2 @@
+# Intentional negative-test fixture in historical commit a11328c (later annotated with gitleaks:allow in 790f640).
+a11328c25414c21d9921ec97551b59620bd14c08:crates/routeloom-server/tests/ai_and_registries_tests.rs:generic-api-key:407

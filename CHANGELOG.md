@@ -8,6 +8,30 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce pr
 
 ### Added
 
+- **Centralisation profonde des outils, Fédération OSS (`ADR-0019`) & Tour de contrôle Studio (`routeloom-scanner-sql`, `routeloom-graph`, `routeloom-server`, `routeloom-mcp`, `routeloom-cli`, `apps/studio`)** :
+  - Linter migrations SQL PostgreSQL réel basé sur **`sqlparser` 0.55** (Apache-2.0) remplaçant l'heuristique ligne par ligne (`CREATE INDEX` non `CONCURRENTLY`, `ADD CONSTRAINT` sans `NOT VALID`, `DROP COLUMN/TABLE`, `ALTER COLUMN TYPE`).
+  - Ingesteur universel **SARIF 2.1.0 + Lighthouse + Knip (v6 `issues[].files[]`) + Squawk 2.75 (`--reporter=json` → SARIF 2.1.0) + `axe-core` CDP** avec sélecteur CSS exact, rétention équitable par outil (40 slots réservés, max 300), exclusion des répertoires éphémères/build (`.routeloom/local/`, `supabase/.temp/`, `.next/`, `dist/`, `build/`, `target/`, `coverage/`, `node_modules/`), corrélation graphe strictement idempotente (préfixe dossier le plus long, expansion `object → surfaces` bornée aux objets directs) et déclassement des warnings lint sur fichiers `*.test.*`/`*.spec.*` en `Info`.
+  - Runner CLI read-only sans shell (`gitleaks` mode `dir` sans `.git` + `--redact`, `osv-scanner`, `oxlint`, `knip --no-progress`, `squawk`, `semgrep`, `trivy`, `lighthouse`), stockage hors dépôt `ExternalAuditStore`, `routeloom tools` et drapeaux `--with-tools` / `--import-sarif` / `--import-lighthouse` / `--import-knip` / `--import-axe` sur `routeloom audit`.
+  - Parseurs natifs **Playwright JSON & JUnit XML** (`ci_parsers.rs`) avec extraction d'indices (`RM-XXX`, `SC-XXX`, routes) et boundary XML strict, pull **Sentry REST** read-only (SSRF strict, token env-only, `dry_run: true` par défaut), et générateur **GitHub Actions + `CODEOWNERS`** sensible à la stack (`routeloom ci init`, `/api/ci/{preview,apply}`).
+  - Tour de contrôle unifiée **`IntegrationsView`** (`Pilotage → Intégrations`, `GET /api/integrations/overview`) centralisant les 6 piliers (audit OSS + `axe-core`, CI Playwright/JUnit & Sentry, GitHub Actions/`CODEOWNERS`, BYO-AI, Trackers PM + Hub multi-agents, extraits MCP).
+  - Garde ratchet anti-édition directe de `.routeloom/` hors `staged-proposals/`/`local/`, outils MCP **`read_compliance_report`** & **`run_ratchet_check`** (**15** ReadOnly / **16** Propose), bouton **« Approfondir (BYO-AI) »** dans `InteractiveGrillPanel` et gouvernance ADR-0018 par paliers (`Tier 0/1/2` + repli des doublons) dans `ProposalsDrawer`.
+  - Profil `[profile.release]` (`lto = "thin"`, `codegen-units = 1`, `strip = true`), cible **`make release`** (`routeloom` + `routeloom-hub`) et `.gitleaksignore` ciblé sur le fixture de test historique.
+
+### Changed
+
+- **Calibrage proportionnel `ergonomics` & détection HMAC (`routeloom-graph`, `routeloom-scanner-nextjs`)** :
+  - Scoring `ergonomics` normalisé par rapport au nombre de surfaces actives (`max(10)`), évitant l'écrasement artificiel à `0/100` sur les dépôts de 60–300+ surfaces.
+  - Suppression du double préfixe `ACTION ACTION` dans `AuditActionItem` et le brief Markdown d'audit (`format_endpoint_label`).
+  - Reconnaissance des gardes cryptographiques HMAC / jetons signés (`timingSafeEqual`, `verifyHmac`, `verifySignature`, `verifySignedToken`, `jwtVerify`, `createHmac`) à travers les helpers locaux importés.
+  - Routage de `oxlint`, `eslint`, `biome` et `knip` vers l'axe `ergonomics` plutôt que `truth`.
+
+### Fixed
+
+- **Accessibilité WCAG 2.1 AA Studio (desktop & mobile `375×812`)** : correction du contraste clair/sombre, titre `<h1>` et `label-content-name-mismatch` dans `TopBar`, cibles tactiles `≥ 44×44px` sur `< 640px` (`CanvasView`, `SidebarNav`, `TopBar`, `styles.css`), et retrait d'`opacity-80` sur les compteurs de zone (`0 axe-core`, `0 contrast`, `0 overflow`, `0 touch_target` en sonde CDP live).
+- **Hygiène TypeScript & Vite** : 35 erreurs `tsc --noEmit` pré-existantes résolues (`0` erreur) et découpage fonctionnel `manualChunks(id)` sans chunk vide.
+
+### Added (socle antérieur `[Unreleased]`)
+
 - **Pilier C — Intégrations live bout-en-bout : Sync Trackers `Linear`/`GitHub`/`Jira`, Radar `routeloom-hub` live & Ingestion Multi-Stack (`routeloom-server`, `apps/studio`)** :
   - Clients HTTP `reqwest` (`rustls-tls`, timeout 20 s, sans redirection, garde SSRF et refus explicite en `--offline`/`--no-ai` ou identifiants manquants) dans `tracker_sync.rs` avec calcul réel de `live_write_available` : **Linear GraphQL** (`issueCreate` + pull d'état), **GitHub Issues REST** (détection `owner/repo` via `$GITHUB_REPOSITORY` ou `git remote origin`) et **Jira REST v3** (ADF + Basic Auth), persistance des `TrackerLink` dans `.routeloom/tracker/links.toml`, nouvelle route `POST /api/tracker/pull` et boutons **« Synchroniser en live »** / **« Tirer les statuts (Pull) »** dans `SpecsExportView`.
   - Proxy async `hub_client.rs` + stockage hors dépôt `hub-config.json` (`GET /api/hub/status`, `PUT /api/hub/config`, `POST /api/hub/leases` préservant `201 Created` et `409 Conflict`, `DELETE /api/hub/leases/{lease_id}`), bouton live interactif remplaçant la pastille statique dans `CanvasView` et tiroir **`HubRadarDrawer`** (connexion, leases actifs, alertes de collision `409`, ordre de merge PR et journal de provenance).

@@ -32,7 +32,7 @@
 | **Phase 4** | `v0.3.0-alpha.N` *(livré sur `staging`)* | **Gouvernance Anti-Triche, Contrats Versionnés & AgentOps** | 5, 6 | Cliquet anti-triche, `contract_hash`, découpage parallèle `slice`, `AiProviderPort` BYO-AI & routage `TaskTier`. |
 | **Phase 5** | **`v0.3.0`** *(livré sur `staging`, pré-release)* | **Distribution 1-Commande, Sync Trackers & Écosystème** | 8 | Magie `< 10s` via `npx routeloom`/Homebrew, Linear bidirectionnel, Loom Packs & scanners multi-stacks. |
 | **Phase 6** | **`v0.4.0`** *(livré sur `staging`, opt-in)* | **Hub 100+ Agents, Prod Vivante & Conformité RGPD** | 5 (temps réel), 7 | `routeloom-hub` self-hosted (`Semantic Leases`, Radar Live), boucle Sentry/CI → Canvas, PII/RGPD & Audit Trail. |
-| **Fédération OSS** | `ADR-0019` *(livré sur `staging`)* | **Moteurs Open Source Fédérés (SARIF/JSON, AST SQL, `axe-core`)** | 4, 5, 7 | `sqlparser` AST Postgres, ingesteur SARIF 2.1.0 + Lighthouse/Knip/`axe-core`, runner CLI safe (`gitleaks`/`osv-scanner`/`oxlint`), priorité sécurité équitable. |
+| **Fédération OSS** | `ADR-0019` *(livré sur `staging`)* | **Moteurs Open Source Fédérés, Centralisation CI & Tour de Contrôle** | 4, 5, 7 | `sqlparser` AST Postgres, SARIF 2.1.0 + Lighthouse/Knip v6/Squawk 2.75/`axe-core` CDP, runner CLI safe (`gitleaks`/`osv-scanner`/`oxlint`/`knip`/`squawk`), Playwright/JUnit/Sentry pull, `routeloom ci init`, `IntegrationsView`, MCP 15/16, WCAG mobile `44×44px` (`0` finding), `ergonomics` proportionnel, `make release`. |
 | **Post-terrain** | **`v1.0.0`** | **Stabilisation 1.0** | — | Réservé à la stabilisation après **≥ 1 mois d’usage réel** sur `v0.3.x` / `v0.4.x` sans régression bloquante. |
 
 ---

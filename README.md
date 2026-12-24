@@ -40,6 +40,7 @@ Voir la [Feuille de route détaillée](./docs/ROADMAP.md) :
 | **V0.1** | Scanner Next.js App Router, Canvas 2D compact/dépliable, Arbre de Décisions + *Blast Radius*, Packs N1–N3, MCP bridge, `routeloom check` |
 | **V0.2** | Wireframe sémantique, split côte à côte, reverse-proxy `*.localhost` authentifié hors dépôt, Personas, Walkthrough, Matrice des trous |
 | **V0.5** | Règles métier (`RM-XXX`), Objets/RLS, Passe Sécurité Fonctionnelle, CI SARIF / `diff` PR / `pr-guard`, Design System lean, Backlog MD + Linear |
+| **Fédération OSS** | `ADR-0019` *(sur `staging`)* | `sqlparser` AST SQL, ingesteur universel SARIF 2.1.0 / Lighthouse / Knip v6 / Squawk 2.75 / `axe-core` CDP, parseurs Playwright JSON & JUnit XML, pull Sentry read-only, `routeloom ci init`, Tour de contrôle `IntegrationsView`, MCP 15/16 outils, profil `--release` |
 | **V1.0** | `AiProviderPort` (OpenAI-compatible + CLI générique), `--offline` / `--no-ai`, CA privées, packaging 1-commande sans `postinstall`, SBOM & Cosign |
 
 ---
@@ -50,23 +51,22 @@ Voir la [Feuille de route détaillée](./docs/ROADMAP.md) :
 # Construire le Studio et vérifier tout le workspace
 make check
 
-# Initialiser et ingérer un dépôt Next.js + SQL/RLS (ex. fixture demo-saas)
-cargo run -p routeloom-cli -- --root examples/demo-saas init --name demo-saas
-cargo run -p routeloom-cli -- --root examples/demo-saas scan --apply
-cargo run -p routeloom-cli -- --root examples/demo-saas check --scope security --format sarif
+# Compiler les binaires optimisés (target/release/routeloom & routeloom-hub)
+make release
 
-# Compiler SPEC.md / ROADMAP.md / backlog JSON Linear (travail restant uniquement)
-cargo run -p routeloom-cli -- --root examples/demo-saas compile --only-gaps --out-dir ./out
+# Initialiser, scanner et lancer un audit fédéré (outillage OSS installé sur PATH)
+routeloom --root /chemin/du/depot init --name mon-app
+routeloom --root /chemin/du/depot scan --apply
+routeloom --root /chemin/du/depot audit --with-tools --format md
+routeloom --root /chemin/du/depot ci init --dry-run
 
-# Lancer le Studio 2D + API loopback (127.0.0.1:4747)
-cargo run -p routeloom-cli -- --root examples/demo-saas dev
+# Importer un rapport Playwright JSON ou JUnit XML / vérifier le cliquet PR
+routeloom --root /chemin/du/depot signals import-playwright report.json
+routeloom --root /chemin/du/depot diff origin/staging --ci --ratchet
 
-# Émettre les packs agentiques compacts (ingestion & Page IA)
-cargo run -p routeloom-cli -- --root examples/demo-saas pack ingestion --json
-cargo run -p routeloom-cli -- --root examples/demo-saas pack page-ia <surface_id> --json
-
-# Brancher un agent IA en MCP (stdio JSON-RPC 2.0, pont live vers le daemon si actif)
-cargo run -p routeloom-cli -- --root examples/demo-saas mcp
+# Vérifier les outils externes et lancer le Studio 2D (127.0.0.1:4747)
+routeloom tools
+routeloom --root /chemin/du/depot dev
 ```
 
 ---
@@ -74,7 +74,7 @@ cargo run -p routeloom-cli -- --root examples/demo-saas mcp
 ## Documentation fondatrice
 
 - [GLOSSARY.md](./GLOSSARY.md) — Langage métier canonique du domaine RouteLoom
-- [docs/adr/](./docs/adr/) — Décisions d'architecture (`ADR-0001` à `ADR-0014`)
+- [docs/adr/](./docs/adr/) — Décisions d'architecture (`ADR-0001` à `ADR-0019`)
 - [docs/ROADMAP.md](./docs/ROADMAP.md) — Paliers de livraison et canaux de release
 - [docs/discovery/BRAINSTORM.md](./docs/discovery/BRAINSTORM.md) — Carnet de cadrage (archive)
 - [docs/discovery/SWARM_BRAINSTORM.md](./docs/discovery/SWARM_BRAINSTORM.md) — Synthèse critique multi-spécialistes (archive)
