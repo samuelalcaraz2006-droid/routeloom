@@ -2,10 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use routeloom_model::{
-    BusinessRule, DesignTokenCategory, EdgeKind, FeatureImplementationContract,
-    FeatureReadinessSummary, ObjectId, Proposal, ProposalState, ReadingPriority,
-    RedesignParityReport, StateCoverage, Surface, SurfaceId, SurfaceStatus, WaveDigestItem,
-    WireframeBlock,
+    BusinessRule, EdgeKind, FeatureImplementationContract, FeatureReadinessSummary, ObjectId,
+    Persona, PersonaAccessLevel, Proposal, ProposalState, ReadingPriority, RedesignParityReport,
+    StateCoverage, Surface, SurfaceId, SurfaceStatus, WaveDigestItem, WireframeBlock,
 };
 
 use crate::error::GraphError;
@@ -164,8 +163,27 @@ impl ProductGraph {
             .collect();
         write_feature_invariants_section(&mut md, &direct_objs);
 
-        // 7. Design System tokens & primitives summary.
-        self.write_feature_design_section(&mut md);
+        // 6 bis. Field constraints rules across personas accessing at least one surface in the zone.
+        let zone_personas: Vec<&Persona> = self
+            .personas()
+            .values()
+            .filter(|p| {
+                surfaces
+                    .iter()
+                    .any(|s| p.access_for(&s.id) != PersonaAccessLevel::Blocked)
+            })
+            .collect();
+        crate::page_ia::write_field_constraints_section(
+            &mut md,
+            "## 6 bis. Contraintes terrain (Personas)",
+            &zone_personas,
+        );
+
+        // 6 ter. Aggregated field signals and DOM probe findings across the zone.
+        write_feature_signals_and_probes_summary(&mut md, &surfaces);
+
+        // 7. Design System tokens, primitives & Living Art Direction summary.
+        self.write_feature_design_section(&mut md, target_zone);
 
         let estimated_tokens = crate::packs::estimate_tokens(&md);
         Ok(FeatureImplementationContract {
@@ -361,45 +379,16 @@ impl ProductGraph {
         }
     }
 
-    fn write_feature_design_section(&self, md: &mut String) {
+    fn write_feature_design_section(&self, md: &mut String, zone: &str) {
         let Some(design) = self.design() else {
             return;
         };
-        let _ = writeln!(md, "\n## 6. Tokens Design System & Primitives");
-        let colors: Vec<String> = design
-            .tokens
-            .iter()
-            .filter(|t| t.category == DesignTokenCategory::Color)
-            .take(10)
-            .map(|t| format!("`{}`: `{}`", t.name, t.value))
-            .collect();
-        let fonts_radii: Vec<String> = design
-            .tokens
-            .iter()
-            .filter(|t| {
-                matches!(
-                    t.category,
-                    DesignTokenCategory::Font | DesignTokenCategory::Radius
-                )
-            })
-            .take(8)
-            .map(|t| format!("`{}`: `{}`", t.name, t.value))
-            .collect();
-        if !colors.is_empty() {
-            let _ = writeln!(md, "- **Couleurs** : {}", colors.join(" · "));
-        }
-        if !fonts_radii.is_empty() {
-            let _ = writeln!(md, "- **Typo & Rayons** : {}", fonts_radii.join(" · "));
-        }
-        if !design.components.is_empty() {
-            let comps: Vec<&str> = design
-                .components
-                .iter()
-                .take(15)
-                .map(|c| c.name.as_str())
-                .collect();
-            let _ = writeln!(md, "- **Primitives UI** : {}", comps.join(", "));
-        }
+        crate::page_ia::write_design_contract_section(
+            md,
+            "## 7. Tokens Design System, Primitives & Direction Artistique",
+            design,
+            Some(zone),
+        );
     }
 }
 
@@ -703,6 +692,59 @@ fn write_feature_invariants_section(md: &mut String, objects: &[&routeloom_model
     }
 }
 
+fn write_feature_signals_and_probes_summary(md: &mut String, surfaces: &[&Surface]) {
+    let signal_entries: usize = surfaces.iter().map(|s| s.signals.len()).sum();
+    let signal_occurrences: u64 = surfaces
+        .iter()
+        .flat_map(|s| s.signals.iter())
+        .map(|sig| u64::from(sig.count))
+        .sum();
+    let probe_count: usize = surfaces.iter().map(|s| s.dom_probe_findings.len()).sum();
+
+    if signal_entries == 0 && probe_count == 0 {
+        return;
+    }
+
+    let mut sig_by_severity: BTreeMap<&str, usize> = BTreeMap::new();
+    for sig in surfaces.iter().flat_map(|s| s.signals.iter()) {
+        *sig_by_severity.entry(sig.severity.as_str()).or_insert(0) += 1;
+    }
+    let mut probe_by_severity: BTreeMap<&str, usize> = BTreeMap::new();
+    for finding in surfaces.iter().flat_map(|s| s.dom_probe_findings.iter()) {
+        *probe_by_severity
+            .entry(finding.severity.as_str())
+            .or_insert(0) += 1;
+    }
+
+    let _ = writeln!(md, "\n## 6 ter. Signaux terrain & Sondes DOM (agrégé)");
+    let sig_detail = if sig_by_severity.is_empty() {
+        String::new()
+    } else {
+        let parts: Vec<String> = sig_by_severity
+            .into_iter()
+            .map(|(k, v)| format!("{k}: {v}"))
+            .collect();
+        format!(" ({})", parts.join(", "))
+    };
+    let probe_detail = if probe_by_severity.is_empty() {
+        String::new()
+    } else {
+        let parts: Vec<String> = probe_by_severity
+            .into_iter()
+            .map(|(k, v)| format!("{k}: {v}"))
+            .collect();
+        format!(" ({})", parts.join(", "))
+    };
+    let _ = writeln!(
+        md,
+        "- **Signaux terrain** : `{signal_entries}` entrée(s) · `{signal_occurrences}` occurrence(s){sig_detail}"
+    );
+    let _ = writeln!(
+        md,
+        "- **Sondes DOM** : `{probe_count}` anomalie(s){probe_detail}"
+    );
+}
+
 impl ProductGraph {
     /// Builds risk-ranked zone review digests for the Truth-Driven loop.
     #[must_use]
@@ -827,6 +869,8 @@ mod tests {
             }),
             states: SurfaceStates::default(),
             edges: Vec::new(),
+            signals: Vec::new(),
+            dom_probe_findings: Vec::new(),
             wireframe: None,
             validated_refs: BTreeMap::new(),
             created_at: ts,
@@ -855,6 +899,7 @@ mod tests {
             rev_hash: "00000000".parse::<RevHash>().unwrap(),
             surface_access: BTreeMap::new(),
             validated_refs: BTreeMap::new(),
+            field_constraints: None,
         };
         persona.refresh_rev_hash().unwrap();
 

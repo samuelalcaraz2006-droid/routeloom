@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ApprovedRegistryEntry",
+  "description": "Curated external component registry entry approved for the project.",
+  "type": "object",
+  "required": [
+    "category",
+    "install_cmd",
+    "js_weight_note",
+    "name",
+    "url",
+    "when_to_avoid",
+    "when_to_use"
+  ],
+  "properties": {
+    "category": {
+      "type": "string"
+    },
+    "install_cmd": {
+      "type": "string"
+    },
+    "js_weight_note": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "url": {
+      "type": "string"
+    },
+    "when_to_avoid": {
+      "type": "string"
+    },
+    "when_to_use": {
+      "type": "string"
+    }
+  }
+}

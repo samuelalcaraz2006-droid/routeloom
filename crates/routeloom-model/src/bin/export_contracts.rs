@@ -3,11 +3,12 @@ use std::fs;
 use std::path::PathBuf;
 
 use routeloom_model::{
-    all_json_schemas, AuditReport, BlastRadiusReport, BusinessRule, CanvasLayout, CompiledBundle,
-    DaemonEvent, Decision, DesignContract, DiagnosticReport, DomainObject, EntityStatusSummary,
-    FeatureImplementationContract, FeatureReadinessSummary, FocusedContextPack, GraphDiffReport,
-    MacroIndexPack, Manifest, PageIaBlueprint, PageImplementationContract, Persona, Proposal,
-    RedesignParityReport, Scenario, Surface, TrackerLinksFile, UserPreferences, WaveDigestItem,
+    all_json_schemas, ApprovedRegistryEntry, AuditReport, BlastRadiusReport, BusinessRule,
+    CanvasLayout, CompiledBundle, DaemonEvent, Decision, DesignContract, DiagnosticReport,
+    DomainObject, EntityStatusSummary, FeatureImplementationContract, FeatureReadinessSummary,
+    FocusedContextPack, GraphDiffReport, MacroIndexPack, Manifest, PageIaBlueprint,
+    PageImplementationContract, Persona, Proposal, RedesignParityReport, Scenario, Surface,
+    TrackerLinksFile, UserPreferences, WaveDigestItem,
 };
 use ts_rs::TS;
 
@@ -68,6 +69,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     DaemonEvent::export_all_to(&ts_dir)?;
     PageIaBlueprint::export_all_to(&ts_dir)?;
     DesignContract::export_all_to(&ts_dir)?;
+    ApprovedRegistryEntry::export_all_to(&ts_dir)?;
     RedesignParityReport::export_all_to(&ts_dir)?;
     PageImplementationContract::export_all_to(&ts_dir)?;
     FeatureReadinessSummary::export_all_to(&ts_dir)?;

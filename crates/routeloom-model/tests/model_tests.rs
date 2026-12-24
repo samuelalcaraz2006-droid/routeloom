@@ -2,17 +2,19 @@ use std::collections::BTreeMap;
 
 use chrono::{TimeZone, Utc};
 use routeloom_model::{
-    all_json_schemas, BindingConfidence, BindingOrigin, BusinessRule, CanvasLayout,
-    CanvasNodeLayout, CanvasNote, CodeBinding, CompiledBundle, Decision, DecisionId,
-    DecisionStatus, DiagnosticReport, DomainObject, EdgeKind, EntityId, ErrorCost, Fidelity,
-    GeneratedTicket, LifecycleTransition, Manifest, ObjectField, ObjectId, ObjectLifecycle,
+    all_json_schemas, ApprovedRegistryEntry, ArtDirectionBrief, BindingConfidence, BindingOrigin,
+    BusinessRule, CanvasLayout, CanvasNodeLayout, CanvasNote, CodeBinding, CompiledBundle,
+    Decision, DecisionId, DecisionStatus, DesignComponentRef, DesignContract, DesignToken,
+    DesignTokenCategory, DiagnosticReport, DomProbeFinding, DomainObject, EdgeKind, EntityId,
+    ErrorCost, ExpressivenessLevel, Fidelity, FieldConstraints, GeneratedTicket,
+    LifecycleTransition, Manifest, MotionProfile, ObjectField, ObjectId, ObjectLifecycle,
     OffAppChannel, Persona, PersonaAccessLevel, PersonaId, Proposal, ProposalId, ProposalKind,
     ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef, ReadingPriority, RelativePath,
     RevHash, RlsPermissions, RuleId, RuleSeverity, Scenario, ScenarioId, ScenarioStep,
     SqlPolicySummary, StateCoverage, Surface, SurfaceArchetype, SurfaceEdge, SurfaceId,
-    SurfaceKind, SurfaceStateKey, SurfaceStates, SurfaceStatus, TechComfort, TrackerLink,
-    TrackerLinksFile, TrackerProvider, TrackerTicketStatus, UsageFrequency, WireframeBlock,
-    WireframeSpec,
+    SurfaceKind, SurfaceSignal, SurfaceStateKey, SurfaceStates, SurfaceStatus, TechComfort,
+    TrackerLink, TrackerLinksFile, TrackerProvider, TrackerTicketStatus, UsageFrequency,
+    WireframeBlock, WireframeSpec,
 };
 
 fn sample_decision() -> Decision {
@@ -76,6 +78,8 @@ fn sample_surface(target_id: SurfaceId) -> Surface {
             to_state: Some(SurfaceStateKey::Normal),
             preserves_context: Some(true),
         }],
+        signals: Vec::new(),
+        dom_probe_findings: Vec::new(),
         wireframe: None,
         validated_refs: BTreeMap::new(),
         created_at: ts,
@@ -391,7 +395,7 @@ fn v06_proposal_patches_roundtrip_toml_without_value_after_table() {
 #[test]
 fn generates_all_json_schemas() {
     let schemas = all_json_schemas();
-    assert_eq!(schemas.len(), 26);
+    assert_eq!(schemas.len(), 27);
     for (name, schema) in schemas {
         let json = serde_json::to_string(&schema).unwrap();
         assert!(!json.is_empty(), "empty schema for {name}");
@@ -430,6 +434,7 @@ fn persona_and_scenario_ids_validate_hash_and_toml_roundtrip() {
             PersonaAccessLevel::Blocked,
         )]),
         validated_refs: std::collections::BTreeMap::new(),
+        field_constraints: None,
     };
     persona.normalize();
     assert_eq!(persona.name, "Invité");
@@ -718,4 +723,177 @@ fn tracker_links_and_compiled_bundle_roundtrip() {
     let bundle_json = serde_json::to_string(&bundle).unwrap();
     let bundle_parsed: CompiledBundle = serde_json::from_str(&bundle_json).unwrap();
     assert_eq!(bundle, bundle_parsed);
+}
+
+#[test]
+fn v06_design_contract_roundtrips_toml() {
+    let ts = Utc.with_ymd_and_hms(2026, 12, 24, 11, 0, 0).unwrap();
+
+    let mut design = DesignContract {
+        theme_summary: "Warm editorial workspace".to_owned(),
+        source_files: vec!["globals.css".to_owned(), "theme.css".to_owned()],
+        canonical_glossary: vec!["Devis".to_owned(), "Client".to_owned(), "Devis".to_owned()],
+        anti_patterns: vec![
+            "Neon gradients".to_owned(),
+            "Tiny 10px labels".to_owned(),
+            "Neon gradients".to_owned(),
+        ],
+        updated_at: ts,
+        rev_hash: RevHash::try_from("00000000".to_owned()).unwrap(),
+        tokens: vec![DesignToken {
+            name: "--bg".to_owned(),
+            value: "#fafaf9".to_owned(),
+            category: DesignTokenCategory::Color,
+            source_file: "globals.css".to_owned(),
+        }],
+        components: vec![DesignComponentRef {
+            name: "Button".to_owned(),
+            source_file: "components/ui/button.tsx".to_owned(),
+            kind: "primitive".to_owned(),
+        }],
+        approved_registries: vec![ApprovedRegistryEntry {
+            name: "shadcn-ui".to_owned(),
+            url: "https://ui.shadcn.com".to_owned(),
+            category: "primitives".to_owned(),
+            install_cmd: "npx shadcn@latest add button".to_owned(),
+            js_weight_note: "Zero runtime overhead beyond Radix primitive".to_owned(),
+            when_to_use: "Standard interactive controls".to_owned(),
+            when_to_avoid: "Heavy decorative marketing blocks".to_owned(),
+        }],
+        expressiveness_by_zone: BTreeMap::from([
+            ("marketing".to_owned(), ExpressivenessLevel::Expressive),
+            ("quotes".to_owned(), ExpressivenessLevel::TactileFast),
+            ("audit".to_owned(), ExpressivenessLevel::Surgical),
+        ]),
+        motion_profile: Some(MotionProfile {
+            style: "crisp-spring".to_owned(),
+            duration_ms_min: 120,
+            duration_ms_max: 240,
+            prefers_reduced_motion_fallback: true,
+            allow_3d_depth: false,
+        }),
+        art_direction: Some(ArtDirectionBrief {
+            door: "guided".to_owned(),
+            selected_direction: "Calm Atelier".to_owned(),
+            rejected_directions: vec!["Dark Cockpit".to_owned()],
+            calm_to_spectacular: 30,
+            warm_to_surgical: 55,
+            editorial_to_app: 70,
+            reference_urls: vec!["https://example.com/ref".to_owned()],
+            layer_layout: "Airy two-column split".to_owned(),
+            layer_palette: "Warm stone neutral with single cobalt accent".to_owned(),
+            layer_motion: "Subtle fade and height transitions".to_owned(),
+        }),
+    };
+    design.normalize();
+    assert_eq!(
+        design.canonical_glossary,
+        vec!["Client".to_owned(), "Devis".to_owned()]
+    );
+    assert_eq!(
+        design.anti_patterns,
+        vec!["Neon gradients".to_owned(), "Tiny 10px labels".to_owned()]
+    );
+    design.refresh_rev_hash().unwrap();
+
+    let design_toml =
+        toml::to_string_pretty(&design).expect("DesignContract TOML without ValueAfterTable");
+    let design_parsed: DesignContract = toml::from_str(&design_toml).expect("DesignContract parse");
+    assert_eq!(design, design_parsed);
+
+    // Changing art direction or motion profile changes semantic hash.
+    let mut altered_design = design.clone();
+    altered_design
+        .motion_profile
+        .as_mut()
+        .unwrap()
+        .allow_3d_depth = true;
+    assert_ne!(
+        design.rev_hash,
+        altered_design.compute_semantic_hash().unwrap()
+    );
+
+    // Backwards compatibility: minimal pre-v0.6 DesignContract TOML parses with defaults.
+    let minimal_design_toml = format!(
+        "updated_at = \"{}\"\nrev_hash = \"00000000\"\n",
+        ts.to_rfc3339()
+    );
+    let minimal_design: DesignContract = toml::from_str(&minimal_design_toml).unwrap();
+    assert_eq!(minimal_design.canonical_glossary, Vec::<String>::new());
+    assert_eq!(minimal_design.anti_patterns, Vec::<String>::new());
+    assert_eq!(
+        minimal_design.approved_registries,
+        Vec::<ApprovedRegistryEntry>::new()
+    );
+    assert!(minimal_design.expressiveness_by_zone.is_empty());
+    assert!(minimal_design.motion_profile.is_none());
+    assert!(minimal_design.art_direction.is_none());
+    assert_eq!(
+        ExpressivenessLevel::default(),
+        ExpressivenessLevel::TactileFast
+    );
+}
+
+#[test]
+fn v06_persona_field_constraints_roundtrips_toml() {
+    let ts = Utc.with_ymd_and_hms(2026, 12, 24, 11, 0, 0).unwrap();
+    let mut persona = Persona {
+        id: PersonaId::generate(),
+        name: "Technicien terrain".to_owned(),
+        role: "field_tech".to_owned(),
+        plan: "team".to_owned(),
+        context: "Interventions sur site".to_owned(),
+        frequency: UsageFrequency::Daily,
+        tech_comfort: TechComfort::Medium,
+        error_cost: ErrorCost::High,
+        created_at: ts,
+        updated_at: ts,
+        rev_hash: RevHash::try_from("00000000".to_owned()).unwrap(),
+        surface_access: BTreeMap::from([(SurfaceId::generate(), PersonaAccessLevel::Allowed)]),
+        validated_refs: BTreeMap::from([(
+            EntityId::from(DecisionId::generate()),
+            RevHash::try_from("abcdef12".to_owned()).unwrap(),
+        )]),
+        field_constraints: Some(FieldConstraints {
+            device: "mobile_gloves".to_owned(),
+            environment: "outdoor_sunlight".to_owned(),
+            network: "flaky_3g".to_owned(),
+            time_pressure: "high".to_owned(),
+            min_touch_target_px: 48,
+            require_aaa_contrast: true,
+            offline_retry_required: true,
+        }),
+    };
+    persona.refresh_rev_hash().unwrap();
+    let persona_toml =
+        toml::to_string_pretty(&persona).expect("Persona TOML without ValueAfterTable");
+    let persona_parsed: Persona = toml::from_str(&persona_toml).expect("Persona parse");
+    assert_eq!(persona, persona_parsed);
+}
+
+#[test]
+fn v06_surface_signals_and_dom_probes_roundtrip_toml() {
+    let mut surface = sample_surface(SurfaceId::generate());
+    let base_surface_hash = surface.compute_semantic_hash().unwrap();
+    surface.signals.push(SurfaceSignal {
+        id: "sig_01".to_owned(),
+        source: "support".to_owned(),
+        severity: "high".to_owned(),
+        summary: "Users lose draft on reconnect".to_owned(),
+        count: 14,
+    });
+    surface.dom_probe_findings.push(DomProbeFinding {
+        viewport: "390x844".to_owned(),
+        kind: "touch_target_too_small".to_owned(),
+        selector: "button.save-inline".to_owned(),
+        severity: "warning".to_owned(),
+        message: "Target is 28x28px (< 48px required)".to_owned(),
+    });
+    // Runtime signals and DOM probe findings do not churn semantic rev_hash.
+    assert_eq!(base_surface_hash, surface.compute_semantic_hash().unwrap());
+
+    let surface_toml =
+        toml::to_string_pretty(&surface).expect("Surface TOML without ValueAfterTable");
+    let surface_parsed: Surface = toml::from_str(&surface_toml).expect("Surface parse");
+    assert_eq!(surface, surface_parsed);
 }

@@ -210,6 +210,26 @@ pub struct WireframeSpec {
     pub blocks: Vec<WireframeBlock>,
 }
 
+/// Real-world field signal attached to a Surface (support ticket, analytics, error telemetry).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema, TS)]
+pub struct SurfaceSignal {
+    pub id: String,
+    pub source: String,
+    pub severity: String,
+    pub summary: String,
+    pub count: u32,
+}
+
+/// Automated DOM/viewport probe finding attached to a Surface.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema, TS)]
+pub struct DomProbeFinding {
+    pub viewport: String,
+    pub kind: String,
+    pub selector: String,
+    pub severity: String,
+    pub message: String,
+}
+
 /// Full interaction container represented as one node on the RouteLoom canvas.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct Surface {
@@ -247,6 +267,10 @@ pub struct Surface {
     pub states: SurfaceStates,
     #[serde(default)]
     pub edges: Vec<SurfaceEdge>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signals: Vec<SurfaceSignal>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dom_probe_findings: Vec<DomProbeFinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub wireframe: Option<WireframeSpec>,

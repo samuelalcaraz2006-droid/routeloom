@@ -1,4 +1,5 @@
 import type {
+  ApprovedRegistryEntry,
   AuditReport,
   BlastRadiusReport,
   BusinessRule,
@@ -9,6 +10,7 @@ import type {
   DesignContract,
   DiagnosticReport,
   DomainObject,
+  DomProbeFinding,
   EntityStatusSummary,
   FeatureImplementationContract,
   FeatureReadinessSummary,
@@ -22,6 +24,7 @@ import type {
   RedesignParityReport,
   Scenario,
   Surface,
+  SurfaceSignal,
   TrackerLink,
   UserPreferences,
   WaveDigestItem,
@@ -205,6 +208,19 @@ export const api = {
     requestJson<Surface>(`/api/surfaces/${encodeURIComponent(surfaceId)}/reconcile`, {
       method: "POST",
     }),
+  submitDomProbe: (surfaceId: string, findings: DomProbeFinding[], replace = true) =>
+    requestJson<Surface>(
+      `/api/surfaces/${encodeURIComponent(surfaceId)}/dom-probe?replace=${replace ? "true" : "false"}`,
+      {
+        method: "POST",
+        body: JSON.stringify(findings),
+      },
+    ),
+  addSurfaceSignal: (surfaceId: string, signal: SurfaceSignal) =>
+    requestJson<Surface>(`/api/surfaces/${encodeURIComponent(surfaceId)}/signals`, {
+      method: "POST",
+      body: JSON.stringify(signal),
+    }),
 
   createPersona: (persona: Persona) =>
     requestJson<Persona>("/api/personas", {
@@ -302,6 +318,7 @@ export const api = {
       `/api/surfaces/${encodeURIComponent(surfaceId)}/page-contract`,
     ),
   fetchDesign: () => requestJson<DesignContract | null>("/api/design"),
+  fetchDesignRegistries: () => requestJson<ApprovedRegistryEntry[]>("/api/design/registries"),
   saveDesign: (design: DesignContract) =>
     requestJson<DesignContract>("/api/design", {
       method: "PUT",

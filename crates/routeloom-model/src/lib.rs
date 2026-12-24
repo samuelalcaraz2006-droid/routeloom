@@ -23,7 +23,10 @@ use schemars::schema::RootSchema;
 use schemars::schema_for;
 
 pub use decision::{Decision, DecisionStatus};
-pub use design::{DesignComponentRef, DesignContract, DesignToken, DesignTokenCategory};
+pub use design::{
+    ApprovedRegistryEntry, ArtDirectionBrief, DesignComponentRef, DesignContract, DesignToken,
+    DesignTokenCategory, ExpressivenessLevel, MotionProfile,
+};
 pub use error::ModelError;
 pub use hash::{compute_rev_hash, RevHash, StaleDetail, StaleReason, StaleStatus};
 pub use ids::{
@@ -40,7 +43,9 @@ pub use object::{
     ApiEndpointAudit, DomainObject, LifecycleTransition, ObjectField, ObjectLifecycle,
     RlsPermissions, SqlPolicySummary,
 };
-pub use persona::{ErrorCost, Persona, PersonaAccessLevel, TechComfort, UsageFrequency};
+pub use persona::{
+    ErrorCost, FieldConstraints, Persona, PersonaAccessLevel, TechComfort, UsageFrequency,
+};
 pub use proposal::{
     Proposal, ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
 };
@@ -58,9 +63,10 @@ pub use protocol::{
 pub use rule::{BusinessRule, RuleSeverity};
 pub use scenario::{Scenario, ScenarioStep};
 pub use surface::{
-    BindingConfidence, BindingOrigin, CodeBinding, EdgeKind, Fidelity, OffAppChannel,
-    ReadingPriority, StateCoverage, Surface, SurfaceArchetype, SurfaceEdge, SurfaceKind,
-    SurfaceStateKey, SurfaceStates, SurfaceStatus, WireframeBlock, WireframeSpec,
+    BindingConfidence, BindingOrigin, CodeBinding, DomProbeFinding, EdgeKind, Fidelity,
+    OffAppChannel, ReadingPriority, StateCoverage, Surface, SurfaceArchetype, SurfaceEdge,
+    SurfaceKind, SurfaceSignal, SurfaceStateKey, SurfaceStates, SurfaceStatus, WireframeBlock,
+    WireframeSpec,
 };
 pub use tracker::{TrackerLink, TrackerLinksFile, TrackerProvider, TrackerTicketStatus};
 
@@ -89,6 +95,10 @@ pub fn all_json_schemas() -> BTreeMap<&'static str, RootSchema> {
         ("daemon-event", schema_for!(DaemonEvent)),
         ("page-ia-blueprint", schema_for!(PageIaBlueprint)),
         ("design-contract", schema_for!(DesignContract)),
+        (
+            "approved-registry-entry",
+            schema_for!(ApprovedRegistryEntry),
+        ),
         ("redesign-parity-report", schema_for!(RedesignParityReport)),
         (
             "page-implementation-contract",

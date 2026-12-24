@@ -1,6 +1,7 @@
 //! Hardened loopback HTTP/SSE daemon for RouteLoom (`axum 0.8`).
 
 pub mod daemon_info;
+pub mod design_registries;
 pub mod error;
 pub mod ingest;
 pub mod preview_profiles;
@@ -15,6 +16,7 @@ pub mod user_prefs;
 pub use daemon_info::{
     generate_session_token, read_daemon_info, write_daemon_info, DaemonInfo, DaemonInfoGuard,
 };
+pub use design_registries::default_registries;
 pub use error::ServerError;
 pub use ingest::{hydrate_objects_for_persona, run_full_ingestion, IngestionApplySummary};
 pub use preview_profiles::{

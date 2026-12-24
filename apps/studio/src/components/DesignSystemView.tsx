@@ -3,6 +3,18 @@ import { Check, Copy, Palette, RefreshCw, Search } from "lucide-react";
 import type { DesignToken, DesignTokenCategory } from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
 import { Button, Chip, InfoNote } from "./ui";
+import { ArtDirectionWizard } from "./da/ArtDirectionWizard";
+import { LiveVariantRemix } from "./da/LiveVariantRemix";
+import { RegistryRadarPanel } from "./da/RegistryRadarPanel";
+
+type DesignSubTab = "tokens" | "wizard" | "remix" | "radar";
+
+const DESIGN_SUB_TABS: readonly { id: DesignSubTab; label: string }[] = [
+  { id: "tokens", label: "Tokens & WCAG" },
+  { id: "wizard", label: "Atelier DA (3 portes)" },
+  { id: "remix", label: "Variantes Live" },
+  { id: "radar", label: "Radar Librairies & Expressivité" },
+];
 
 const CATEGORY_OPTIONS: readonly { key: "all" | DesignTokenCategory; label: string }[] = [
   { key: "all", label: "Tous" },
@@ -35,6 +47,7 @@ export function DesignSystemView() {
     [auditReport],
   );
 
+  const [activeSubTab, setActiveSubTab] = useState<DesignSubTab>("tokens");
   const [category, setCategory] = useState<"all" | DesignTokenCategory>("all");
   const [query, setQuery] = useState("");
   const [scanning, setScanning] = useState(false);
@@ -118,37 +131,84 @@ export function DesignSystemView() {
     window.setTimeout(() => setCopiedAll(false), 1800);
   }
 
+  const tabBar = (
+    <div
+      role="tablist"
+      aria-label="Sections Design System et Atelier DA"
+      className="flex flex-wrap gap-1.5 border-b pb-3"
+      style={{ borderColor: "var(--outline-low)" }}
+    >
+      {DESIGN_SUB_TABS.map((tab) => {
+        const active = activeSubTab === tab.id;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => setActiveSubTab(tab.id)}
+            className="cursor-pointer rounded-[9px] border px-3 py-1.5 text-xs font-medium transition-colors"
+            style={{
+              backgroundColor: active ? "var(--brand-tint)" : "var(--surface-s0)",
+              borderColor: active ? "var(--brand-border)" : "var(--outline-low)",
+              color: active ? "var(--brand-text)" : "var(--text-med)",
+            }}
+          >
+            {tab.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  if (activeSubTab !== "tokens") {
+    return (
+      <div className="mx-auto max-w-6xl space-y-6 p-6">
+        {tabBar}
+        {activeSubTab === "wizard" && (
+          <ArtDirectionWizard onJumpToTab={(t) => setActiveSubTab(t)} />
+        )}
+        {activeSubTab === "remix" && <LiveVariantRemix />}
+        {activeSubTab === "radar" && <RegistryRadarPanel />}
+      </div>
+    );
+  }
+
   if (!design) {
     return (
-      <div className="mx-auto max-w-3xl p-8">
-        <InfoNote
-          tone="brand"
-          icon={<Palette className="h-4 w-4" />}
-          title="Aucun Contrat Design System détecté"
-          action={
-            <Button
-              variant="primary"
-              size="xs"
-              disabled={scanning}
-              onClick={() => void handleRescan()}
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} aria-hidden="true" />
-              <span>{scanning ? "Scan..." : "Scanner le code"}</span>
-            </Button>
-          }
-        >
-          <p className="text-xs leading-relaxed" style={{ color: "var(--text-med)" }}>
-            Lancez un scan pour extraire automatiquement vos variables CSS (<code>:root</code>,{" "}
-            <code>@theme</code>, <code>globals.css</code>), votre résumé <code>DESIGN.md</code>{" "}
-            et vos primitives UI dans <code>.routeloom/design/tokens.toml</code>.
-          </p>
-        </InfoNote>
+      <div className="mx-auto max-w-6xl space-y-6 p-6">
+        {tabBar}
+        <div className="mx-auto max-w-3xl py-4">
+          <InfoNote
+            tone="brand"
+            icon={<Palette className="h-4 w-4" />}
+            title="Aucun Contrat Design System détecté"
+            action={
+              <Button
+                variant="primary"
+                size="xs"
+                disabled={scanning}
+                onClick={() => void handleRescan()}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} aria-hidden="true" />
+                <span>{scanning ? "Scan..." : "Scanner le code"}</span>
+              </Button>
+            }
+          >
+            <p className="text-xs leading-relaxed" style={{ color: "var(--text-med)" }}>
+              Lancez un scan pour extraire automatiquement vos variables CSS (<code>:root</code>,{" "}
+              <code>@theme</code>, <code>globals.css</code>), votre résumé <code>DESIGN.md</code>{" "}
+              et vos primitives UI dans <code>.routeloom/design/tokens.toml</code>.
+            </p>
+          </InfoNote>
+        </div>
       </div>
     );
   }
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-6">
+      {tabBar}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">

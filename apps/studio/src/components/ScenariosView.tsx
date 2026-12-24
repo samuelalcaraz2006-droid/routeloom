@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import type {
   ErrorCost,
+  FieldConstraints,
   Persona,
   PersonaAccessLevel,
   Scenario,
@@ -569,6 +570,16 @@ interface PersonaEditorProps {
   onDelete: () => Promise<void>;
 }
 
+const DEFAULT_FIELD_CONSTRAINTS: FieldConstraints = {
+  device: "",
+  environment: "",
+  network: "",
+  time_pressure: "",
+  min_touch_target_px: 44,
+  require_aaa_contrast: false,
+  offline_retry_required: false,
+};
+
 function PersonaEditor({
   persona,
   surfaces,
@@ -580,6 +591,18 @@ function PersonaEditor({
   const [draft, setDraft] = useState<Persona>(persona);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const fc: FieldConstraints = draft.field_constraints ?? DEFAULT_FIELD_CONSTRAINTS;
+
+  function patchFieldConstraints(patch: Partial<FieldConstraints>) {
+    editDraft((prev) => ({
+      ...prev,
+      field_constraints: {
+        ...(prev.field_constraints ?? DEFAULT_FIELD_CONSTRAINTS),
+        ...patch,
+      },
+    }));
+  }
 
   useEffect(() => {
     if (!dirty) {
@@ -751,6 +774,166 @@ function PersonaEditor({
             placeholder="Sur mobile, pressé, découvre la plateforme..."
             className="at-input mt-1.5 w-full px-3 py-2 text-sm"
           />
+        </div>
+      </div>
+
+      <div
+        className="space-y-4 rounded-[14px] border p-5"
+        style={{ backgroundColor: "var(--surface-s0)", borderColor: "var(--outline-med)" }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 className="font-display text-sm font-semibold" style={{ color: "var(--text-high)" }}>
+              Contraintes terrain
+            </h2>
+            <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+              FieldConstraints
+            </Chip>
+          </div>
+          {draft.field_constraints && (
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() =>
+                editDraft((prev) => ({
+                  ...prev,
+                  field_constraints: undefined,
+                }))
+              }
+            >
+              Effacer
+            </Button>
+          )}
+        </div>
+        <p className="text-[11px]" style={{ color: "var(--text-med)" }}>
+          Ces contraintes sont injectées automatiquement dans les contrats de page et de zone des écrans accessibles à ce persona.
+        </p>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label htmlFor="edit-fc-device" className="block text-xs font-medium">
+              Appareil principal
+            </label>
+            <input
+              id="edit-fc-device"
+              list="fc-device-options"
+              value={fc.device}
+              onChange={(e) => patchFieldConstraints({ device: e.target.value })}
+              placeholder="ex. mobile, tablet, desktop"
+              className="at-input mt-1.5 w-full px-3 py-2 text-sm"
+            />
+            <datalist id="fc-device-options">
+              <option value="mobile" />
+              <option value="tablet" />
+              <option value="desktop" />
+              <option value="kiosk" />
+            </datalist>
+          </div>
+
+          <div>
+            <label htmlFor="edit-fc-environment" className="block text-xs font-medium">
+              Environnement
+            </label>
+            <input
+              id="edit-fc-environment"
+              list="fc-env-options"
+              value={fc.environment}
+              onChange={(e) => patchFieldConstraints({ environment: e.target.value })}
+              placeholder="ex. extérieur soleil, atelier, bureau"
+              className="at-input mt-1.5 w-full px-3 py-2 text-sm"
+            />
+            <datalist id="fc-env-options">
+              <option value="extérieur plein soleil" />
+              <option value="atelier / gants" />
+              <option value="mobilité / transport" />
+              <option value="bureau" />
+            </datalist>
+          </div>
+
+          <div>
+            <label htmlFor="edit-fc-network" className="block text-xs font-medium">
+              Réseau
+            </label>
+            <input
+              id="edit-fc-network"
+              list="fc-network-options"
+              value={fc.network}
+              onChange={(e) => patchFieldConstraints({ network: e.target.value })}
+              placeholder="ex. 3G instable, 4G, Wi-Fi"
+              className="at-input mt-1.5 w-full px-3 py-2 text-sm"
+            />
+            <datalist id="fc-network-options">
+              <option value="3G instable" />
+              <option value="4G intermittente" />
+              <option value="Wi-Fi stable" />
+              <option value="Hors-ligne fréquent" />
+            </datalist>
+          </div>
+
+          <div>
+            <label htmlFor="edit-fc-time-pressure" className="block text-xs font-medium">
+              Pression temporelle
+            </label>
+            <input
+              id="edit-fc-time-pressure"
+              list="fc-pressure-options"
+              value={fc.time_pressure}
+              onChange={(e) => patchFieldConstraints({ time_pressure: e.target.value })}
+              placeholder="ex. low, medium, high"
+              className="at-input mt-1.5 w-full px-3 py-2 text-sm"
+            />
+            <datalist id="fc-pressure-options">
+              <option value="low" />
+              <option value="medium" />
+              <option value="high" />
+              <option value="critical" />
+            </datalist>
+          </div>
+
+          <div>
+            <label htmlFor="edit-fc-touch-target" className="block text-xs font-medium">
+              Cible tactile min. (px)
+            </label>
+            <input
+              id="edit-fc-touch-target"
+              type="number"
+              min={24}
+              max={96}
+              value={fc.min_touch_target_px}
+              onChange={(e) => {
+                const parsed = Number.parseInt(e.target.value, 10);
+                patchFieldConstraints({
+                  min_touch_target_px: Number.isFinite(parsed) ? parsed : 44,
+                });
+              }}
+              className="at-input tabular-nums mt-1.5 w-full px-3 py-2 text-sm"
+            />
+          </div>
+
+          <div className="flex flex-col justify-end gap-2.5 pb-1">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium">
+              <input
+                id="edit-fc-aaa"
+                type="checkbox"
+                checked={fc.require_aaa_contrast}
+                onChange={(e) => patchFieldConstraints({ require_aaa_contrast: e.target.checked })}
+                className="h-4 w-4 rounded"
+              />
+              <span>Contraste AAA requis (7:1)</span>
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium">
+              <input
+                id="edit-fc-offline"
+                type="checkbox"
+                checked={fc.offline_retry_required}
+                onChange={(e) =>
+                  patchFieldConstraints({ offline_retry_required: e.target.checked })
+                }
+                className="h-4 w-4 rounded"
+              />
+              <span>Retry hors-ligne / 3G requis</span>
+            </label>
+          </div>
         </div>
       </div>
 

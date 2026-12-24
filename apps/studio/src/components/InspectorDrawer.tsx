@@ -1,5 +1,18 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertTriangle, CheckCircle2, ClipboardCopy, LayoutGrid, Link2, Plus, Save, Trash2, X } from "lucide-react";
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  ClipboardCopy,
+  LayoutGrid,
+  Link2,
+  MonitorSmartphone,
+  Plus,
+  Save,
+  Trash2,
+  X,
+} from "lucide-react";
+import { api } from "../api/client";
 import { ARCHETYPE_OPTIONS, FIDELITY_OPTIONS } from "../data/wireframeCatalog";
 import type {
   EdgeKind,
@@ -11,7 +24,7 @@ import type {
 } from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
 import { SURFACE_STATES } from "./SurfaceNode";
-import { Button, Chip, InfoNote, PedagogyTip, SocraticGuardDialog } from "./ui";
+import { Button, Chip, InfoNote, PedagogyTip, SocraticGuardDialog, type Tone } from "./ui";
 
 const COVERAGE_OPTIONS: StateCoverage[] = ["missing", "draft", "covered", "na"];
 
@@ -21,6 +34,35 @@ const STATUS_OPTIONS: Array<{ value: SurfaceStatus; label: string }> = [
   { value: "existing", label: "Active (existing)" },
   { value: "deprecated", label: "Dépréciée (deprecated)" },
 ];
+
+const SIGNAL_SOURCE_OPTIONS = [
+  { value: "support", label: "Support" },
+  { value: "analytics", label: "Analytics" },
+  { value: "feedback", label: "Feedback" },
+] as const;
+
+const SIGNAL_SEVERITY_OPTIONS = [
+  { value: "low", label: "Faible" },
+  { value: "medium", label: "Moyenne" },
+  { value: "high", label: "Haute" },
+  { value: "critical", label: "Critique" },
+] as const;
+
+function generateSignalId(): string {
+  const random = Math.random().toString(36).slice(2, 10);
+  return `sig_${Date.now().toString(36)}${random}`;
+}
+
+function terrainSeverityTone(severity: string): Tone {
+  const normalized = severity.toLowerCase();
+  if (normalized === "critical" || normalized === "high" || normalized === "error") {
+    return "danger";
+  }
+  if (normalized === "medium" || normalized === "warning" || normalized === "warn") {
+    return "warning";
+  }
+  return "info";
+}
 
 function coverageDotColor(coverage: StateCoverage): string {
   switch (coverage) {
@@ -80,6 +122,8 @@ export function InspectorDrawer() {
   const openObject = useStudioStore((s) => s.openObject);
   const copyContextPack = useStudioStore((s) => s.copyContextPack);
   const guidanceProfile = useStudioStore((s) => s.guidanceProfile);
+  const refreshGraph = useStudioStore((s) => s.refreshGraph);
+  const setToast = useStudioStore((s) => s.setToast);
 
   const [selectedDecisionId, setSelectedDecisionId] = useState("");
   const [showInheritedObjects, setShowInheritedObjects] = useState(false);
@@ -93,6 +137,12 @@ export function InspectorDrawer() {
   const [newEdgeTarget, setNewEdgeTarget] = useState("");
   const [newEdgeTrigger, setNewEdgeTrigger] = useState("");
   const [newEdgeKind, setNewEdgeKind] = useState<EdgeKind>("navigation");
+  const [signalFormOpen, setSignalFormOpen] = useState(false);
+  const [newSignalSource, setNewSignalSource] = useState<"support" | "analytics" | "feedback">("support");
+  const [newSignalSeverity, setNewSignalSeverity] = useState("medium");
+  const [newSignalSummary, setNewSignalSummary] = useState("");
+  const [newSignalCount, setNewSignalCount] = useState(1);
+  const [submittingSignal, setSubmittingSignal] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [guardDeleteOpen, setGuardDeleteOpen] = useState(false);
 
@@ -102,6 +152,9 @@ export function InspectorDrawer() {
     setDraftZone(surface?.zone ?? "");
     setNewEdgeTarget("");
     setNewEdgeTrigger("");
+    setSignalFormOpen(false);
+    setNewSignalSummary("");
+    setNewSignalCount(1);
     setConfirmDelete(false);
     setGuardDeleteOpen(false);
   }, [surface?.id, surface?.title, surface?.summary, surface?.zone]);
@@ -161,6 +214,34 @@ export function InspectorDrawer() {
     });
     setNewEdgeTarget("");
     setNewEdgeTrigger("");
+  }
+
+  async function handleAddSignal(e: React.FormEvent) {
+    e.preventDefault();
+    if (!surface || !newSignalSummary.trim()) {
+      return;
+    }
+    setSubmittingSignal(true);
+    try {
+      await api.addSurfaceSignal(surface.id, {
+        id: generateSignalId(),
+        source: newSignalSource,
+        severity: newSignalSeverity,
+        summary: newSignalSummary.trim(),
+        count: Math.max(1, Number.isFinite(newSignalCount) ? newSignalCount : 1),
+      });
+      await refreshGraph();
+      setNewSignalSummary("");
+      setNewSignalCount(1);
+      setSignalFormOpen(false);
+      setToast("Signal utilisateur ajouté.");
+    } catch (err) {
+      setToast(
+        err instanceof Error ? err.message : "Impossible d'ajouter le signal utilisateur.",
+      );
+    } finally {
+      setSubmittingSignal(false);
+    }
   }
 
   async function handleRemoveEdge(indexToRemove: number) {
@@ -999,6 +1080,242 @@ export function InspectorDrawer() {
                   </div>
                 )}
               </div>
+            </div>
+
+            {/* Surface Signals */}
+            <div className="space-y-2 border-t pt-4" style={{ borderColor: "var(--outline-low)" }}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Activity className="h-3.5 w-3.5" style={{ color: "var(--text-low)" }} aria-hidden="true" />
+                  <p
+                    className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                    style={{ color: "var(--text-low)" }}
+                  >
+                    Signaux utilisateurs ({(surface.signals ?? []).length})
+                  </p>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  aria-expanded={signalFormOpen}
+                  aria-label={
+                    signalFormOpen
+                      ? "Fermer le formulaire de signal"
+                      : "Ajouter un signal"
+                  }
+                  onClick={() => setSignalFormOpen((v) => !v)}
+                >
+                  <Plus className="h-3 w-3" aria-hidden="true" />
+                  <span>{signalFormOpen ? "Fermer" : "Ajouter"}</span>
+                </Button>
+              </div>
+
+              {signalFormOpen && (
+                <form
+                  onSubmit={(e) => void handleAddSignal(e)}
+                  className="space-y-2 rounded-[10px] border p-2.5"
+                  style={{
+                    backgroundColor: "var(--surface-s1)",
+                    borderColor: "var(--outline-med)",
+                  }}
+                >
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <div>
+                      <label htmlFor="signal-source" className="block text-[10px] font-medium">
+                        Source
+                      </label>
+                      <select
+                        id="signal-source"
+                        value={newSignalSource}
+                        onChange={(e) =>
+                          setNewSignalSource(
+                            e.target.value as "support" | "analytics" | "feedback",
+                          )
+                        }
+                        className="at-input mt-0.5 w-full px-1.5 py-1 text-[11px]"
+                      >
+                        {SIGNAL_SOURCE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="signal-severity" className="block text-[10px] font-medium">
+                        Sévérité
+                      </label>
+                      <select
+                        id="signal-severity"
+                        value={newSignalSeverity}
+                        onChange={(e) => setNewSignalSeverity(e.target.value)}
+                        className="at-input mt-0.5 w-full px-1.5 py-1 text-[11px]"
+                      >
+                        {SIGNAL_SEVERITY_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="signal-count" className="block text-[10px] font-medium">
+                        Occurrences
+                      </label>
+                      <input
+                        id="signal-count"
+                        type="number"
+                        min={1}
+                        value={newSignalCount}
+                        onChange={(e) => {
+                          const parsed = Number.parseInt(e.target.value, 10);
+                          setNewSignalCount(Number.isFinite(parsed) && parsed > 0 ? parsed : 1);
+                        }}
+                        className="at-input tabular-nums mt-0.5 w-full px-1.5 py-1 text-[11px]"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label htmlFor="signal-summary" className="block text-[10px] font-medium">
+                      Résumé terrain
+                    </label>
+                    <input
+                      id="signal-summary"
+                      type="text"
+                      required
+                      value={newSignalSummary}
+                      onChange={(e) => setNewSignalSummary(e.target.value)}
+                      placeholder="ex. Bouton valider difficile à toucher sur mobile"
+                      className="at-input mt-0.5 w-full px-2 py-1 text-[11px]"
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="xs"
+                    disabled={submittingSignal || !newSignalSummary.trim()}
+                    className="w-full"
+                  >
+                    <Plus className="h-3 w-3" aria-hidden="true" />
+                    <span>Enregistrer le signal</span>
+                  </Button>
+                </form>
+              )}
+
+              {(surface.signals ?? []).length === 0 ? (
+                <p
+                  className="rounded-[10px] border px-2.5 py-2 text-[11px]"
+                  style={{
+                    backgroundColor: "var(--surface-s1)",
+                    borderColor: "var(--outline-low)",
+                    color: "var(--text-med)",
+                  }}
+                >
+                  Aucun signal terrain attaché à cette surface.
+                </p>
+              ) : (
+                <ul className="space-y-1.5">
+                  {(surface.signals ?? []).map((sig) => (
+                    <li
+                      key={sig.id}
+                      className="space-y-1 rounded-[8px] border px-2.5 py-2 text-[11px]"
+                      style={{
+                        backgroundColor: "var(--surface-s1)",
+                        borderColor: "var(--outline-low)",
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+                          {sig.source}
+                        </Chip>
+                        <Chip
+                          tone={terrainSeverityTone(sig.severity)}
+                          className="px-1.5 py-0 text-[10px]"
+                        >
+                          {sig.severity}
+                        </Chip>
+                        <Chip tone="neutral" mono className="tabular-nums px-1.5 py-0 text-[10px]">
+                          ×{sig.count}
+                        </Chip>
+                      </div>
+                      <p className="leading-snug" style={{ color: "var(--text-high)" }}>
+                        {sig.summary}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {/* DOM Probe Findings */}
+            <div className="space-y-2 border-t pt-4" style={{ borderColor: "var(--outline-low)" }}>
+              <div className="flex items-center gap-1.5">
+                <MonitorSmartphone
+                  className="h-3.5 w-3.5"
+                  style={{ color: "var(--text-low)" }}
+                  aria-hidden="true"
+                />
+                <p
+                  className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--text-low)" }}
+                >
+                  Sonde DOM ({(surface.dom_probe_findings ?? []).length})
+                </p>
+              </div>
+
+              {(surface.dom_probe_findings ?? []).length > 0 && (
+                <ul className="space-y-1.5">
+                  {(surface.dom_probe_findings ?? []).map((finding, idx) => (
+                    <li
+                      key={`${finding.viewport}-${finding.kind}-${finding.selector}-${idx}`}
+                      className="space-y-1 rounded-[8px] border px-2.5 py-2 text-[11px]"
+                      style={{
+                        backgroundColor: "var(--surface-s1)",
+                        borderColor: "var(--outline-low)",
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+                          {finding.viewport}
+                        </Chip>
+                        <Chip
+                          tone={terrainSeverityTone(finding.severity)}
+                          className="px-1.5 py-0 text-[10px]"
+                        >
+                          {finding.kind}
+                        </Chip>
+                        <Chip tone="neutral" className="px-1.5 py-0 text-[10px]">
+                          {finding.severity}
+                        </Chip>
+                      </div>
+                      <code
+                        className="font-mono-code block truncate text-[10px]"
+                        style={{ color: "var(--text-med)" }}
+                        title={finding.selector}
+                      >
+                        {finding.selector}
+                      </code>
+                      <p className="leading-snug" style={{ color: "var(--text-high)" }}>
+                        {finding.message}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <p
+                className="rounded-[10px] border px-2.5 py-2 text-[10px] leading-relaxed"
+                style={{
+                  backgroundColor: "var(--surface-s1)",
+                  borderColor: "var(--outline-low)",
+                  color: "var(--text-med)",
+                }}
+              >
+                Import CLI :{" "}
+                <code className="font-mono-code" style={{ color: "var(--text-high)" }}>
+                  routeloom probe import &lt;file.json&gt;
+                </code>
+              </p>
             </div>
 
             {/* Delete Surface */}

@@ -109,7 +109,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/surfaces/{id}/page-contract",
             get(routes::get_surface_page_contract),
         )
+        .route(
+            "/surfaces/{id}/dom-probe",
+            post(routes::post_surface_dom_probe),
+        )
+        .route("/surfaces/{id}/signals", post(routes::post_surface_signals))
         .route("/design", get(routes::get_design).put(routes::put_design))
+        .route("/design/registries", get(routes::get_design_registries))
         .route("/parity", get(routes::get_parity))
         .route("/audit", get(routes::get_audit))
         .route("/diff", get(routes::get_diff))

@@ -1,5 +1,5 @@
 import { Handle, Position, useStore, type NodeProps } from "@xyflow/react";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { Activity, ChevronDown, ChevronUp, MonitorSmartphone } from "lucide-react";
 import type { PersonaAccessLevel, StateCoverage, Surface, SurfaceStateKey } from "../generated";
 import { Chip, type Tone } from "./ui";
 
@@ -86,6 +86,11 @@ function fidelityTone(surface: Surface): Tone {
   }
 }
 
+function severityIsCritical(severity: string): boolean {
+  const s = severity.toLowerCase();
+  return s === "critical" || s === "high" || s === "error";
+}
+
 export function SurfaceNode({ data, selected }: NodeProps) {
   const nodeData = data as SurfaceNodeData;
   const zoom = useStore((s) => s.transform[2]);
@@ -101,6 +106,13 @@ export function SurfaceNode({ data, selected }: NodeProps) {
     onToggleExpand,
     onSelect,
   } = nodeData;
+
+  const signals = surface.signals ?? [];
+  const probeFindings = surface.dom_probe_findings ?? [];
+  const signalsCount = signals.length;
+  const probeCount = probeFindings.length;
+  const hasCriticalSignal = signals.some((sig) => severityIsCritical(sig.severity));
+  const hasCriticalProbe = probeFindings.some((f) => severityIsCritical(f.severity));
 
   const mode: "macro" | "atelier" | "focus" =
     isExpanded || zoom > 1.1 ? "focus" : zoom <= 0.5 ? "macro" : "atelier";
@@ -174,6 +186,26 @@ export function SurfaceNode({ data, selected }: NodeProps) {
             {surface.status === "sandbox" && (
               <Chip tone="info" className="px-1.5 py-0 text-[10px]">
                 Sandbox
+              </Chip>
+            )}
+            {signalsCount > 0 && (
+              <Chip
+                tone={hasCriticalSignal ? "danger" : "info"}
+                mono
+                className="tabular-nums px-1.5 py-0 text-[10px]"
+              >
+                <Activity className="h-2.5 w-2.5" aria-hidden="true" />
+                <span>{signalsCount}</span>
+              </Chip>
+            )}
+            {probeCount > 0 && (
+              <Chip
+                tone={hasCriticalProbe ? "danger" : "warning"}
+                mono
+                className="tabular-nums px-1.5 py-0 text-[10px]"
+              >
+                <MonitorSmartphone className="h-2.5 w-2.5" aria-hidden="true" />
+                <span>{probeCount}</span>
               </Chip>
             )}
             {highlighted && (
@@ -336,6 +368,38 @@ export function SurfaceNode({ data, selected }: NodeProps) {
                 {surface.wireframe?.blocks.length} bloc
                 {(surface.wireframe?.blocks.length ?? 0) > 1 ? "s" : ""}
               </Chip>
+            )}
+            {signalsCount > 0 && (
+              <span
+                title={`${signalsCount} ${signalsCount > 1 ? "signaux utilisateurs" : "signal utilisateur"}`}
+                aria-label={`${signalsCount} ${signalsCount > 1 ? "signaux utilisateurs" : "signal utilisateur"}`}
+              >
+                <Chip
+                  tone={hasCriticalSignal ? "danger" : "info"}
+                  mono
+                  className="tabular-nums px-1.5 py-0 text-[10px]"
+                >
+                  <Activity className="h-2.5 w-2.5" aria-hidden="true" />
+                  <span>
+                    {signalsCount} {signalsCount > 1 ? "signaux" : "signal"}
+                  </span>
+                </Chip>
+              </span>
+            )}
+            {probeCount > 0 && (
+              <span
+                title={`${probeCount} constat${probeCount > 1 ? "s" : ""} sonde DOM`}
+                aria-label={`${probeCount} constat${probeCount > 1 ? "s" : ""} sonde DOM`}
+              >
+                <Chip
+                  tone={hasCriticalProbe ? "danger" : "warning"}
+                  mono
+                  className="tabular-nums px-1.5 py-0 text-[10px]"
+                >
+                  <MonitorSmartphone className="h-2.5 w-2.5" aria-hidden="true" />
+                  <span>{probeCount} DOM</span>
+                </Chip>
+              </span>
             )}
           </div>
         </div>

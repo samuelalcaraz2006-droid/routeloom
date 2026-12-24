@@ -13,14 +13,14 @@ use routeloom_graph::{
     compute_graph_diff, CompileOptions, DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET,
 };
 use routeloom_model::{
-    AuditReport, BusinessRule, CanvasLayout, CompiledBundle, DaemonEvent, Decision, DecisionId,
-    DecisionStatus, DesignContract, DomainObject, EntityId, ErrorCost,
-    FeatureImplementationContract, FeatureReadinessSummary, Fidelity, GraphDiffReport, ObjectId,
-    PageIaBlueprint, PageImplementationContract, Persona, PersonaId, Proposal, ProposalId,
-    ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
+    ApprovedRegistryEntry, AuditReport, BusinessRule, CanvasLayout, CompiledBundle, DaemonEvent,
+    Decision, DecisionId, DecisionStatus, DesignContract, DomProbeFinding, DomainObject, EntityId,
+    ErrorCost, FeatureImplementationContract, FeatureReadinessSummary, Fidelity, GraphDiffReport,
+    ObjectId, PageIaBlueprint, PageImplementationContract, Persona, PersonaId, Proposal,
+    ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
     RedesignParityReport, RevHash, RuleId, Scenario, ScenarioId, Surface, SurfaceId, SurfaceKind,
-    SurfaceStatus, TechComfort, TrackerLink, TrackerProvider, TrackerTicketStatus, UsageFrequency,
-    UserPreferences, WaveDigestItem, WireframeSpec, SCHEMA_VERSION,
+    SurfaceSignal, SurfaceStatus, TechComfort, TrackerLink, TrackerProvider, TrackerTicketStatus,
+    UsageFrequency, UserPreferences, WaveDigestItem, WireframeSpec, SCHEMA_VERSION,
 };
 use routeloom_ports::{DefaultTrackerExporter, SqlScanOptions, TrackerPort};
 use routeloom_store::{load_snapshot_from_git_ref, ProposalOrigin};
@@ -962,6 +962,108 @@ pub async fn put_design(
     Ok(Json(design))
 }
 
+pub async fn get_design_registries() -> Json<Vec<ApprovedRegistryEntry>> {
+    Json(crate::design_registries::default_registries())
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct DomProbeQuery {
+    #[serde(default)]
+    pub replace: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum DomProbeRequest {
+    WithOptions {
+        findings: Vec<DomProbeFinding>,
+        #[serde(default = "default_true")]
+        replace: bool,
+    },
+    Findings(Vec<DomProbeFinding>),
+}
+
+pub async fn post_surface_dom_probe(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+    Query(query): Query<DomProbeQuery>,
+    Json(payload): Json<DomProbeRequest>,
+) -> Result<Json<Surface>, ServerError> {
+    let surface_id: SurfaceId = id_raw.parse()?;
+    let (findings, body_replace) = match payload {
+        DomProbeRequest::WithOptions { findings, replace } => (findings, Some(replace)),
+        DomProbeRequest::Findings(findings) => (findings, None),
+    };
+    let replace = query.replace.or(body_replace).unwrap_or(true);
+
+    let mut surface = {
+        let guard = read_graph(&state)?;
+        guard
+            .surface(&surface_id)
+            .cloned()
+            .ok_or_else(|| ServerError::NotFound(format!("surface `{surface_id}` not found")))?
+    };
+
+    if replace {
+        surface.dom_probe_findings = findings;
+    } else {
+        surface.dom_probe_findings.extend(findings);
+    }
+    surface.updated_at = Utc::now();
+    state.store.save_surface(&mut surface)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(surface))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum SurfaceSignalsRequest {
+    Many(Vec<SurfaceSignal>),
+    One(SurfaceSignal),
+}
+
+pub async fn post_surface_signals(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+    Json(payload): Json<SurfaceSignalsRequest>,
+) -> Result<Json<Surface>, ServerError> {
+    let surface_id: SurfaceId = id_raw.parse()?;
+    let incoming = match payload {
+        SurfaceSignalsRequest::Many(list) => list,
+        SurfaceSignalsRequest::One(single) => vec![single],
+    };
+
+    for sig in &incoming {
+        if sig.id.trim().is_empty() {
+            return Err(ServerError::BadRequest(
+                "surface signal id cannot be empty".to_owned(),
+            ));
+        }
+    }
+
+    let mut surface = {
+        let guard = read_graph(&state)?;
+        guard
+            .surface(&surface_id)
+            .cloned()
+            .ok_or_else(|| ServerError::NotFound(format!("surface `{surface_id}` not found")))?
+    };
+
+    for sig in incoming {
+        if let Some(existing) = surface.signals.iter_mut().find(|s| s.id == sig.id) {
+            *existing = sig;
+        } else {
+            surface.signals.push(sig);
+        }
+    }
+    surface.updated_at = Utc::now();
+    state.store.save_surface(&mut surface)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(surface))
+}
+
 pub async fn get_parity(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Vec<RedesignParityReport>>, ServerError> {
@@ -1610,6 +1712,7 @@ fn apply_create_persona_patch(
         rev_hash: placeholder,
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     state.store.save_persona(&mut persona)?;
     crate::ingest::hydrate_objects_for_persona(&state.store, &persona)?;
@@ -1659,6 +1762,8 @@ fn apply_create_surface_patch(
         code_binding: None,
         states: routeloom_model::SurfaceStates::default(),
         edges: Vec::new(),
+        signals: Vec::new(),
+        dom_probe_findings: Vec::new(),
         wireframe: None,
         validated_refs: BTreeMap::new(),
         created_at: now,

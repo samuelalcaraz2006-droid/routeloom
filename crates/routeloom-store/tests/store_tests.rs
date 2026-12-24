@@ -77,6 +77,8 @@ fn make_surface(id: &str, title: &str, dec_ref: Option<&Decision>) -> Surface {
         }),
         states: SurfaceStates::default(),
         edges: Vec::new(),
+        signals: Vec::new(),
+        dom_probe_findings: Vec::new(),
         wireframe: None,
         validated_refs,
         created_at: sample_time(),
@@ -405,6 +407,7 @@ fn saves_loads_deletes_personas_and_scenarios_with_v01_backcompat() {
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::from([(surf_id.clone(), PersonaAccessLevel::Blocked)]),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     let pers_path = store.save_persona(&mut persona).expect("save persona");
     assert!(pers_path.is_file());
@@ -480,6 +483,7 @@ fn watcher_ignores_reads_and_emits_on_toml_write() {
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     store.save_persona(&mut persona).expect("save persona");
 

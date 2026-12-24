@@ -87,6 +87,8 @@ fn make_surface(id: &str, title: &str, dec_ref: Option<&Decision>) -> Surface {
         code_binding: None,
         states: SurfaceStates::default(),
         edges: Vec::new(),
+        signals: Vec::new(),
+        dom_probe_findings: Vec::new(),
         wireframe: None,
         validated_refs,
         created_at: ts(),
@@ -626,6 +628,7 @@ fn sample_guest_and_scenario(s1: &Surface, s2: &Surface) -> (Persona, Scenario) 
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::from([(s2.id.clone(), PersonaAccessLevel::Blocked)]),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     let scenario = Scenario {
         id: "scen_01j9scn0000000000000000091"
@@ -1182,6 +1185,7 @@ async fn security_check_compile_and_linear_export_roundtrip() {
         rev_hash: "00000000".parse().expect("hash"),
         surface_access: BTreeMap::from([(s1.id.clone(), PersonaAccessLevel::Allowed)]),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     let obj = make_object(
         "obj_01j90bj0000000000000000201",
@@ -1727,6 +1731,7 @@ async fn proposal_patches_create_persona_rule_scenario_and_hydrate_rls() {
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     assert_eq!(
         send(
@@ -1784,6 +1789,7 @@ async fn page_ia_endpoints_and_update_wireframe_proposal_roundtrip() {
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
 
     s1.object_refs.push(obj.id.clone());
@@ -2251,4 +2257,268 @@ async fn v05_preferences_wave_digests_zone_promote_sandbox_and_audit_lints() {
     assert_eq!(lints.len(), 1);
     assert_eq!(lints[0]["kind"], "drop_column");
     assert_eq!(lints[0]["impacted_surface_ids"][0], active_surf.id.as_str());
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn v06_registries_dom_probe_signals_and_contract_injection() {
+    let (_dir, state, router) = setup_repo();
+
+    // 1. GET /api/design/registries returns all 10 curated registries with real metadata.
+    let (status, _, registries) = send(
+        &router,
+        authed_req(Method::GET, "/api/design/registries", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let reg_arr = registries.as_array().expect("registries array");
+    assert_eq!(reg_arr.len(), 10);
+    for expected in [
+        "shadcn/ui",
+        "Magic UI",
+        "Aceternity UI",
+        "Motion Primitives",
+        "Cult UI",
+        "Motion (Framer Motion)",
+        "GSAP",
+        "Lenis",
+        "React Three Fiber",
+        "Spline",
+    ] {
+        assert!(
+            reg_arr.iter().any(|r| r["name"] == expected),
+            "missing registry `{expected}`"
+        );
+    }
+    let first_reg: routeloom_model::ApprovedRegistryEntry =
+        serde_json::from_value(reg_arr[0].clone()).expect("deserialize registry");
+    assert_ne!(first_reg.install_cmd, "");
+    assert_ne!(first_reg.js_weight_note, "");
+
+    // 2. Seed surface (zone = field), persona with field_constraints, and living DesignContract.
+    let mut surf = make_surface("surf_01j9srf0000000000000000601", "Tournee Mobile", None);
+    surf.zone = Some("field".to_owned());
+    let blocked_surf = make_surface("surf_01j9srf0000000000000000602", "Admin Panel", None);
+    let mut blocked_surf = blocked_surf;
+    blocked_surf.zone = Some("admin".to_owned());
+    state.store.save_surface(&mut surf).expect("save surf");
+    state
+        .store
+        .save_surface(&mut blocked_surf)
+        .expect("save blocked surf");
+
+    let mut tech = Persona {
+        id: "pers_01j9prs0000000000000000601".parse().unwrap(),
+        name: "Technicien terrain".to_owned(),
+        role: "field_tech".to_owned(),
+        plan: "pro".to_owned(),
+        context: "Intervention chantier".to_owned(),
+        frequency: UsageFrequency::Daily,
+        tech_comfort: TechComfort::Low,
+        error_cost: ErrorCost::High,
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_access: BTreeMap::from([(
+            blocked_surf.id.clone(),
+            routeloom_model::PersonaAccessLevel::Blocked,
+        )]),
+        validated_refs: BTreeMap::new(),
+        field_constraints: Some(routeloom_model::FieldConstraints {
+            device: "smartphone-5.8in".to_owned(),
+            environment: "extérieur plein soleil".to_owned(),
+            network: "3G instable".to_owned(),
+            time_pressure: "high".to_owned(),
+            min_touch_target_px: 48,
+            require_aaa_contrast: true,
+            offline_retry_required: true,
+        }),
+    };
+    state.store.save_persona(&mut tech).expect("save persona");
+
+    let mut design = routeloom_model::DesignContract {
+        theme_summary: "Contraste élevé terrain".to_owned(),
+        source_files: Vec::new(),
+        canonical_glossary: vec!["Tournée".to_owned(), "Bon d'intervention".to_owned()],
+        anti_patterns: vec!["Carrousel auto".to_owned(), "Icône sans label".to_owned()],
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        tokens: Vec::new(),
+        components: Vec::new(),
+        approved_registries: vec![first_reg.clone()],
+        expressiveness_by_zone: BTreeMap::from([(
+            "field".to_owned(),
+            routeloom_model::ExpressivenessLevel::Surgical,
+        )]),
+        motion_profile: Some(routeloom_model::MotionProfile {
+            style: "crisp_tactile".to_owned(),
+            duration_ms_min: 100,
+            duration_ms_max: 220,
+            prefers_reduced_motion_fallback: true,
+            allow_3d_depth: false,
+        }),
+        art_direction: Some(routeloom_model::ArtDirectionBrief {
+            door: "guided".to_owned(),
+            selected_direction: "Atelier Industriel Lisible".to_owned(),
+            rejected_directions: vec!["Glassmorphism sombre".to_owned()],
+            calm_to_spectacular: 2,
+            warm_to_surgical: 8,
+            editorial_to_app: 9,
+            reference_urls: vec!["https://example.org/ref".to_owned()],
+            layer_layout: "stack_cards".to_owned(),
+            layer_palette: "high_contrast_light".to_owned(),
+            layer_motion: "reduced_crisp".to_owned(),
+        }),
+    };
+    state.store.save_design(&mut design).expect("save design");
+    state.reload_graph().expect("reload");
+
+    // 3. POST /api/surfaces/{id}/dom-probe (default replace, then append via query and wrapper).
+    let f1 = json!({
+        "viewport": "390x844",
+        "kind": "touch_target_small",
+        "selector": ".btn-save",
+        "severity": "error",
+        "message": "32px < 48px"
+    });
+    let f2 = json!({
+        "viewport": "390x844",
+        "kind": "overflow_x",
+        "selector": ".summary-table",
+        "severity": "warning",
+        "message": "Horizontal scroll detected"
+    });
+    let (status, _, updated) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            &format!("/api/surfaces/{}/dom-probe", surf.id),
+            Some(json!([f1])),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["dom_probe_findings"].as_array().unwrap().len(), 1);
+
+    let (status, _, appended) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            &format!("/api/surfaces/{}/dom-probe?replace=false", surf.id),
+            Some(json!([f2])),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(appended["dom_probe_findings"].as_array().unwrap().len(), 2);
+
+    // Wrapper object with replace: true replaces cleanly.
+    let (status, _, replaced) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            &format!("/api/surfaces/{}/dom-probe", surf.id),
+            Some(json!({ "findings": [f1, f2], "replace": true })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(replaced["dom_probe_findings"].as_array().unwrap().len(), 2);
+
+    // 4. POST /api/surfaces/{id}/signals accepts single signal and array (upsert by id).
+    let (status, _, sig_surf) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            &format!("/api/surfaces/{}/signals", surf.id),
+            Some(json!({
+                "id": "sig_01",
+                "source": "support",
+                "severity": "high",
+                "summary": "Bouton Enregistrer difficile à cliquer avec des gants",
+                "count": 7
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sig_surf["signals"].as_array().unwrap().len(), 1);
+
+    let (status, _, sig_surf2) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            &format!("/api/surfaces/{}/signals", surf.id),
+            Some(json!([
+                {
+                    "id": "sig_01",
+                    "source": "support",
+                    "severity": "high",
+                    "summary": "Bouton Enregistrer difficile à cliquer avec des gants",
+                    "count": 12
+                },
+                {
+                    "id": "sig_02",
+                    "source": "analytics",
+                    "severity": "medium",
+                    "summary": "Timeout 3G lors de la soumission",
+                    "count": 4
+                }
+            ])),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sig_surf2["signals"].as_array().unwrap().len(), 2);
+    assert_eq!(sig_surf2["signals"][0]["count"], 12);
+
+    // 5. Verify page-contract injects FieldConstraints, signals, probes, and Living DA.
+    let (status, _, page_contract) = send(
+        &router,
+        authed_req(
+            Method::GET,
+            &format!("/api/surfaces/{}/page-contract", surf.id),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let md = page_contract["markdown"].as_str().expect("page md");
+    assert!(md.contains(">= 48 px"));
+    assert!(md.contains("AAA"));
+    assert!(md.contains("offline / 3G"));
+    assert!(md.contains("Plafond P1"));
+    assert!(md.contains("sig_01"));
+    assert!(md.contains("touch_target_small"));
+    assert!(md.contains("surgical"));
+    assert!(md.contains("crisp_tactile"));
+    assert!(md.contains(&first_reg.install_cmd));
+    assert!(md.contains(&first_reg.js_weight_note));
+    assert!(md.contains("Bon d'intervention"));
+    assert!(md.contains("Carrousel auto"));
+    assert!(md.contains("Atelier Industriel Lisible"));
+
+    // 6. Verify feature-contract injects aggregated signals/probes, FieldConstraints, and DA.
+    let (status, _, feat_contract) = send(
+        &router,
+        authed_req(Method::GET, "/api/feature-contract?zone=field", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let fmd = feat_contract["markdown"].as_str().expect("feature md");
+    assert!(fmd.contains(">= 48 px"));
+    assert!(fmd.contains("16")); // 12 + 4 signal occurrences
+    assert!(fmd.contains("`2` anomalie(s)"));
+    assert!(fmd.contains("surgical"));
+    assert!(fmd.contains("Atelier Industriel Lisible"));
+
+    // Blocked zone does NOT receive FieldConstraints from blocked persona.
+    let (status, _, admin_contract) = send(
+        &router,
+        authed_req(Method::GET, "/api/feature-contract?zone=admin", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let amd = admin_contract["markdown"].as_str().expect("admin md");
+    assert!(!amd.contains(">= 48 px"));
 }

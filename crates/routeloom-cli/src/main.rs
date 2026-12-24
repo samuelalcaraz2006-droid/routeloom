@@ -9,8 +9,8 @@ use routeloom_graph::{DiagnosticScope, DEFAULT_FOCUSED_PACK_BUDGET};
 use crate::commands::{
     format_check_sarif, run_audit, run_check, run_compile, run_dev, run_diff, run_init, run_mcp,
     run_pack_entity, run_pack_feature_contract, run_pack_focused, run_pack_ingestion,
-    run_pack_macro, run_pack_page_contract, run_pack_page_ia, run_proposal_stage, run_scan,
-    CliError, CompileFormat,
+    run_pack_macro, run_pack_page_contract, run_pack_page_ia, run_probe_import, run_proposal_stage,
+    run_scan, CliError, CompileFormat,
 };
 
 #[derive(Debug, Parser)]
@@ -113,6 +113,28 @@ enum Commands {
         /// Output format (`text`, `md`, or `json`).
         #[arg(long, value_enum, default_value_t = ReportFormatArg::Text)]
         format: ReportFormatArg,
+    },
+    /// Import automated DOM/viewport probe findings into matching surfaces.
+    Probe {
+        #[command(subcommand)]
+        command: ProbeCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ProbeCommand {
+    /// Import DOM probe findings JSON into `.routeloom/surfaces/`.
+    Import {
+        /// Path to a JSON file containing DOM probe findings.
+        file: PathBuf,
+        /// Optional explicit target Surface ID (overrides or supplies target for raw arrays).
+        #[arg(long)]
+        surface: Option<String>,
+        /// Append findings instead of replacing existing findings on matched surfaces.
+        #[arg(long)]
+        append: bool,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -511,5 +533,27 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        Commands::Probe { command } => match command {
+            ProbeCommand::Import {
+                file,
+                surface,
+                append,
+                json,
+            } => {
+                let out = run_probe_import(&cli.root, &file, surface.as_deref(), !append)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&out)?);
+                } else {
+                    println!(
+                        "Imported {} DOM probe finding(s) across {} surface(s).",
+                        out.findings_imported, out.surfaces_updated
+                    );
+                    for unmatched in &out.unmatched_keys {
+                        println!("  [unmatched] {unmatched}");
+                    }
+                }
+                Ok(ExitCode::SUCCESS)
+            }
+        },
     }
 }

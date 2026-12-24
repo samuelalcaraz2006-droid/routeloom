@@ -370,6 +370,8 @@ mod tests {
         let design = DesignContract {
             theme_summary: String::new(),
             source_files: vec!["globals.css".to_owned()],
+            canonical_glossary: Vec::new(),
+            anti_patterns: Vec::new(),
             updated_at: Utc::now(),
             rev_hash: RevHash::try_from("00000000".to_owned()).expect("hash"),
             tokens: vec![
@@ -380,6 +382,10 @@ mod tests {
                 tok("--text-weak", "#d1d5db"),
             ],
             components: Vec::new(),
+            approved_registries: Vec::new(),
+            expressiveness_by_zone: std::collections::BTreeMap::new(),
+            motion_profile: None,
+            art_direction: None,
         };
 
         let checks = compute_design_contrasts(&design);

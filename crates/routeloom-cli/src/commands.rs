@@ -3,7 +3,9 @@ use std::fs;
 use std::path::Path;
 
 use routeloom_graph::{CompileOptions, DiagnosticScope, ProductGraph};
-use routeloom_model::{DiagnosticCode, DiagnosticReport, DiagnosticSeverity, EntityId, SurfaceId};
+use routeloom_model::{
+    DiagnosticCode, DiagnosticReport, DiagnosticSeverity, DomProbeFinding, EntityId, SurfaceId,
+};
 use routeloom_ports::{
     DefaultTrackerExporter, ScanDiff, ScanOptions, ScanResult, ScannerPort, SqlScanOptions,
     SqlScanResult, TrackerPort,
@@ -567,4 +569,191 @@ fn entity_sarif_uri(id: &EntityId) -> String {
         _ => return ".routeloom/manifest.toml".to_owned(),
     };
     format!(".routeloom/{dir}/{}.toml", id.as_str())
+}
+
+/// Summary emitted by `routeloom probe import`.
+#[derive(Debug, Serialize)]
+pub struct ProbeImportOutput {
+    pub surfaces_updated: usize,
+    pub findings_imported: usize,
+    pub surface_ids: Vec<SurfaceId>,
+    pub unmatched_keys: Vec<String>,
+}
+
+/// Imports `DomProbeFinding` entries from a JSON file into matching surfaces.
+///
+/// Supported JSON shapes:
+/// - Array of findings (with optional `surface_id` or `route_pattern` per entry; or plain
+///   `DomProbeFinding` objects when `--surface <surf_id>` is supplied).
+/// - Map keyed by `surface_id` or `route_pattern` -> `Vec<DomProbeFinding>`.
+/// - Object `{ "findings": [...], "surface_id"?: "...", "route_pattern"?: "..." }`.
+pub fn run_probe_import(
+    root: &Path,
+    file: &Path,
+    explicit_surface: Option<&str>,
+    replace: bool,
+) -> Result<ProbeImportOutput, CliError> {
+    let raw = fs::read_to_string(file)?;
+    let value: Value = serde_json::from_str(&raw)?;
+
+    let store = RepoStore::new(root);
+    let snapshot = store.load_snapshot()?;
+
+    let mut by_route: BTreeMap<String, SurfaceId> = BTreeMap::new();
+    for surface in snapshot.surfaces.values() {
+        if let Some(binding) = &surface.code_binding {
+            by_route.insert(binding.route_pattern.trim().to_owned(), surface.id.clone());
+        }
+    }
+
+    let resolve_surface = |key: &str| -> Option<SurfaceId> {
+        let trimmed = key.trim();
+        if let Ok(sid) = trimmed.parse::<SurfaceId>() {
+            if snapshot.surfaces.contains_key(&sid) {
+                return Some(sid);
+            }
+        }
+        by_route.get(trimmed).cloned()
+    };
+
+    let default_target = match explicit_surface {
+        Some(raw_id) => {
+            let sid: SurfaceId = raw_id.parse()?;
+            if !snapshot.surfaces.contains_key(&sid) {
+                return Err(CliError::Usage(format!(
+                    "surface `{sid}` not found in .routeloom/surfaces/"
+                )));
+            }
+            Some(sid)
+        }
+        None => None,
+    };
+
+    let mut grouped: BTreeMap<SurfaceId, Vec<DomProbeFinding>> = BTreeMap::new();
+    let mut unmatched_keys: Vec<String> = Vec::new();
+    collect_probe_findings(
+        value,
+        default_target.as_ref(),
+        &resolve_surface,
+        &mut grouped,
+        &mut unmatched_keys,
+    )?;
+
+    unmatched_keys.sort();
+    unmatched_keys.dedup();
+
+    let mut surface_ids = Vec::new();
+    let mut findings_imported = 0_usize;
+    let now = chrono::Utc::now();
+
+    for (sid, findings) in grouped {
+        let Some(mut surface) = snapshot.surfaces.get(&sid).cloned() else {
+            continue;
+        };
+        findings_imported += findings.len();
+        if replace {
+            surface.dom_probe_findings = findings;
+        } else {
+            surface.dom_probe_findings.extend(findings);
+        }
+        surface.updated_at = now;
+        store.save_surface(&mut surface)?;
+        surface_ids.push(sid);
+    }
+
+    Ok(ProbeImportOutput {
+        surfaces_updated: surface_ids.len(),
+        findings_imported,
+        surface_ids,
+        unmatched_keys,
+    })
+}
+
+fn collect_probe_findings(
+    value: Value,
+    default_target: Option<&SurfaceId>,
+    resolve_surface: &impl Fn(&str) -> Option<SurfaceId>,
+    grouped: &mut BTreeMap<SurfaceId, Vec<DomProbeFinding>>,
+    unmatched_keys: &mut Vec<String>,
+) -> Result<(), CliError> {
+    match value {
+        Value::Array(items) => collect_probe_array(
+            items,
+            None,
+            default_target,
+            resolve_surface,
+            grouped,
+            unmatched_keys,
+        ),
+        Value::Object(map) => {
+            if let Some(findings_val) = map.get("findings") {
+                let top_key = map
+                    .get("surface_id")
+                    .and_then(Value::as_str)
+                    .or_else(|| map.get("route_pattern").and_then(Value::as_str));
+                let Value::Array(items) = findings_val.clone() else {
+                    return Err(CliError::Usage(
+                        "`findings` field must be a JSON array".to_owned(),
+                    ));
+                };
+                collect_probe_array(
+                    items,
+                    top_key,
+                    default_target,
+                    resolve_surface,
+                    grouped,
+                    unmatched_keys,
+                )
+            } else {
+                for (key, findings_val) in map {
+                    let findings: Vec<DomProbeFinding> = serde_json::from_value(findings_val)?;
+                    if let Some(sid) = resolve_surface(&key).or_else(|| default_target.cloned()) {
+                        grouped.entry(sid).or_default().extend(findings);
+                    } else {
+                        unmatched_keys.push(key);
+                    }
+                }
+                Ok(())
+            }
+        }
+        _ => Err(CliError::Usage(
+            "probe import JSON must be an array or object".to_owned(),
+        )),
+    }
+}
+
+fn collect_probe_array(
+    items: Vec<Value>,
+    top_key: Option<&str>,
+    default_target: Option<&SurfaceId>,
+    resolve_surface: &impl Fn(&str) -> Option<SurfaceId>,
+    grouped: &mut BTreeMap<SurfaceId, Vec<DomProbeFinding>>,
+    unmatched_keys: &mut Vec<String>,
+) -> Result<(), CliError> {
+    for item in items {
+        let key = item
+            .get("surface_id")
+            .and_then(Value::as_str)
+            .or_else(|| item.get("route_pattern").and_then(Value::as_str))
+            .or(top_key)
+            .map(str::to_owned);
+        let finding: DomProbeFinding = serde_json::from_value(item)?;
+        match key {
+            Some(k) => match resolve_surface(&k) {
+                Some(sid) => grouped.entry(sid).or_default().push(finding),
+                None => unmatched_keys.push(k),
+            },
+            None => {
+                if let Some(sid) = default_target.cloned() {
+                    grouped.entry(sid).or_default().push(finding);
+                } else {
+                    return Err(CliError::Usage(
+                        "missing `surface_id`/`route_pattern` and no `--surface` provided"
+                            .to_owned(),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }

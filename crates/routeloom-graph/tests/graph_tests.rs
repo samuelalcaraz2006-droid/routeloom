@@ -66,6 +66,8 @@ fn make_surface(id: &str, title: &str) -> Surface {
         code_binding: None,
         states: SurfaceStates::default(),
         edges: Vec::new(),
+        signals: Vec::new(),
+        dom_probe_findings: Vec::new(),
         wireframe: None,
         validated_refs: BTreeMap::new(),
         created_at: ts(),
@@ -401,6 +403,7 @@ fn build_guest_and_scenarios(
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::from([(s3.id.clone(), PersonaAccessLevel::Blocked)]),
         validated_refs: BTreeMap::from([(EntityId::from(dec.id.clone()), dec.rev_hash.clone())]),
+        field_constraints: None,
     };
     store.save_persona(&mut guest).expect("save guest");
 
@@ -656,6 +659,7 @@ fn build_security_fixture(store: &RepoStore) -> (Decision, Surface, DomainObject
         // Allowed by default on quotes_surf, but has ZERO RLS rights below -> asymmetry (a)
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     store.save_persona(&mut guest).expect("save guest");
 
@@ -676,6 +680,7 @@ fn build_security_fixture(store: &RepoStore) -> (Decision, Surface, DomainObject
         // Blocked in UI, yet holds update=true in RLS below -> asymmetry (b)
         surface_access: BTreeMap::from([(quotes_surf.id.clone(), PersonaAccessLevel::Blocked)]),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     store
         .save_persona(&mut blocked_editor)
@@ -697,6 +702,7 @@ fn build_security_fixture(store: &RepoStore) -> (Decision, Surface, DomainObject
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::from([(quotes_surf.id.clone(), PersonaAccessLevel::Allowed)]),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     store.save_persona(&mut admin).expect("save admin");
 
@@ -1126,6 +1132,7 @@ fn direct_object_refs_trigger_rls_ui_asymmetry_and_disabled_rls_warns_without_pe
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     let mut blocked_mgr = guest.clone();
     blocked_mgr.id = "pers_01j9prs0000000000000000102"
@@ -1346,6 +1353,7 @@ fn compile_only_gaps_filters_completed_entities_and_groups_milestone_2_by_zone()
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     store.save_persona(&mut admin).expect("save admin");
 
@@ -1507,6 +1515,7 @@ fn rls_ui_asymmetry_silences_unconfigured_direct_refs_and_groups_tickets_by_surf
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
 
     let mut admin = mk_persona("pers_01j9prs0000000000000000401", "Admin", "admin");
@@ -1635,6 +1644,7 @@ fn analyze_page_ia_ranks_objects_budgets_p1_simulates_personas_and_fits_pack_bud
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     let mut viewer = Persona {
         id: "pers_01j9prs0000000000000000502"
@@ -1652,6 +1662,7 @@ fn analyze_page_ia_ranks_objects_budgets_p1_simulates_personas_and_fits_pack_bud
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
 
     let full_crud = RlsPermissions {

@@ -255,6 +255,8 @@ fn seed_security_cli_fixture(root: &Path) {
         code_binding: None,
         states: SurfaceStates::default(),
         edges: Vec::new(),
+        signals: Vec::new(),
+        dom_probe_findings: Vec::new(),
         wireframe: None,
         validated_refs: BTreeMap::new(),
         created_at: ts,
@@ -279,6 +281,7 @@ fn seed_security_cli_fixture(root: &Path) {
         rev_hash: "00000000".parse::<RevHash>().unwrap(),
         surface_access: BTreeMap::from([(surf.id.clone(), PersonaAccessLevel::Allowed)]),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     store.save_persona(&mut guest).expect("save persona");
 
@@ -434,4 +437,128 @@ fn cli_check_security_sarif_and_compile_out_dir_and_stdout() {
     let fc_text = String::from_utf8(fc_md.stdout).expect("utf8 feature contract");
     assert!(fc_text.contains("# Contrat de Fonctionnalité — non-classé"));
     assert!(fc_text.contains("Quotes"));
+}
+
+#[test]
+fn cli_probe_import_matches_route_pattern_and_surface_flag() {
+    let temp = TempDir::new().expect("tempdir");
+    run_json(temp.path(), &["init", "--name", "probe-demo", "--json"]);
+
+    let store = RepoStore::new(temp.path());
+    let mut s1 = make_surface_with_route("surf_01j9prb0000000000000000001", "Quotes", "/quotes");
+    let mut s2 =
+        make_surface_with_route("surf_01j9prb0000000000000000002", "Invoices", "/invoices");
+    store.save_surface(&mut s1).expect("save s1");
+    store.save_surface(&mut s2).expect("save s2");
+
+    // 1. Map keyed by route_pattern + surface_id.
+    let map_file = temp.path().join("probes-map.json");
+    fs::write(
+        &map_file,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "/quotes": [{
+                "viewport": "390x844",
+                "kind": "overflow_x",
+                "selector": ".quotes-table",
+                "severity": "error",
+                "message": "Overflow on mobile"
+            }],
+            s2.id.as_str(): [{
+                "viewport": "1280x720",
+                "kind": "contrast_low",
+                "selector": ".badge",
+                "severity": "warning",
+                "message": "Low contrast 3.2:1"
+            }],
+            "/unknown-route": [{
+                "viewport": "390x844",
+                "kind": "overflow_x",
+                "selector": "body",
+                "severity": "info",
+                "message": "Ignored"
+            }]
+        }))
+        .expect("json"),
+    )
+    .expect("write map_file");
+
+    let map_arg = map_file.to_string_lossy().into_owned();
+    let out = run_json(temp.path(), &["probe", "import", &map_arg, "--json"]);
+    assert_eq!(out["surfaces_updated"], 2);
+    assert_eq!(out["findings_imported"], 2);
+    assert_eq!(out["unmatched_keys"], serde_json::json!(["/unknown-route"]));
+
+    let snap = store.load_snapshot().expect("reload");
+    assert_eq!(snap.surfaces[&s1.id].dom_probe_findings.len(), 1);
+    assert_eq!(snap.surfaces[&s2.id].dom_probe_findings.len(), 1);
+
+    // 2. Raw array with --surface and --append.
+    let raw_file = temp.path().join("probes-raw.json");
+    fs::write(
+        &raw_file,
+        serde_json::to_string_pretty(&serde_json::json!([{
+            "viewport": "390x844",
+            "kind": "touch_target_small",
+            "selector": ".cta",
+            "severity": "error",
+            "message": "28px < 44px"
+        }]))
+        .expect("json"),
+    )
+    .expect("write raw_file");
+    let raw_arg = raw_file.to_string_lossy().into_owned();
+    let out2 = run_json(
+        temp.path(),
+        &[
+            "probe",
+            "import",
+            &raw_arg,
+            "--surface",
+            s1.id.as_str(),
+            "--append",
+            "--json",
+        ],
+    );
+    assert_eq!(out2["surfaces_updated"], 1);
+    assert_eq!(out2["findings_imported"], 1);
+
+    let snap2 = store.load_snapshot().expect("reload 2");
+    assert_eq!(snap2.surfaces[&s1.id].dom_probe_findings.len(), 2);
+}
+
+fn make_surface_with_route(id: &str, title: &str, route: &str) -> routeloom_model::Surface {
+    let ts = chrono::Utc::now();
+    let mut s = routeloom_model::Surface {
+        id: id.parse().expect("surface id"),
+        title: title.to_owned(),
+        summary: format!("Route {route}"),
+        kind: routeloom_model::SurfaceKind::Page,
+        channel: None,
+        fidelity: routeloom_model::Fidelity::Intention,
+        status: routeloom_model::SurfaceStatus::Existing,
+        archetype: None,
+        zone: None,
+        external_entry: false,
+        object_refs: Vec::new(),
+        direct_object_refs: Vec::new(),
+        replaces_surface_id: None,
+        code_binding: Some(routeloom_model::CodeBinding {
+            route_pattern: route.to_owned(),
+            entry_file: format!("app{route}/page.tsx").parse().expect("entry"),
+            fingerprint: "00000000".to_owned(),
+            origin: routeloom_model::BindingOrigin::ScannerNextjs,
+            confidence: routeloom_model::BindingConfidence::Exact,
+        }),
+        states: routeloom_model::SurfaceStates::default(),
+        edges: Vec::new(),
+        signals: Vec::new(),
+        dom_probe_findings: Vec::new(),
+        wireframe: None,
+        validated_refs: std::collections::BTreeMap::new(),
+        created_at: ts,
+        updated_at: ts,
+        rev_hash: "00000000".parse().expect("hash"),
+    };
+    s.refresh_rev_hash().expect("refresh");
+    s
 }

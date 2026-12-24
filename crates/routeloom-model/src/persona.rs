@@ -50,6 +50,18 @@ pub enum PersonaAccessLevel {
     Blocked,
 }
 
+/// Real-world field constraints affecting how a Persona interacts with the product.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct FieldConstraints {
+    pub device: String,
+    pub environment: String,
+    pub network: String,
+    pub time_pressure: String,
+    pub min_touch_target_px: u16,
+    pub require_aaa_contrast: bool,
+    pub offline_retry_required: bool,
+}
+
 /// Canonical Persona / Role archetype used for the canvas lens and usage scenarios.
 ///
 /// Scalar fields precede map tables so TOML serialization never triggers `ValueAfterTable`.
@@ -75,6 +87,9 @@ pub struct Persona {
     pub surface_access: BTreeMap<SurfaceId, PersonaAccessLevel>,
     #[serde(default)]
     pub validated_refs: BTreeMap<EntityId, RevHash>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub field_constraints: Option<FieldConstraints>,
 }
 
 #[derive(Serialize)]
@@ -87,6 +102,8 @@ struct PersonaSemanticView<'a> {
     tech_comfort: TechComfort,
     error_cost: ErrorCost,
     surface_access: &'a BTreeMap<SurfaceId, PersonaAccessLevel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    field_constraints: Option<&'a FieldConstraints>,
 }
 
 impl Persona {
@@ -103,6 +120,7 @@ impl Persona {
             tech_comfort: self.tech_comfort,
             error_cost: self.error_cost,
             surface_access: &self.surface_access,
+            field_constraints: self.field_constraints.as_ref(),
         };
         compute_rev_hash(&view)
     }

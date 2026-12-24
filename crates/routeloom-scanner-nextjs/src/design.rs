@@ -154,10 +154,16 @@ pub fn scan_design_contract(
     let mut contract = DesignContract {
         theme_summary,
         source_files: source_files.into_iter().collect(),
+        canonical_glossary: Vec::new(),
+        anti_patterns: Vec::new(),
         updated_at: Utc::now(),
         rev_hash: placeholder_hash,
         tokens,
         components,
+        approved_registries: Vec::new(),
+        expressiveness_by_zone: BTreeMap::new(),
+        motion_profile: None,
+        art_direction: None,
     };
     contract.normalize();
     contract

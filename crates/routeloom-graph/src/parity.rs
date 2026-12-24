@@ -315,6 +315,8 @@ mod tests {
                 unauthorized: StateCoverage::Na,
             },
             edges: Vec::new(),
+            signals: Vec::new(),
+            dom_probe_findings: Vec::new(),
             wireframe: None,
             validated_refs: BTreeMap::new(),
             created_at: ts,
