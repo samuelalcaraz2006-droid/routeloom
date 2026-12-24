@@ -7,6 +7,7 @@ pub mod compliance_signals;
 pub mod daemon_info;
 pub mod design_registries;
 pub mod error;
+pub mod external_tools;
 pub mod hub_client;
 pub mod ingest;
 pub mod preview_profiles;
@@ -48,6 +49,11 @@ pub use design_registries::{
     DEFAULT_SHADCN_REGISTRY_INDEX_URL, REGISTRY_CACHE_FILENAME, REGISTRY_CACHE_TTL_SECS,
 };
 pub use error::ServerError;
+pub use external_tools::{
+    detect_external_tools, run_external_tool, ClearExternalAuditQuery, ClearExternalAuditResponse,
+    ExternalAuditStore, ImportExternalAuditRequest, ImportExternalAuditResponse,
+    RunExternalToolsRequest, RunExternalToolsResponse, ToolsResponse,
+};
 pub use hub_client::{
     probe_hub_status, validate_hub_url, HubClientStore, HubConfigRequest, HubStatusQuery,
     HubStatusResponse, StoredHubConfig, HUB_CONFIG_FILENAME, HUB_HTTP_TIMEOUT, HUB_URL_ENV,
@@ -59,8 +65,8 @@ pub use preview_profiles::{
 };
 pub use preview_proxy::{extract_profile_host, preview_proxy_middleware};
 pub use probe_runner::{
-    find_chrome_binary, run_dom_probe, validate_loopback_probe_url, ProbeRunReport,
-    ValidatedProbeUrl,
+    find_axe_core_script, find_chrome_binary, run_dom_probe, run_dom_probe_with_root,
+    validate_loopback_probe_url, ProbeRunReport, ValidatedProbeUrl,
 };
 pub use security::{constant_time_eq, TOKEN_COOKIE, TOKEN_HEADER};
 pub use server::{

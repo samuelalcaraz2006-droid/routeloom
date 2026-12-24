@@ -21,6 +21,7 @@ oxc_span.workspace = true
 routeloom-model.workspace = true
 routeloom-ports.workspace = true
 serde.workspace = true
+sqlparser.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

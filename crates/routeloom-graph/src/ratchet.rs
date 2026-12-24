@@ -189,6 +189,44 @@ pub fn verify_contract(
     }
 }
 
+/// Evaluates the anti-regression ratchet gate comparing `base` against `head`,
+/// optionally failing on `Error`-severity external security findings.
+#[must_use]
+pub fn evaluate_ratchet_with_external(
+    base: &ProductGraph,
+    head: &ProductGraph,
+    base_ref: &str,
+    repo_root: Option<&Path>,
+    external_findings: &[routeloom_model::ExternalAuditFinding],
+) -> RatchetReport {
+    let mut report = evaluate_ratchet(base_ref, base, head, repo_root);
+    for finding in external_findings {
+        if finding.axis == "security" && finding.severity == DiagnosticSeverity::Error {
+            report.violations.push(RatchetViolation {
+                kind: "external_security_error".to_owned(),
+                severity: DiagnosticSeverity::Error,
+                message: format!(
+                    "[{}] {}: {}",
+                    finding.tool, finding.rule_id, finding.message
+                ),
+                file: finding.file_path.clone(),
+            });
+        }
+    }
+    report.passed = report
+        .violations
+        .iter()
+        .all(|v| v.severity != DiagnosticSeverity::Error);
+    report.markdown = format_ratchet_markdown(
+        base_ref,
+        report.passed,
+        report.base_score,
+        report.current_score,
+        &report.violations,
+    );
+    report
+}
+
 /// Evaluates the anti-regression ratchet gate comparing `base` against `head`.
 ///
 /// Hard errors (fail `passed`):

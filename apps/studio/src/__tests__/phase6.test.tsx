@@ -97,6 +97,8 @@ const SAMPLE_AUDIT: AuditReport = {
   e2e_target_surfaces: 2,
   untested_surface_ids: [],
   migration_lints: [],
+  external_findings: [],
+  external_tools_used: [],
   markdown_brief: "# Audit",
 };
 

@@ -33,7 +33,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     );
     assert_eq!(
         list_ro["result"]["tools"].as_array().expect("tools").len(),
-        12
+        13
     );
 
     let blocked = parse_resp(
@@ -59,7 +59,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     );
     assert_eq!(blocked["error"]["code"], -32602);
 
-    // Propose mode exposes 13 tools and rejects oversized / unknown fields / invalid off_app patch.
+    // Propose mode exposes 14 tools and rejects oversized / unknown fields / invalid off_app patch.
     let mut rw = McpServer::new(dir.path(), McpMode::Propose).with_rate_limit(3);
     let propose_tools = parse_resp(
         rw.handle_line(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string())
@@ -70,7 +70,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
             .as_array()
             .expect("tools")
             .len(),
-        13
+        14
     );
 
     let unknown = parse_resp(

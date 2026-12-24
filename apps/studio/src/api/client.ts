@@ -15,6 +15,10 @@ import type {
   DomainObject,
   DomProbeFinding,
   EntityStatusSummary,
+  ExternalAuditFinding,
+  ExternalAuditFormat,
+  ExternalToolRunOutcome,
+  ExternalToolStatus,
   FeatureImplementationContract,
   FeatureReadinessSummary,
   FeatureSlicePlan,
@@ -49,6 +53,26 @@ export interface ProbeRunReport {
   viewport_desktop_overflow_px: number;
   findings: DomProbeFinding[];
   duration_ms: number;
+  engine?: string;
+}
+
+export interface ExternalToolsResponse {
+  tools: ExternalToolStatus[];
+  stored_findings_count: number;
+  stored_tools: string[];
+  axe_core_available: boolean;
+}
+
+export interface ImportExternalAuditResponse {
+  imported_count: number;
+  total_stored: number;
+  findings: ExternalAuditFinding[];
+}
+
+export interface RunExternalToolsResponse {
+  outcomes: ExternalToolRunOutcome[];
+  total_findings: number;
+  report: AuditReport;
 }
 
 export type PreviewSimulationMode =
@@ -651,6 +675,29 @@ export const api = {
     }),
   fetchParity: () => requestJson<RedesignParityReport[]>("/api/parity"),
   fetchAudit: () => requestJson<AuditReport>("/api/audit"),
+  fetchExternalTools: () => requestJson<ExternalToolsResponse>("/api/tools"),
+  importExternalAudit: (body: {
+    format: ExternalAuditFormat;
+    payload: string;
+    tool_name?: string;
+    url?: string;
+  }) =>
+    requestJson<ImportExternalAuditResponse>("/api/audit/import", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  runExternalTools: (body: { tools?: string[]; url?: string }) =>
+    requestJson<RunExternalToolsResponse>("/api/audit/run-tools", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  clearExternalAudit: (tool?: string) =>
+    requestJson<{ remaining: number }>(
+      tool
+        ? `/api/audit/external?tool=${encodeURIComponent(tool)}`
+        : "/api/audit/external",
+      { method: "DELETE" },
+    ),
   fetchCompliance: () => requestJson<ComplianceReport>("/api/compliance"),
   ingestProdSignals: (payload: ProdSignalsIngestPayload) =>
     requestJson<ProdSignalsIngestResponse>("/api/signals/ingest", {

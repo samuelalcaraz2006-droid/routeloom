@@ -11,6 +11,7 @@ use tokio::sync::broadcast;
 use crate::agent_ops::AgentOpsStore;
 use crate::ai_providers::AiConfigStore;
 use crate::error::ServerError;
+use crate::external_tools::ExternalAuditStore;
 use crate::hub_client::HubClientStore;
 use crate::preview_profiles::PreviewProfileStore;
 use crate::preview_proxy::{build_proxy_client, ProxyHttpClient};
@@ -28,6 +29,7 @@ pub struct AppState {
     pub hub_client: HubClientStore,
     pub user_prefs: UserPreferencesStore,
     pub agent_ops: AgentOpsStore,
+    pub external_audit: ExternalAuditStore,
     pub project_id: String,
     pub proxy_client: ProxyHttpClient,
     history: RwLock<VecDeque<DaemonEvent>>,
@@ -69,6 +71,7 @@ impl AppState {
         let hub_client = HubClientStore::new_at(preview_profiles.repo_dir());
         let user_prefs = UserPreferencesStore::new_at(preview_profiles.repo_dir());
         let agent_ops = AgentOpsStore::new_at(preview_profiles.repo_dir());
+        let external_audit = ExternalAuditStore::new_at(preview_profiles.repo_dir());
         let graph = ProductGraph::from_snapshot(snapshot);
         let (events_tx, _) = broadcast::channel(256);
 
@@ -81,6 +84,7 @@ impl AppState {
             hub_client,
             user_prefs,
             agent_ops,
+            external_audit,
             project_id,
             proxy_client: build_proxy_client(),
             history: RwLock::new(VecDeque::new()),

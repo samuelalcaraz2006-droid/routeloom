@@ -143,6 +143,19 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/parity", get(routes::get_parity))
         .route("/audit", get(routes::get_audit))
+        .route("/tools", get(crate::external_tools::get_tools))
+        .route(
+            "/audit/import",
+            post(crate::external_tools::post_audit_import),
+        )
+        .route(
+            "/audit/run-tools",
+            post(crate::external_tools::post_audit_run_tools),
+        )
+        .route(
+            "/audit/external",
+            axum::routing::delete(crate::external_tools::delete_audit_external),
+        )
         .route(
             "/compliance",
             get(crate::compliance_signals::get_compliance),

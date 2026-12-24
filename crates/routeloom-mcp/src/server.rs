@@ -174,6 +174,7 @@ impl McpServer {
             "read_feature_slices" => self.call_read_feature_slices(args),
             "verify_contract" => self.call_verify_contract(args),
             "read_audit_report" => self.call_read_audit_report(args).await,
+            "list_audit_tools" => self.call_list_audit_tools().await,
             "read_context_pack" => self.call_read_context_pack(args).await,
             "read_entity" => self.call_read_entity(args).await,
             "read_diagnostics" => self.call_read_diagnostics(args).await,
@@ -364,7 +365,17 @@ impl McpServer {
                 &routeloom_ports::SqlScanOptions::default(),
             );
             let graph = self.load_graph()?;
-            serde_json::to_value(graph.build_audit_report_with_migrations(migration_lints))
+            let project_id = graph.snapshot().manifest.project.id.as_str().to_owned();
+            let stored_external = routeloom_server::PreviewProfileStore::for_project(&project_id)
+                .map_or_default(|p| {
+                    routeloom_server::ExternalAuditStore::new_at(p.repo_dir()).load_findings()
+                });
+            let correlated = routeloom_graph::correlate_external_findings(
+                &graph,
+                Some(self.store.repo_root()),
+                stored_external,
+            );
+            serde_json::to_value(graph.build_audit_report_full(migration_lints, correlated))
                 .map_err(|err| (-32603, err.to_string()))?
         };
 
@@ -380,6 +391,43 @@ impl McpServer {
                 "markdown_brief": md,
             }))
         }
+    }
+
+    async fn call_list_audit_tools(&self) -> Result<Value, (i64, String)> {
+        if let Some(bridge) = LoopbackBridge::connect_if_alive(&self.store).await {
+            if let Ok((status, val)) = bridge.request(Method::GET, "/api/tools", None).await {
+                if status.is_success() {
+                    return Ok(val);
+                }
+            }
+        }
+        let repo_root = self.store.repo_root().to_path_buf();
+        let tools = tokio::task::spawn_blocking(routeloom_server::detect_external_tools)
+            .await
+            .map_err(|err| (-32603, err.to_string()))?;
+        let axe_core_available = routeloom_server::find_axe_core_script(Some(&repo_root)).is_some();
+        let stored = self
+            .load_graph()
+            .ok()
+            .and_then(|g| {
+                let project_id = g.snapshot().manifest.project.id.as_str().to_owned();
+                routeloom_server::PreviewProfileStore::for_project(&project_id).ok()
+            })
+            .map_or_default(|p| {
+                routeloom_server::ExternalAuditStore::new_at(p.repo_dir()).load_findings()
+            });
+        let stored_tools: Vec<String> = stored
+            .iter()
+            .map(|f| f.tool.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        Ok(json!({
+            "tools": tools,
+            "stored_findings_count": stored.len(),
+            "stored_tools": stored_tools,
+            "axe_core_available": axe_core_available,
+        }))
     }
 
     async fn call_read_context_pack(&self, args: Value) -> Result<Value, (i64, String)> {

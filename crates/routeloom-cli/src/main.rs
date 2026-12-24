@@ -7,12 +7,12 @@ use clap::{Parser, Subcommand, ValueEnum};
 use routeloom_graph::{DiagnosticScope, DEFAULT_FOCUSED_PACK_BUDGET};
 
 use crate::commands::{
-    format_check_sarif, run_audit, run_check, run_compile, run_compliance_export, run_dev,
-    run_diff, run_diff_ratchet, run_init, run_loom_pack_apply, run_loom_pack_list, run_mcp,
-    run_pack_entity, run_pack_feature_contract, run_pack_focused, run_pack_ingestion,
+    format_check_sarif, run_audit_with_options, run_check, run_compile, run_compliance_export,
+    run_dev, run_diff, run_diff_ratchet, run_init, run_loom_pack_apply, run_loom_pack_list,
+    run_mcp, run_pack_entity, run_pack_feature_contract, run_pack_focused, run_pack_ingestion,
     run_pack_macro, run_pack_page_contract, run_pack_page_ia, run_probe_import, run_probe_run,
-    run_proposal_stage, run_scan, run_scan_multistack, run_signals_import, run_slice,
-    run_verify_contract, CliError, CompileFormat,
+    run_proposal_stage, run_scan, run_scan_multistack, run_signals_import, run_slice, run_tools,
+    run_verify_contract, AuditCliOptions, CliError, CompileFormat,
 };
 
 #[derive(Debug, Parser)]
@@ -106,6 +106,35 @@ enum Commands {
         /// Optional minimum global score (exits non-zero when below).
         #[arg(long)]
         min_score: Option<u8>,
+        /// Auto-detect and run installed open-source audit tools read-only.
+        #[arg(long)]
+        with_tools: bool,
+        /// Restrict `--with-tools` to specific tool ID(s) (repeatable).
+        #[arg(long = "tool")]
+        tool_filter: Vec<String>,
+        /// Loopback URL for Lighthouse when running `--with-tools`.
+        #[arg(long)]
+        url: Option<String>,
+        /// Import one or more SARIF 2.1.0 report files (repeatable).
+        #[arg(long)]
+        import_sarif: Vec<PathBuf>,
+        /// Import a Lighthouse JSON report file.
+        #[arg(long)]
+        import_lighthouse: Option<PathBuf>,
+        /// Import a Knip `--reporter json` report file.
+        #[arg(long)]
+        import_knip: Option<PathBuf>,
+        /// Import an `axe-core` JSON report file.
+        #[arg(long)]
+        import_axe: Option<PathBuf>,
+        /// Ignore previously stored off-repo external findings.
+        #[arg(long)]
+        no_stored_external: bool,
+    },
+    /// Detect supported external open-source audit tools installed on `PATH`.
+    Tools {
+        #[arg(long)]
+        json: bool,
     },
     /// Show the semantic product graph diff against a Git ref (default `HEAD`).
     Diff {
@@ -595,8 +624,59 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
                 Ok(ExitCode::SUCCESS)
             }
         },
-        Commands::Audit { format, min_score } => {
-            let report = run_audit(&cli.root)?;
+        Commands::Tools { json } => {
+            let status = run_tools(&cli.root);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&status)?);
+            } else {
+                println!(
+                    "Moteurs open source fédérés (axe-core CDP: {}, imports stockés: {})",
+                    if status.axe_core_available {
+                        "disponible"
+                    } else {
+                        "absent"
+                    },
+                    status.stored_findings_count
+                );
+                for tool in &status.tools {
+                    let state = if tool.installed {
+                        tool.version
+                            .as_deref()
+                            .map_or_else(|| "installé".to_owned(), |v| format!("installé ({v})"))
+                    } else {
+                        format!("absent — {}", tool.install_hint)
+                    };
+                    println!(
+                        "  {:14} {:12} [{}] {}",
+                        tool.id, tool.category, tool.license, state
+                    );
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Commands::Audit {
+            format,
+            min_score,
+            with_tools,
+            tool_filter,
+            url,
+            import_sarif,
+            import_lighthouse,
+            import_knip,
+            import_axe,
+            no_stored_external,
+        } => {
+            let opts = AuditCliOptions {
+                with_tools,
+                tool_filter,
+                url,
+                import_sarif,
+                import_lighthouse,
+                import_knip,
+                import_axe,
+                no_stored_external,
+            };
+            let report = run_audit_with_options(&cli.root, &opts)?;
             match format {
                 ReportFormatArg::Json => println!("{}", serde_json::to_string_pretty(&report)?),
                 ReportFormatArg::Md => print!("{}", report.markdown_brief),
@@ -612,11 +692,12 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
                         );
                     }
                     println!(
-                        "  E2E: {}/{} · API: {} · WCAG: {} · Actions: {}",
+                        "  E2E: {}/{} · API: {} · WCAG: {} · Externes: {} · Actions: {}",
                         report.e2e_covered_surfaces,
                         report.e2e_target_surfaces,
                         report.api_endpoints.len(),
                         report.contrast_checks.len(),
+                        report.external_findings.len(),
                         report.action_items.len()
                     );
                 }

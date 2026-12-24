@@ -108,6 +108,8 @@ const SAMPLE_AUDIT: AuditReport = {
   e2e_covered_surfaces: 0,
   e2e_target_surfaces: 1,
   untested_surface_ids: [BASE_SURFACE.id],
+  external_findings: [],
+  external_tools_used: [],
   markdown_brief: "# Audit RouteLoom — Demo SaaS (72/100)\n",
 };
 

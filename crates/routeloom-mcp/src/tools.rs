@@ -59,6 +59,10 @@ pub struct ReadAuditReportParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ListAuditToolsParams {}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ReadContextPackParams {
     pub target_id: String,
     #[serde(default)]
@@ -191,8 +195,13 @@ pub fn tool_definitions(mode: McpMode) -> Value {
         }),
         json!({
             "name": "read_audit_report",
-            "description": "Returns the 6-axis SaaS readiness and audit report (security/RLS/API auth, UI states, ergonomics, E2E coverage, WCAG contrast, product truth) as Markdown brief or structured JSON.",
+            "description": "Returns the 6-axis SaaS readiness and audit report (security/RLS/API auth, UI states, ergonomics, E2E coverage, WCAG contrast, product truth, plus correlated open-source tool findings) as Markdown brief or structured JSON.",
             "inputSchema": schema_for!(ReadAuditReportParams),
+        }),
+        json!({
+            "name": "list_audit_tools",
+            "description": "Lists supported external open-source audit CLI tools (Semgrep, Gitleaks, OSV-Scanner, Trivy, Oxlint, Squawk, Knip, Lighthouse) detected on PATH, axe-core availability, and stored external finding counts.",
+            "inputSchema": schema_for!(ListAuditToolsParams),
         }),
         json!({
             "name": "read_context_pack",

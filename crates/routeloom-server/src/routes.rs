@@ -10,8 +10,8 @@ use axum::Json;
 use chrono::{DateTime, Utc};
 use rand::RngCore;
 use routeloom_graph::{
-    compute_graph_diff,
-    ratchet::{evaluate_ratchet, verify_contract},
+    append_external_findings_to_markdown, compute_graph_diff, correlate_external_findings,
+    ratchet::{evaluate_ratchet_with_external, verify_contract},
     CompileOptions, DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET,
 };
 use routeloom_model::{
@@ -1044,10 +1044,12 @@ pub async fn post_surface_probe_run(
     };
 
     let target_url = validated.url;
-    let report =
-        tokio::task::spawn_blocking(move || crate::probe_runner::run_dom_probe(&target_url))
-            .await
-            .map_err(|err| ServerError::Conflict(format!("probe task panicked: {err}")))??;
+    let repo_root = state.store.repo_root().to_path_buf();
+    let report = tokio::task::spawn_blocking(move || {
+        crate::probe_runner::run_dom_probe_with_root(&target_url, Some(&repo_root))
+    })
+    .await
+    .map_err(|err| ServerError::Conflict(format!("probe task panicked: {err}")))??;
 
     surface.dom_probe_findings.clone_from(&report.findings);
     surface.updated_at = Utc::now();
@@ -1117,8 +1119,16 @@ pub async fn get_surface_page_contract(
     Path(id_raw): Path<String>,
 ) -> Result<Json<PageImplementationContract>, ServerError> {
     let surface_id: SurfaceId = id_raw.parse()?;
+    let stored_external = state.external_audit.load_findings();
     let guard = read_graph(&state)?;
-    Ok(Json(guard.compile_page_contract(&surface_id)?))
+    let mut contract = guard.compile_page_contract(&surface_id)?;
+    if !stored_external.is_empty() {
+        let correlated =
+            correlate_external_findings(&guard, Some(state.store.repo_root()), stored_external);
+        contract.markdown =
+            append_external_findings_to_markdown(contract.markdown, &surface_id, &correlated);
+    }
+    Ok(Json(contract))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1139,9 +1149,12 @@ pub async fn get_audit(
         state.store.repo_root(),
         &SqlScanOptions::default(),
     );
+    let stored_external = state.external_audit.load_findings();
     let guard = read_graph(&state)?;
+    let correlated =
+        correlate_external_findings(&guard, Some(state.store.repo_root()), stored_external);
     Ok(Json(
-        guard.build_audit_report_with_migrations(migration_lints),
+        guard.build_audit_report_full(migration_lints, correlated),
     ))
 }
 
@@ -1466,7 +1479,15 @@ pub async fn get_ratchet(
         ),
     };
 
-    let mut report = evaluate_ratchet(&base_ref, &base_graph, &guard, Some(repo_root));
+    let stored_external = state.external_audit.load_findings();
+    let correlated = correlate_external_findings(&guard, Some(repo_root), stored_external);
+    let mut report = evaluate_ratchet_with_external(
+        &base_graph,
+        &guard,
+        &base_ref,
+        Some(repo_root),
+        &correlated,
+    );
     if let Some(note) = missing_note {
         report.markdown = format!("{note}\n\n{}", report.markdown);
     }

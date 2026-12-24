@@ -6,7 +6,8 @@ use std::fmt::Write as _;
 use chrono::Utc;
 use routeloom_model::{
     ApiEndpointSummary, AuditActionItem, AuditAxisScore, AuditReport, DecisionStatus,
-    DiagnosticCode, DiagnosticSeverity, EntityId, StateCoverage, SurfaceId, SurfaceStatus,
+    DiagnosticCode, DiagnosticSeverity, EntityId, ExternalAuditFinding, StateCoverage, SurfaceId,
+    SurfaceStatus,
 };
 
 use crate::contrast::compute_design_contrasts;
@@ -32,7 +33,19 @@ impl ProductGraph {
     #[allow(clippy::too_many_lines)]
     pub fn build_audit_report_with_migrations(
         &self,
+        migration_lints: Vec<routeloom_model::MigrationLintFinding>,
+    ) -> AuditReport {
+        self.build_audit_report_full(migration_lints, Vec::new())
+    }
+
+    /// Computes the 6-axis product audit report enriched with SQL Expand/Contract lint findings
+    /// and correlated external open-source audit findings (SARIF/Lighthouse/Knip/`axe-core`).
+    #[must_use]
+    #[allow(clippy::too_many_lines)]
+    pub fn build_audit_report_full(
+        &self,
         mut migration_lints: Vec<routeloom_model::MigrationLintFinding>,
+        external_findings: Vec<ExternalAuditFinding>,
     ) -> AuditReport {
         let project_name = self.snapshot().manifest.project.name.clone();
         let diagnostics = self.run_diagnostics(DiagnosticScope::All);
@@ -78,7 +91,7 @@ impl ProductGraph {
         let design_axis = self.score_design(&contrast_checks);
         let truth_axis = self.score_truth();
 
-        let axes = vec![
+        let mut axes = vec![
             security_axis,
             states_axis,
             ergonomics_axis,
@@ -86,6 +99,42 @@ impl ProductGraph {
             design_axis,
             truth_axis,
         ];
+
+        // Apply bounded penalties per axis for correlated external audit findings.
+        let mut ext_tools_set: BTreeSet<String> = BTreeSet::new();
+        for f in &external_findings {
+            ext_tools_set.insert(f.tool.clone());
+        }
+        let external_tools_used: Vec<String> = ext_tools_set.into_iter().collect();
+
+        if !external_findings.is_empty() {
+            for axis in &mut axes {
+                let mut penalty = 0_u32;
+                let mut ext_issues = 0_usize;
+                for f in external_findings.iter().filter(|f| f.axis == axis.key) {
+                    match f.severity {
+                        DiagnosticSeverity::Error => {
+                            penalty += 5;
+                            ext_issues += 1;
+                        }
+                        DiagnosticSeverity::Warning => {
+                            penalty += 2;
+                            ext_issues += 1;
+                        }
+                        DiagnosticSeverity::Info => {}
+                    }
+                }
+                if penalty > 0 {
+                    let bounded = penalty.min(20);
+                    #[allow(clippy::cast_possible_truncation)]
+                    {
+                        axis.score = axis.score.saturating_sub(bounded as u8);
+                    }
+                    axis.issues_count += ext_issues;
+                    let _ = write!(axis.summary, " · +{ext_issues} extern.");
+                }
+            }
+        }
 
         // Weighted score: security 25%, states 20%, ergonomics 20%, e2e 15%, design 10%, truth 10%.
         let weighted = u32::from(axes[0].score) * 25
@@ -119,6 +168,42 @@ impl ProductGraph {
                 target_tab: "audit".to_owned(),
             });
         }
+        for f in external_findings.iter().take(20) {
+            let loc = f
+                .file_path
+                .as_deref()
+                .map(|fp| {
+                    f.line
+                        .map_or_else(|| fp.to_owned(), |l| format!("{fp}:{l}"))
+                })
+                .or_else(|| f.url.clone())
+                .unwrap_or_default();
+            let detail = if loc.is_empty() {
+                f.message.clone()
+            } else {
+                format!("{} ({loc})", f.message)
+            };
+            let entity_id = f
+                .surface_ids
+                .first()
+                .cloned()
+                .map(EntityId::from)
+                .or_else(|| f.object_ids.first().cloned().map(EntityId::from));
+            let target_tab = if f.surface_ids.is_empty() {
+                "audit".to_owned()
+            } else {
+                "canvas".to_owned()
+            };
+            action_items.push(AuditActionItem {
+                id: format!("ext:{}", f.id),
+                severity: f.severity,
+                axis: f.axis.clone(),
+                title: format!("[{}] {}", f.tool, f.rule_id),
+                detail,
+                entity_id,
+                target_tab,
+            });
+        }
         action_items.sort_by_key(|a| severity_rank(a.severity));
         action_items.truncate(MAX_ACTION_ITEMS);
 
@@ -131,6 +216,8 @@ impl ProductGraph {
             e2e_covered_surfaces,
             e2e_target_surfaces,
             &action_items,
+            &external_findings,
+            &external_tools_used,
         );
 
         AuditReport {
@@ -145,6 +232,8 @@ impl ProductGraph {
             e2e_target_surfaces,
             untested_surface_ids,
             migration_lints,
+            external_findings,
+            external_tools_used,
             markdown_brief,
         }
     }
@@ -603,6 +692,8 @@ fn render_markdown_brief(
     e2e_covered: usize,
     e2e_target: usize,
     action_items: &[AuditActionItem],
+    external_findings: &[ExternalAuditFinding],
+    external_tools_used: &[String],
 ) -> String {
     let mut out = String::new();
     let _ = writeln!(
@@ -667,6 +758,32 @@ fn render_markdown_brief(
         out,
         "## Couverture E2E\n\n{e2e_covered}/{e2e_target} routes interactives couvertes.\n"
     );
+
+    if !external_findings.is_empty() {
+        let tools_label = external_tools_used.join(", ");
+        let _ = writeln!(
+            out,
+            "## Moteurs Open Source Fédérés ({} constats · {tools_label})\n",
+            external_findings.len()
+        );
+        for f in external_findings.iter().take(15) {
+            let loc = f
+                .file_path
+                .as_deref()
+                .map(|fp| {
+                    f.line
+                        .map_or_else(|| format!("`{fp}`"), |l| format!("`{fp}:{l}`"))
+                })
+                .or_else(|| f.url.as_deref().map(|u| format!("`{u}`")))
+                .unwrap_or_else(|| "`global`".to_owned());
+            let _ = writeln!(
+                out,
+                "- **[{} / {:?}]** `{}` ({loc}) — {}",
+                f.tool, f.severity, f.rule_id, f.message
+            );
+        }
+        out.push('\n');
+    }
 
     if !action_items.is_empty() {
         let _ = writeln!(out, "## Actions prioritaires (top 15)\n");

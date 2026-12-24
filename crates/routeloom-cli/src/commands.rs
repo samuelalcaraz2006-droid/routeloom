@@ -322,12 +322,150 @@ pub fn run_pack_feature_contract(
     Ok(graph.compile_feature_contract(zone)?)
 }
 
-pub fn run_audit(root: &Path) -> Result<routeloom_model::AuditReport, CliError> {
+/// Options controlling external open-source tool execution and report imports during `audit`.
+#[derive(Debug, Default)]
+pub struct AuditCliOptions {
+    pub with_tools: bool,
+    pub tool_filter: Vec<String>,
+    pub url: Option<String>,
+    pub import_sarif: Vec<std::path::PathBuf>,
+    pub import_lighthouse: Option<std::path::PathBuf>,
+    pub import_knip: Option<std::path::PathBuf>,
+    pub import_axe: Option<std::path::PathBuf>,
+    pub no_stored_external: bool,
+}
+
+/// Lists detected external open-source audit tools and stored finding stats.
+pub fn run_tools(root: &Path) -> routeloom_server::ToolsResponse {
+    let tools = routeloom_server::detect_external_tools();
+    let axe_core_available = routeloom_server::find_axe_core_script(Some(root)).is_some();
+    let stored = open_external_audit_store(root).map_or_default(|s| s.load_findings());
+    let stored_tools: Vec<String> = stored
+        .iter()
+        .map(|f| f.tool.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    routeloom_server::ToolsResponse {
+        tools,
+        stored_findings_count: stored.len(),
+        stored_tools,
+        axe_core_available,
+    }
+}
+
+fn open_external_audit_store(root: &Path) -> Option<routeloom_server::ExternalAuditStore> {
+    let store = RepoStore::new(root);
+    let snap = store.load_snapshot().ok()?;
+    let project_id = snap.manifest.project.id.as_str();
+    let profiles = routeloom_server::PreviewProfileStore::for_project(project_id).ok()?;
+    Some(routeloom_server::ExternalAuditStore::new_at(
+        profiles.repo_dir(),
+    ))
+}
+
+pub fn run_audit_with_options(
+    root: &Path,
+    opts: &AuditCliOptions,
+) -> Result<routeloom_model::AuditReport, CliError> {
     let store = RepoStore::new(root);
     let migration_lints =
         routeloom_scanner_sql::lint_sql_migrations(root, &SqlScanOptions::default());
     let graph = ProductGraph::from_snapshot(store.load_snapshot()?);
-    Ok(graph.build_audit_report_with_migrations(migration_lints))
+
+    let ext_store = open_external_audit_store(root);
+    let mut incoming = Vec::new();
+
+    for path in &opts.import_sarif {
+        let raw = fs::read_to_string(path).map_err(|err| {
+            CliError::Usage(format!(
+                "failed to read SARIF file `{}`: {err}",
+                path.display()
+            ))
+        })?;
+        let parsed = routeloom_graph::parse_sarif(&raw, None)
+            .map_err(|err| CliError::Usage(format!("{}: {err}", path.display())))?;
+        incoming.extend(parsed);
+    }
+    if let Some(path) = &opts.import_lighthouse {
+        let raw = fs::read_to_string(path).map_err(|err| {
+            CliError::Usage(format!(
+                "failed to read Lighthouse JSON `{}`: {err}",
+                path.display()
+            ))
+        })?;
+        let parsed = routeloom_graph::parse_lighthouse_json(&raw)
+            .map_err(|err| CliError::Usage(format!("{}: {err}", path.display())))?;
+        incoming.extend(parsed);
+    }
+    if let Some(path) = &opts.import_knip {
+        let raw = fs::read_to_string(path).map_err(|err| {
+            CliError::Usage(format!(
+                "failed to read Knip JSON `{}`: {err}",
+                path.display()
+            ))
+        })?;
+        let parsed = routeloom_graph::parse_knip_json(&raw)
+            .map_err(|err| CliError::Usage(format!("{}: {err}", path.display())))?;
+        incoming.extend(parsed);
+    }
+    if let Some(path) = &opts.import_axe {
+        let raw = fs::read_to_string(path).map_err(|err| {
+            CliError::Usage(format!(
+                "failed to read axe JSON `{}`: {err}",
+                path.display()
+            ))
+        })?;
+        let parsed = routeloom_graph::parse_axe_json(&raw, opts.url.as_deref())
+            .map_err(|err| CliError::Usage(format!("{}: {err}", path.display())))?;
+        incoming.extend(parsed);
+    }
+
+    if opts.with_tools {
+        let selected: Vec<String> = if opts.tool_filter.is_empty() {
+            let has_url = opts.url.as_deref().is_some_and(|u| !u.trim().is_empty());
+            routeloom_server::detect_external_tools()
+                .into_iter()
+                .filter(|t| t.installed && (!t.requires_url || has_url))
+                .map(|t| t.id)
+                .collect()
+        } else {
+            opts.tool_filter.clone()
+        };
+        for tool_id in selected {
+            match routeloom_server::run_external_tool(&tool_id, root, opts.url.as_deref(), &graph) {
+                Ok((outcome, findings)) => {
+                    if let Some(err) = outcome.error {
+                        eprintln!("warn: external tool `{}`: {err}", outcome.tool_id);
+                    }
+                    incoming.extend(findings);
+                }
+                Err(err) => {
+                    eprintln!("warn: external tool `{tool_id}`: {err}");
+                }
+            }
+        }
+    }
+
+    let external_findings = if !incoming.is_empty() {
+        let correlated = routeloom_graph::correlate_external_findings(&graph, Some(root), incoming);
+        if let Some(ref s) = ext_store {
+            if let Ok(merged) = s.merge_findings(correlated.clone()) {
+                routeloom_graph::correlate_external_findings(&graph, Some(root), merged)
+            } else {
+                correlated
+            }
+        } else {
+            correlated
+        }
+    } else if opts.no_stored_external {
+        Vec::new()
+    } else {
+        let stored = ext_store.map_or_default(|s| s.load_findings());
+        routeloom_graph::correlate_external_findings(&graph, Some(root), stored)
+    };
+
+    Ok(graph.build_audit_report_full(migration_lints, external_findings))
 }
 
 pub fn run_diff(root: &Path, base_ref: &str) -> Result<routeloom_model::GraphDiffReport, CliError> {
@@ -366,19 +504,28 @@ pub fn run_diff_ratchet(
 ) -> Result<routeloom_model::RatchetReport, CliError> {
     let store = RepoStore::new(root);
     let head = ProductGraph::from_snapshot(store.load_snapshot()?);
+    let stored_external = open_external_audit_store(root).map_or_default(|s| s.load_findings());
+    let correlated_external =
+        routeloom_graph::correlate_external_findings(&head, Some(root), stored_external);
     if let Some(base_snap) = routeloom_store::load_snapshot_from_git_ref(root, base_ref)? {
         let base = ProductGraph::from_snapshot(base_snap);
-        Ok(routeloom_graph::ratchet::evaluate_ratchet(
-            base_ref,
+        Ok(routeloom_graph::ratchet::evaluate_ratchet_with_external(
             &base,
             &head,
+            base_ref,
             Some(root),
+            &correlated_external,
         ))
     } else {
         // No baseline snapshot at `base_ref`: compare head against itself so static
         // repository checks still run without emitting a false score regression.
-        let mut report =
-            routeloom_graph::ratchet::evaluate_ratchet(base_ref, &head, &head, Some(root));
+        let mut report = routeloom_graph::ratchet::evaluate_ratchet_with_external(
+            &head,
+            &head,
+            base_ref,
+            Some(root),
+            &correlated_external,
+        );
         report.markdown = format!(
             "_Note: no `.routeloom/manifest.toml` snapshot found at Git ref `{base_ref}`; baseline set to current score._\n\n{}",
             report.markdown
@@ -672,7 +819,7 @@ pub fn run_probe_run(
     url: &str,
     explicit_surface: Option<&str>,
 ) -> Result<routeloom_server::ProbeRunReport, CliError> {
-    let report = routeloom_server::run_dom_probe(url)?;
+    let report = routeloom_server::run_dom_probe_with_root(url, Some(root))?;
     if let Some(raw_id) = explicit_surface {
         let sid: SurfaceId = raw_id.parse()?;
         let store = RepoStore::new(root);

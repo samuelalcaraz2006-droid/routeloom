@@ -1,0 +1,54 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ExternalToolStatus",
+  "description": "Availability status of a supported external open-source audit CLI tool.",
+  "type": "object",
+  "required": [
+    "category",
+    "id",
+    "install_hint",
+    "installed",
+    "license",
+    "name",
+    "requires_url",
+    "supports_sarif"
+  ],
+  "properties": {
+    "binary_path": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "category": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string"
+    },
+    "install_hint": {
+      "type": "string"
+    },
+    "installed": {
+      "type": "boolean"
+    },
+    "license": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "requires_url": {
+      "type": "boolean"
+    },
+    "supports_sarif": {
+      "type": "boolean"
+    },
+    "version": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

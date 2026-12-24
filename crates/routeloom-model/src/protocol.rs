@@ -463,6 +463,79 @@ pub struct ApiEndpointSummary {
     pub risk: String,
 }
 
+/// Supported external open-source audit report formats.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema, TS,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ExternalAuditFormat {
+    Sarif,
+    Lighthouse,
+    Knip,
+    AxeCore,
+}
+
+/// Normalized finding imported from an external open-source audit tool and correlated with the graph.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct ExternalAuditFinding {
+    pub id: String,
+    pub tool: String,
+    pub format: ExternalAuditFormat,
+    pub rule_id: String,
+    pub axis: String,
+    pub severity: DiagnosticSeverity,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub file_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub help_url: Option<String>,
+    #[serde(default)]
+    pub surface_ids: Vec<SurfaceId>,
+    #[serde(default)]
+    pub object_ids: Vec<ObjectId>,
+    #[serde(default)]
+    pub zones: Vec<String>,
+}
+
+/// Availability status of a supported external open-source audit CLI tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct ExternalToolStatus {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub license: String,
+    pub installed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub binary_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub version: Option<String>,
+    pub supports_sarif: bool,
+    pub requires_url: bool,
+    pub install_hint: String,
+}
+
+/// Execution summary for a single external open-source audit tool invocation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct ExternalToolRunOutcome {
+    pub tool_id: String,
+    pub ran: bool,
+    pub findings_count: usize,
+    pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+}
+
 /// Comprehensive multi-axis `SaaS` readiness and audit report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct AuditReport {
@@ -478,6 +551,10 @@ pub struct AuditReport {
     pub untested_surface_ids: Vec<SurfaceId>,
     #[serde(default)]
     pub migration_lints: Vec<MigrationLintFinding>,
+    #[serde(default)]
+    pub external_findings: Vec<ExternalAuditFinding>,
+    #[serde(default)]
+    pub external_tools_used: Vec<String>,
     pub markdown_brief: String,
 }
 

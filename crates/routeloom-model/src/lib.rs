@@ -53,7 +53,8 @@ pub use protocol::{
     AgentOpsMetrics, AgentOpsRun, ApiEndpointSummary, AuditActionItem, AuditAxisScore, AuditReport,
     BlastRadiusReport, CompiledBundle, ContextItem, ContextPriority, ContractVerifyReport,
     ContrastCheckResult, DaemonEvent, DiagnosticCode, DiagnosticItem, DiagnosticReport,
-    DiagnosticSeverity, EntityStatusSummary, FeatureImplementationContract,
+    DiagnosticSeverity, EntityStatusSummary, ExternalAuditFinding, ExternalAuditFormat,
+    ExternalToolRunOutcome, ExternalToolStatus, FeatureImplementationContract,
     FeatureReadinessSummary, FeatureSlicePlan, FocusedContextPack, GeneratedTicket,
     GraphDiffReport, GuidanceProfile, ImpactedNode, MacroDecisionEntry, MacroIndexPack,
     MacroObjectEntry, MacroPersonaEntry, MacroRuleEntry, MacroScenarioEntry, MacroSurfaceEntry,
@@ -122,5 +123,11 @@ pub fn all_json_schemas() -> BTreeMap<&'static str, RootSchema> {
         ("ratchet-report", schema_for!(RatchetReport)),
         ("feature-slice-plan", schema_for!(FeatureSlicePlan)),
         ("agent-ops-metrics", schema_for!(AgentOpsMetrics)),
+        ("external-audit-finding", schema_for!(ExternalAuditFinding)),
+        ("external-tool-status", schema_for!(ExternalToolStatus)),
+        (
+            "external-tool-run-outcome",
+            schema_for!(ExternalToolRunOutcome),
+        ),
     ])
 }

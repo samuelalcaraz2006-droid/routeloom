@@ -7,6 +7,7 @@ pub mod compliance;
 pub mod contrast;
 pub mod diff;
 pub mod error;
+pub mod external_audit;
 pub mod feature_contract;
 pub mod flow_layout;
 pub mod graph;
@@ -24,6 +25,11 @@ pub use compliance::{
 pub use contrast::{compute_design_contrasts, contrast_ratio, parse_css_color, Rgb};
 pub use diff::compute_graph_diff;
 pub use error::GraphError;
+pub use external_audit::{
+    append_external_findings_to_markdown, correlate_external_findings,
+    deterministic_external_finding_id, parse_axe_json, parse_external_audit, parse_knip_json,
+    parse_lighthouse_json, parse_sarif, MAX_EXTERNAL_FINDINGS,
+};
 pub use graph::{
     is_auth_surface, is_e2e_target_surface, is_public_convention_api_path, missing_states_for,
     DiagnosticScope, GraphEdge, GraphNode, ProductGraph,

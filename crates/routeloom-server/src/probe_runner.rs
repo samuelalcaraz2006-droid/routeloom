@@ -33,8 +33,9 @@ const MOBILE_WIDTH: u32 = 375;
 const MOBILE_HEIGHT: u32 = 812;
 const DESKTOP_WIDTH: u32 = 1280;
 const DESKTOP_HEIGHT: u32 = 800;
+const MAX_AXE_SCRIPT_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Structured report produced by [`run_dom_probe`].
+/// Structured report produced by [`run_dom_probe`] or [`run_dom_probe_with_root`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProbeRunReport {
     pub url: String,
@@ -42,6 +43,8 @@ pub struct ProbeRunReport {
     pub viewport_desktop_overflow_px: u32,
     pub findings: Vec<DomProbeFinding>,
     pub duration_ms: u64,
+    #[serde(default)]
+    pub engine: String,
 }
 
 /// Validated loopback HTTP target URL.
@@ -196,9 +199,71 @@ impl Drop for ChromeGuard {
     }
 }
 
+/// Locates an optional local `axe-core` script (`axe.min.js`) via `ROUTELOOM_AXE_CORE_PATH`,
+/// target repo `node_modules`, or off-repo cache `$XDG_DATA_HOME/routeloom/tools/axe.min.js`.
+#[must_use]
+pub fn find_axe_core_script(repo_root: Option<&Path>) -> Option<PathBuf> {
+    if let Ok(explicit) = env::var("ROUTELOOM_AXE_CORE_PATH") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if is_valid_axe_script(&p) {
+                return Some(p);
+            }
+        }
+    }
+
+    if let Some(root) = repo_root {
+        let direct = root.join("node_modules/axe-core/axe.min.js");
+        if is_valid_axe_script(&direct) {
+            return Some(direct);
+        }
+        let apps_dir = root.join("apps");
+        if let Ok(entries) = std::fs::read_dir(apps_dir) {
+            for entry in entries.flatten() {
+                let candidate = entry.path().join("node_modules/axe-core/axe.min.js");
+                if is_valid_axe_script(&candidate) {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+
+    if let Ok(xdg) = env::var("XDG_DATA_HOME") {
+        let p = PathBuf::from(xdg).join("routeloom/tools/axe.min.js");
+        if is_valid_axe_script(&p) {
+            return Some(p);
+        }
+    }
+    if let Ok(home) = env::var("HOME") {
+        let p = PathBuf::from(home).join(".local/share/routeloom/tools/axe.min.js");
+        if is_valid_axe_script(&p) {
+            return Some(p);
+        }
+    }
+
+    None
+}
+
+fn is_valid_axe_script(path: &Path) -> bool {
+    path.is_file()
+        && path
+            .metadata()
+            .is_ok_and(|m| m.len() > 0 && m.len() <= MAX_AXE_SCRIPT_BYTES)
+}
+
 /// Runs a real headless Chrome CDP probe against a loopback URL and returns findings for both
 /// mobile (`375x812`) and desktop (`1280x800`) viewports.
 pub fn run_dom_probe(raw_url: &str) -> Result<ProbeRunReport, ServerError> {
+    run_dom_probe_with_root(raw_url, None)
+}
+
+/// Runs a real headless Chrome CDP probe against a loopback URL, injecting local `axe-core`
+/// automatically when available in `ROUTELOOM_AXE_CORE_PATH`, `repo_root/node_modules`, or cache.
+pub fn run_dom_probe_with_root(
+    raw_url: &str,
+    repo_root: Option<&Path>,
+) -> Result<ProbeRunReport, ServerError> {
     let started = Instant::now();
     let target = validate_loopback_probe_url(raw_url)?;
     let chrome_bin = find_chrome_binary()?;
@@ -245,6 +310,42 @@ pub fn run_dom_probe(raw_url: &str) -> Result<ProbeRunReport, ServerError> {
     let desktop_result = cdp.evaluate_json(DESKTOP_PROBE_JS)?;
     let desktop_overflow_px = collect_desktop_findings(&desktop_result, &mut findings);
 
+    // Optional real axe-core injection when locally installed.
+    let mut engine = "builtin".to_owned();
+    if let Some(axe_path) = find_axe_core_script(repo_root) {
+        if let Ok(axe_source) = std::fs::read_to_string(&axe_path) {
+            if cdp.evaluate_json(&axe_source).is_ok() {
+                if let Ok(axe_res) = cdp.evaluate_json(
+                    "window.axe ? window.axe.run(document, { resultTypes: ['violations'] }) : null",
+                ) {
+                    if !axe_res.is_null() {
+                        if let Ok(raw_axe) = serde_json::to_string(&axe_res) {
+                            if let Ok(parsed) =
+                                routeloom_graph::parse_axe_json(&raw_axe, Some(&target.url))
+                            {
+                                "axe-core+builtin".clone_into(&mut engine);
+                                for item in parsed {
+                                    let severity = match item.severity {
+                                        routeloom_model::DiagnosticSeverity::Error => "high",
+                                        routeloom_model::DiagnosticSeverity::Warning => "warning",
+                                        routeloom_model::DiagnosticSeverity::Info => "info",
+                                    };
+                                    findings.push(DomProbeFinding {
+                                        viewport: format!("{DESKTOP_WIDTH}x{DESKTOP_HEIGHT}"),
+                                        kind: "axe-a11y".to_owned(),
+                                        selector: item.rule_id,
+                                        severity: severity.to_owned(),
+                                        message: item.message,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Close the CDP socket cleanly before killing Chrome.
     cdp.close();
 
@@ -255,6 +356,7 @@ pub fn run_dom_probe(raw_url: &str) -> Result<ProbeRunReport, ServerError> {
         viewport_desktop_overflow_px: desktop_overflow_px,
         findings,
         duration_ms,
+        engine,
     })
 }
 

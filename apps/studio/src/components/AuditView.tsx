@@ -9,16 +9,21 @@ import {
   Gauge,
   GitCompareArrows,
   Lock,
+  Play,
   Plus,
   RefreshCw,
   Scale,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
+  Upload,
+  Wrench,
 } from "lucide-react";
-import { api, type ComplianceReport } from "../api/client";
+import { api, type ComplianceReport, type ExternalToolsResponse } from "../api/client";
 import type {
   AgentOpsMetrics,
   AuditActionItem,
+  ExternalAuditFormat,
   GraphDiffReport,
   RatchetReport,
   TaskTier,
@@ -54,6 +59,7 @@ function riskTone(risk: string): Tone {
 export function AuditView() {
   const auditReport = useStudioStore((s) => s.auditReport);
   const surfaces = useStudioStore((s) => s.surfaces);
+  const objects = useStudioStore((s) => s.objects);
   const loadAudit = useStudioStore((s) => s.loadAudit);
   const runScan = useStudioStore((s) => s.runScan);
   const setActiveTab = useStudioStore((s) => s.setActiveTab);
@@ -80,6 +86,10 @@ export function AuditView() {
   const [savingRun, setSavingRun] = useState(false);
   const [compliance, setCompliance] = useState<ComplianceReport | null>(null);
   const [copiedAuditTrail, setCopiedAuditTrail] = useState(false);
+  const [externalTools, setExternalTools] = useState<ExternalToolsResponse | null>(null);
+  const [importFormat, setImportFormat] = useState<ExternalAuditFormat>("sarif");
+  const [runningTools, setRunningTools] = useState(false);
+  const [importingExternal, setImportingExternal] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -103,10 +113,79 @@ export function AuditView() {
       .catch(() => {
         // Optional endpoint when daemon is not running in unit tests.
       });
+    void api
+      .fetchExternalTools()
+      .then((tools) => {
+        if (active) {
+          setExternalTools(tools);
+        }
+      })
+      .catch(() => {
+        // Optional endpoint when daemon is not running in unit tests.
+      });
     return () => {
       active = false;
     };
   }, []);
+
+  async function refreshExternalTools() {
+    try {
+      const next = await api.fetchExternalTools();
+      setExternalTools(next);
+    } catch {
+      // ignore if daemon unavailable
+    }
+  }
+
+  async function handleRunExternalTools() {
+    setRunningTools(true);
+    try {
+      const res = await api.runExternalTools({});
+      await loadAudit();
+      await refreshExternalTools();
+      setToast(`${res.total_findings} constat(s) externe(s) corrélé(s).`);
+    } catch (err) {
+      setToast(
+        err instanceof Error ? err.message : "Échec de l'exécution des outils open source",
+      );
+    } finally {
+      setRunningTools(false);
+    }
+  }
+
+  async function handleImportExternalFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) {
+      return;
+    }
+    setImportingExternal(true);
+    try {
+      const payload = await file.text();
+      const res = await api.importExternalAudit({
+        format: importFormat,
+        payload,
+      });
+      await loadAudit();
+      await refreshExternalTools();
+      setToast(`${res.imported_count} constat(s) importé(s) et corrélé(s) (${res.total_stored} au total).`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Import SARIF / JSON invalide");
+    } finally {
+      setImportingExternal(false);
+    }
+  }
+
+  async function handleClearExternalAudit() {
+    try {
+      await api.clearExternalAudit();
+      await loadAudit();
+      await refreshExternalTools();
+      setToast("Constats externes effacés.");
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Impossible d'effacer les constats externes");
+    }
+  }
 
   async function handleRunRatchet() {
     setRatchetLoading(true);
@@ -154,6 +233,12 @@ export function AuditView() {
     () => new Map(surfaces.map((s) => [s.id, s])),
     [surfaces],
   );
+  const objectById = useMemo(
+    () => new Map(objects.map((o) => [o.id, o])),
+    [objects],
+  );
+  const externalFindings = auditReport?.external_findings ?? [];
+  const externalToolsUsed = auditReport?.external_tools_used ?? [];
 
   const filteredActions = useMemo(() => {
     const items = auditReport?.action_items ?? [];
@@ -1108,6 +1193,217 @@ export function AuditView() {
                         >
                           <Chip tone="brand" mono className="px-1.5 py-0 text-[10px]">
                             {surf?.code_binding?.route_pattern ?? surf?.title ?? sid}
+                          </Chip>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {/* Moteurs Open Source Fédérés (SARIF / JSON) */}
+      <section className="at-card rounded-[16px] p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Wrench className="h-4 w-4" style={{ color: "var(--accent)" }} />
+            <h2 className="font-display text-sm font-semibold">
+              Moteurs Open Source Fédérés (SARIF / JSON)
+            </h2>
+            {externalFindings.length > 0 && (
+              <Chip tone="warning" mono className="tabular-nums px-1.5 py-0 text-[10px]">
+                {externalFindings.length}
+              </Chip>
+            )}
+            {externalToolsUsed.length > 0 && (
+              <Chip tone="brand" mono className="px-1.5 py-0 text-[10px]">
+                {externalToolsUsed.join(", ")}
+              </Chip>
+            )}
+            {externalTools?.axe_core_available && (
+              <Chip tone="success" mono className="px-1.5 py-0 text-[10px]">
+                axe-core CDP actif
+              </Chip>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Format d'import externe"
+              value={importFormat}
+              onChange={(e) => setImportFormat(e.target.value as ExternalAuditFormat)}
+              className="rounded-[8px] border px-2 py-1 text-[11px]"
+              style={{
+                backgroundColor: "var(--surface-s0)",
+                borderColor: "var(--outline-low)",
+                color: "var(--text-high)",
+              }}
+            >
+              <option value="sarif">SARIF 2.1.0</option>
+              <option value="lighthouse">Lighthouse JSON</option>
+              <option value="knip">Knip JSON</option>
+              <option value="axe_core">axe-core JSON</option>
+            </select>
+
+            <label
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-[8px] border px-2.5 py-1 text-[11px] font-medium transition-opacity hover:opacity-85"
+              style={{
+                backgroundColor: "var(--surface-s0)",
+                borderColor: "var(--outline-low)",
+                color: "var(--text-high)",
+              }}
+            >
+              <Upload className="h-3.5 w-3.5" />
+              {importingExternal ? "Import…" : "Importer SARIF / JSON"}
+              <input
+                type="file"
+                accept=".sarif,.json"
+                onChange={(e) => void handleImportExternalFile(e)}
+                className="sr-only"
+                aria-label="Importer un fichier SARIF ou JSON"
+              />
+            </label>
+
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={runningTools}
+              onClick={() => void handleRunExternalTools()}
+            >
+              <Play className="h-3.5 w-3.5" />
+              {runningTools ? "Exécution…" : "Lancer les outils installés"}
+            </Button>
+
+            {externalFindings.length > 0 && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => void handleClearExternalAudit()}
+                aria-label="Effacer les imports externes"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Effacer
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {externalTools && externalTools.tools.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {externalTools.tools.map((tool) => (
+              <span
+                key={tool.id}
+                title={
+                  tool.installed
+                    ? `${tool.name} (${tool.license}) — ${tool.binary_path ?? "PATH"}`
+                    : `${tool.name} (${tool.license}) — ${tool.install_hint}`
+                }
+              >
+                <Chip
+                  tone={tool.installed ? "success" : "neutral"}
+                  mono
+                  className="px-2 py-0.5 text-[10px]"
+                >
+                  {tool.id}
+                  {tool.installed
+                    ? tool.version
+                      ? ` · ${tool.version}`
+                      : " · installé"
+                    : " · absent"}
+                </Chip>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {externalFindings.length === 0 ? (
+          <p className="text-xs" style={{ color: "var(--text-low)" }}>
+            Aucun rapport externe importé. Importez un fichier SARIF 2.1.0 (Semgrep, Gitleaks,
+            OSV-Scanner, Trivy, Oxlint, Squawk, CodeQL), Lighthouse, Knip ou axe-core — ou lancez
+            les binaires déjà installés sur votre machine.
+          </p>
+        ) : (
+          <ul className="space-y-2">
+            {externalFindings.slice(0, 40).map((f) => (
+              <li
+                key={f.id}
+                className="rounded-[12px] border p-3 text-xs space-y-1.5"
+                style={{
+                  backgroundColor: "var(--surface-s1)",
+                  borderColor: "var(--outline-low)",
+                }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Chip tone="brand" mono className="px-1.5 py-0 text-[10px]">
+                      {f.tool}
+                    </Chip>
+                    <Chip tone={severityTone(f.severity)} className="px-1.5 py-0 text-[10px]">
+                      {f.severity}
+                    </Chip>
+                    <code
+                      className="font-mono-code text-[11px] font-semibold"
+                      style={{ color: "var(--text-high)" }}
+                    >
+                      {f.rule_id}
+                    </code>
+                    <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+                      {f.axis}
+                    </Chip>
+                  </div>
+                  {(f.file_path || f.url) && (
+                    <code
+                      className="font-mono-code text-[10px]"
+                      style={{ color: "var(--text-low)" }}
+                    >
+                      {f.file_path
+                        ? f.line
+                          ? `${f.file_path}:${f.line}`
+                          : f.file_path
+                        : f.url}
+                    </code>
+                  )}
+                </div>
+
+                <p style={{ color: "var(--text-high)" }}>{f.message}</p>
+
+                {(f.surface_ids.length > 0 || f.object_ids.length > 0) && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {f.surface_ids.map((sid) => {
+                      const surf = surfaceById.get(sid);
+                      return (
+                        <button
+                          key={sid}
+                          type="button"
+                          onClick={() => {
+                            selectEntity(sid, true);
+                            setActiveTab("canvas");
+                          }}
+                          className="cursor-pointer rounded-[7px] transition-opacity hover:opacity-80"
+                        >
+                          <Chip tone="brand" mono className="px-1.5 py-0 text-[10px]">
+                            {surf?.code_binding?.route_pattern ?? surf?.title ?? sid}
+                          </Chip>
+                        </button>
+                      );
+                    })}
+                    {f.object_ids.map((oid) => {
+                      const obj = objectById.get(oid);
+                      return (
+                        <button
+                          key={oid}
+                          type="button"
+                          onClick={() => {
+                            selectEntity(oid, true);
+                            setActiveTab("rules");
+                          }}
+                          className="cursor-pointer rounded-[7px] transition-opacity hover:opacity-80"
+                        >
+                          <Chip tone="info" mono className="px-1.5 py-0 text-[10px]">
+                            {obj?.table_name ?? obj?.name ?? oid}
                           </Chip>
                         </button>
                       );
