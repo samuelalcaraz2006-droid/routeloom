@@ -1,0 +1,173 @@
+name: Release
+
+# Tag-triggered release pipeline (ready for future v0.3.0 / v1.0.0 tags).
+# Pre-release tags (e.g. v0.3.0-alpha.1, v0.3.0-rc.1) publish to the opt-in `canary` channel.
+# Final SemVer tags (e.g. v0.3.0, v1.0.0) publish to the calm `stable` channel.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to dry-run (e.g. v0.3.0-alpha.1)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  classify:
+    name: Determine release channel
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      channel: ${{ steps.meta.outputs.channel }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - id: meta
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if [[ "$TAG" == *-* ]]; then
+            echo "channel=canary" >> "$GITHUB_OUTPUT"
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "channel=stable" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: classify
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-14
+            archive: tar.xz
+          - target: x86_64-apple-darwin
+            os: macos-13
+            archive: tar.xz
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            archive: tar.xz
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            archive: tar.xz
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            archive: zip
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Build Studio bundle for rust-embed
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @routeloom/studio build
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release --locked --bin routeloom --target ${{ matrix.target }}
+
+      - name: Package archive and SHA-256 checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="dist-artifacts"
+          mkdir -p "$OUT"
+          NAME="routeloom-cli-${{ matrix.target }}"
+          BIN="target/${{ matrix.target }}/release/routeloom"
+          if [[ "${{ matrix.target }}" == *windows* ]]; then
+            BIN="${BIN}.exe"
+          fi
+          STAGE="$(mktemp -d)"
+          cp "$BIN" LICENSE README.md "$STAGE/"
+          if [[ "${{ matrix.archive }}" == "zip" ]]; then
+            (cd "$STAGE" && 7z a -tzip "${GITHUB_WORKSPACE}/${OUT}/${NAME}.zip" .)
+          else
+            tar -cJf "${OUT}/${NAME}.tar.xz" -C "$STAGE" .
+          fi
+          (cd "$OUT" && sha256sum "${NAME}.${{ matrix.archive }}" > "${NAME}.${{ matrix.archive }}.sha256")
+          rm -rf "$STAGE"
+
+      - name: Upload platform artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: routeloom-${{ matrix.target }}
+          path: dist-artifacts/*
+
+  sbom-and-sign:
+    name: SBOM, checksums & Cosign keyless signing
+    needs: [classify, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write # Required for Sigstore Cosign keyless OIDC signing
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+
+      - name: Generate consolidated SHA256SUMS
+        run: |
+          cd dist-artifacts
+          cat *.sha256 > SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+      - name: Generate CycloneDX SBOM (SPDX/CycloneDX placeholder ready)
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: dist-artifacts/routeloom-${{ needs.classify.outputs.tag }}.cdx.json
+
+      - name: Install Cosign (keyless signing)
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign release artifacts and SBOM with Cosign (placeholder gated on tag push)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          COSIGN_YES: "true"
+        run: |
+          echo "TODO(release-cut): enable keyless signing once first public v0.3.0 release is authorized."
+          # for f in dist-artifacts/*.tar.xz dist-artifacts/*.zip dist-artifacts/*.cdx.json dist-artifacts/SHA256SUMS; do
+          #   cosign sign-blob --bundle "${f}.bundle" "$f"
+          # done
+
+      - name: Upload consolidated release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: routeloom-release-bundle-${{ needs.classify.outputs.tag }}
+          path: dist-artifacts/*
+
+      - name: Publish GitHub Release (placeholder gated on tag push)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          echo "Channel=${{ needs.classify.outputs.channel }} prerelease=${{ needs.classify.outputs.prerelease }} tag=${{ needs.classify.outputs.tag }}"
+          echo "TODO(release-cut): wire softprops/action-gh-release when v0.3.0 / v1.0.0 is published."

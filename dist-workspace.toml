@@ -1,0 +1,33 @@
+# cargo-dist configuration for RouteLoom (pre-1.0 calm release channels)
+# Ready for future v0.3.0 / v1.0.0 tags — zero automated push from local staging.
+# Docs: https://opensource.axo.dev/cargo-dist/book/
+
+[workspace]
+members = ["cargo:."]
+
+[dist]
+# The preferred cargo-dist version to use in CI (Cargo.toml stays untouched).
+cargo-dist-version = "0.28.0"
+# CI backends to generate/support for tagged releases.
+ci = "github"
+# Release installers generated for zero-Rust 1-command installation.
+installers = ["shell", "powershell", "npm", "homebrew"]
+# Target platforms covered by prebuilt archives.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+]
+# Keep pre-1.0 releases calm: publish only from explicit Git tags (canary vs stable).
+pr-run-mode = "plan"
+allow-dirty = []
+# Match repository package metadata & npm wrapper layout.
+tap = "samuelalcaraz2006-droid/homebrew-tap"
+formula = "routeloom"
+npm-scope = "@routeloom"
+publish-jobs = []
+create-release = false
+install-path = "CARGO_HOME"
+install-updater = false

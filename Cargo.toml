@@ -6,6 +6,7 @@ members = [
     "crates/routeloom-graph",
     "crates/routeloom-ports",
     "crates/routeloom-scanner-nextjs",
+    "crates/routeloom-scanner-multistack",
     "crates/routeloom-scanner-sql",
     "crates/routeloom-server",
     "crates/routeloom-mcp",
@@ -35,6 +36,7 @@ routeloom-store = { path = "crates/routeloom-store" }
 routeloom-graph = { path = "crates/routeloom-graph" }
 routeloom-ports = { path = "crates/routeloom-ports" }
 routeloom-scanner-nextjs = { path = "crates/routeloom-scanner-nextjs" }
+routeloom-scanner-multistack = { path = "crates/routeloom-scanner-multistack" }
 routeloom-scanner-sql = { path = "crates/routeloom-scanner-sql" }
 routeloom-server = { path = "crates/routeloom-server" }
 routeloom-mcp = { path = "crates/routeloom-mcp" }

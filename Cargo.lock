@@ -1653,6 +1653,7 @@ dependencies = [
  "routeloom-mcp",
  "routeloom-model",
  "routeloom-ports",
+ "routeloom-scanner-multistack",
  "routeloom-scanner-nextjs",
  "routeloom-scanner-sql",
  "routeloom-server",
@@ -1724,6 +1725,17 @@ dependencies = [
  "routeloom-model",
  "serde",
  "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "routeloom-scanner-multistack"
+version = "0.2.0"
+dependencies = [
+ "ignore",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thiserror",
 ]
 

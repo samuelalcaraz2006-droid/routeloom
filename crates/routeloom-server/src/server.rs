@@ -227,6 +227,14 @@ fn domain_api_routes() -> Router<Arc<AppState>> {
         )
         .route("/compile", get(routes::get_compile))
         .route("/export/linear", post(routes::post_export_linear))
+        .route(
+            "/tracker/providers",
+            get(crate::tracker_sync::list_tracker_providers),
+        )
+        .route(
+            "/tracker/sync",
+            post(crate::tracker_sync::post_tracker_sync),
+        )
 }
 
 /// Binds strictly on `127.0.0.1`, writes `daemon.json` (`0600`), starts the debounced watcher,

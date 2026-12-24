@@ -10,9 +10,13 @@ use routeloom_ports::{
     DefaultTrackerExporter, ScanDiff, ScanOptions, ScanResult, ScannerPort, SqlScanOptions,
     SqlScanResult, TrackerPort,
 };
+use routeloom_scanner_multistack::{scan_multistack, MultistackScanSummary};
 use routeloom_scanner_nextjs::NextjsScanner;
 use routeloom_server::{run_full_ingestion, IngestionApplySummary};
-use routeloom_store::{CorruptFileError, RepoStore};
+use routeloom_store::{
+    apply_loom_pack, list_loom_packs, CorruptFileError, LoomPackApplyResult, LoomPackMeta,
+    RepoStore,
+};
 use serde::Serialize;
 use serde_json::{json, Value};
 use thiserror::Error;
@@ -31,6 +35,9 @@ pub enum CliError {
 
     #[error(transparent)]
     Model(#[from] routeloom_model::ModelError),
+
+    #[error(transparent)]
+    Multistack(#[from] routeloom_scanner_multistack::MultistackScanError),
 
     #[error(transparent)]
     Server(#[from] routeloom_server::ServerError),
@@ -88,6 +95,19 @@ impl From<&CorruptFileError> for SerializableCorruptError {
             message: err.message.clone(),
         }
     }
+}
+
+pub fn run_loom_pack_list() -> Vec<LoomPackMeta> {
+    list_loom_packs()
+}
+
+pub fn run_loom_pack_apply(root: &Path, pack_id: &str) -> Result<LoomPackApplyResult, CliError> {
+    let store = RepoStore::new(root);
+    Ok(apply_loom_pack(&store, pack_id)?)
+}
+
+pub fn run_scan_multistack(root: &Path) -> Result<MultistackScanSummary, CliError> {
+    Ok(scan_multistack(root)?)
 }
 
 pub fn run_init(

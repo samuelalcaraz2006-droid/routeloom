@@ -1,6 +1,7 @@
 //! Read-only static Next.js App Router scanner implementing [`routeloom_ports::ScannerPort`].
 
 pub mod adr;
+pub mod advanced;
 pub mod ast;
 pub mod backend;
 pub mod design;
@@ -12,6 +13,11 @@ pub mod scanner;
 pub mod security;
 
 pub use adr::{scan_adr_decisions, DiscoveredDecision};
+pub use advanced::{
+    parse_intercept_segment, scan_nextjs_advanced, DiscoveredInterceptingRoute,
+    DiscoveredParallelRoute, DiscoveredServerAction, InterceptKind, NextjsAdvancedSummary,
+    ServerActionScope,
+};
 pub use backend::{scan_api_endpoints, scan_email_surfaces, DiscoveredApiEndpoint};
 pub use design::{parse_css_tokens, scan_design_contract};
 pub use e2e::{scan_e2e_scenarios, DiscoveredScenario, DiscoveredScenarioStep};

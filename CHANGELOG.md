@@ -8,6 +8,13 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce pr
 
 ### Added
 
+- **Phase 5 (cible `v0.3.0-alpha.N`) — Scanners Multi-Stack, Loom Packs, Sync Multi-Trackers & Packaging 1-Commande (`routeloom-scanner-nextjs`, `routeloom-scanner-multistack`, `routeloom-store`, `routeloom-ports`, `routeloom-server`, `routeloom-cli`, `packaging/`)** :
+  - Détection statique Next.js avancée (`advanced.rs` : Server Actions `"use server"`, Parallel routes `@slot`, Intercepting routes `(.)`/`(..)`/`(...)`).
+  - Nouveau crate pur Rust lecture seule **`routeloom-scanner-multistack`** (Vite/React Router, SvelteKit, Nuxt, Prisma, Drizzle, OpenAPI) exposé via `routeloom scan-multistack [--json]`.
+  - **Loom Packs** curatés (`saas-b2b`, `ecommerce`, `design-agency`, `rgpd`) dans `routeloom-store` avec application idempotente protégeant les fichiers humains (`routeloom loom-pack list|apply`).
+  - Adaptateurs multi-trackers (`Linear`, `GitHub Issues`, `Jira`) avec `TrackerSyncPlan` en dry-run zéro-réseau par défaut et endpoints `GET /api/tracker/providers` + `POST /api/tracker/sync` (refus sécurisé en `--offline` / `--no-ai`).
+  - Configuration de distribution 1-commande prête pour `v0.3.0` (`dist-workspace.toml`, `packaging/npm/routeloom/` sans `postinstall`, formule Homebrew `packaging/homebrew/routeloom.rb`, workflow `.github/workflows/release.yml` avec SBOM + Cosign keyless et guide `docs/DISTRIBUTION.md`).
+
 - **Phase 4 (cible `v0.3.0-alpha.N`) — Cliquet Anti-Triche, Contrats Versionnés, Vagues Parallèles (`slice`), BYO-AI & AgentOps (`routeloom-model`, `routeloom-ports`, `routeloom-graph`, `routeloom-server`, `routeloom-mcp`, `routeloom-cli`, `apps/studio`)** :
   - Contrats versionnés avec empreinte `blake3` (`contract_hash`) et classification automatique de complexité (`TaskTier` : `Tier 1 Cadré` / `Tier 2 Multi-couches` / `Tier 3 Architecture`) sur `PageImplementationContract` et `FeatureImplementationContract`, vérifiables via `GET /api/contracts/verify`, `routeloom verify-contract` et l'outil MCP `verify_contract` (31 schémas JSON au total).
   - Moteur **Cliquet Anti-Triche** (`evaluate_ratchet`, `GET /api/ratchet`, `routeloom diff --ratchet [--ci]`) bloquant les régressions de score, l'affaiblissement RLS ou la suppression de gardes API, et signalant les politiques `USING (true)` permissives ou tests Playwright `.skip(`.

@@ -13,6 +13,7 @@ pub mod security;
 pub mod server;
 pub mod state;
 pub mod studio_assets;
+pub mod tracker_sync;
 pub mod user_prefs;
 
 pub use agent_ops::{compute_metrics, AgentOpsStore, MAX_AGENT_OPS_RUNS};
@@ -37,4 +38,5 @@ pub use server::{
     build_router, serve_until_ctrl_c, spawn_server, RunningServer, ServerConfig, DEFAULT_PORT,
 };
 pub use state::{event_name, event_seq, AppState};
+pub use tracker_sync::{TrackerProviderInfo, TrackerSyncRequest, TrackerSyncResponse};
 pub use user_prefs::UserPreferencesStore;

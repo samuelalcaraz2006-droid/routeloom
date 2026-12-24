@@ -8,9 +8,10 @@ use routeloom_graph::{DiagnosticScope, DEFAULT_FOCUSED_PACK_BUDGET};
 
 use crate::commands::{
     format_check_sarif, run_audit, run_check, run_compile, run_dev, run_diff, run_diff_ratchet,
-    run_init, run_mcp, run_pack_entity, run_pack_feature_contract, run_pack_focused,
-    run_pack_ingestion, run_pack_macro, run_pack_page_contract, run_pack_page_ia, run_probe_import,
-    run_proposal_stage, run_scan, run_slice, run_verify_contract, CliError, CompileFormat,
+    run_init, run_loom_pack_apply, run_loom_pack_list, run_mcp, run_pack_entity,
+    run_pack_feature_contract, run_pack_focused, run_pack_ingestion, run_pack_macro,
+    run_pack_page_contract, run_pack_page_ia, run_probe_import, run_proposal_stage, run_scan,
+    run_scan_multistack, run_slice, run_verify_contract, CliError, CompileFormat,
 };
 
 #[derive(Debug, Parser)]
@@ -143,6 +144,31 @@ enum Commands {
     Probe {
         #[command(subcommand)]
         command: ProbeCommand,
+    },
+    /// List or idempotently apply built-in curated Loom Packs.
+    LoomPack {
+        #[command(subcommand)]
+        command: LoomPackCommand,
+    },
+    /// Run the read-only multi-stack static scanner (Vite/RR, `SvelteKit`, Nuxt, Prisma, Drizzle, `OpenAPI`).
+    ScanMultistack {
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum LoomPackCommand {
+    /// List available curated Loom Packs.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Idempotently apply a curated Loom Pack without overwriting human-authored files.
+    Apply {
+        pack_id: String,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -619,5 +645,77 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
                 Ok(ExitCode::SUCCESS)
             }
         },
+        Commands::LoomPack { command } => match command {
+            LoomPackCommand::List { json } => {
+                let packs = run_loom_pack_list();
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&packs)?);
+                } else {
+                    for pack in packs {
+                        println!(
+                            "{} — {} ({} dec, {} rule, {} pers, {} obj, {} surf)\n  {}",
+                            pack.id,
+                            pack.name,
+                            pack.decision_count,
+                            pack.rule_count,
+                            pack.persona_count,
+                            pack.object_count,
+                            pack.surface_count,
+                            pack.description
+                        );
+                    }
+                }
+                Ok(ExitCode::SUCCESS)
+            }
+            LoomPackCommand::Apply { pack_id, json } => {
+                let res = run_loom_pack_apply(&cli.root, &pack_id)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&res)?);
+                } else {
+                    println!(
+                        "Applied Loom Pack `{}`: {} decision(s), {} rule(s), {} persona(s), {} object(s), {} surface(s) created ({} skipped existing).",
+                        res.pack_id,
+                        res.decisions_created,
+                        res.rules_created,
+                        res.personas_created,
+                        res.objects_created,
+                        res.surfaces_created,
+                        res.skipped_existing
+                    );
+                }
+                Ok(ExitCode::SUCCESS)
+            }
+        },
+        Commands::ScanMultistack { json } => {
+            let summary = run_scan_multistack(&cli.root)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&summary)?);
+            } else {
+                println!(
+                    "Scanned {} file(s): {} stack(s), {} route(s), {} entity/entities",
+                    summary.scanned_files,
+                    summary.detected_stacks.len(),
+                    summary.routes.len(),
+                    summary.entities.len()
+                );
+                for route in &summary.routes {
+                    let method = route.method.as_deref().unwrap_or("PAGE");
+                    println!(
+                        "  [{:?}] {:6} {} ({})",
+                        route.stack, method, route.path, route.source_file
+                    );
+                }
+                for entity in &summary.entities {
+                    println!(
+                        "  [{:?}] ENTITY {} ({} field(s), {})",
+                        entity.stack,
+                        entity.name,
+                        entity.fields.len(),
+                        entity.source_file
+                    );
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }

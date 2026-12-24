@@ -2711,3 +2711,168 @@ async fn phase4_agent_ops_duel_slice_ratchet_and_contract_verify() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(verify_stale["up_to_date"], false);
 }
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn phase5_tracker_providers_and_multi_tracker_sync() {
+    let (dir, state, router) = setup_repo();
+
+    // Seed a rule + surface + one existing Linear link so sync plans split to_create / to_update.
+    let s1 = make_surface("surf_01j9srf0000000000000000801", "Checkout", None);
+    send(
+        &router,
+        authed_req(Method::POST, "/api/surfaces", Some(json!(s1))),
+    )
+    .await;
+    let obj = make_object("obj_01j90000000000000000000801", "Order", BTreeMap::new());
+    send(
+        &router,
+        authed_req(Method::POST, "/api/objects", Some(json!(obj))),
+    )
+    .await;
+    let rule = make_rule(
+        "rm_01j9rm00000000000000000801",
+        "RM-801",
+        Some(obj.id.clone()),
+        vec![s1.id.clone()],
+    );
+    send(
+        &router,
+        authed_req(Method::POST, "/api/rules", Some(json!(rule))),
+    )
+    .await;
+    send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/tracker-links",
+            Some(json!({
+                "entity_id": rule.id,
+                "provider": TrackerProvider::Linear,
+                "ticket_key": "LIN-801",
+                "title": "Existing rule ticket",
+                "layer": "back",
+                "status": TrackerTicketStatus::InProgress
+            })),
+        ),
+    )
+    .await;
+
+    // 1. GET /api/tracker/providers lists Linear, GitHub Issues, and Jira cleanly.
+    let (status, _, providers) = send(
+        &router,
+        authed_req(Method::GET, "/api/tracker/providers", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let list = providers.as_array().expect("providers array");
+    assert_eq!(list.len(), 3);
+    let ids: Vec<&str> = list.iter().filter_map(|p| p["id"].as_str()).collect();
+    assert_eq!(ids, vec!["linear", "github", "jira"]);
+    assert!(list.iter().all(|p| p["supports_dry_run"] == true));
+    assert!(list.iter().all(|p| p["live_write_available"] == false));
+
+    // 2. POST /api/tracker/sync defaults to dry_run: true and splits to_create / to_update.
+    let (status, _, linear_sync) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/tracker/sync",
+            Some(json!({ "provider": "linear" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(linear_sync["plan"]["provider"], "linear");
+    assert_eq!(linear_sync["plan"]["dry_run"], true);
+    assert_eq!(linear_sync["live_executed"], false);
+    assert_eq!(linear_sync["live_refused"], false);
+    assert_eq!(linear_sync["payload"]["provider"], "linear");
+    let to_update = linear_sync["plan"]["to_update"]
+        .as_array()
+        .expect("to_update");
+    assert_ne!(to_update.len(), 0);
+    assert!(to_update.iter().any(|l| l["ticket_key"] == "LIN-801"));
+
+    // 3. GitHub Issues dry-run payload.
+    let (status, _, gh_sync) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/tracker/sync",
+            Some(json!({ "provider": "github", "dry_run": true })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(gh_sync["plan"]["provider"], "github");
+    assert_eq!(gh_sync["plan"]["dry_run"], true);
+    assert_eq!(gh_sync["payload"]["provider"], "github");
+    assert_ne!(gh_sync["payload"]["issues"].as_array().unwrap().len(), 0);
+
+    // 4. Jira with dry_run: false safely refuses live HTTP write on offline daemon.
+    let (status, _, jira_sync) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/tracker/sync",
+            Some(json!({ "provider": "jira", "dry_run": false })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(jira_sync["plan"]["provider"], "jira");
+    assert_eq!(jira_sync["plan"]["dry_run"], true);
+    assert_eq!(jira_sync["live_executed"], false);
+    assert_eq!(jira_sync["live_refused"], true);
+    assert!(jira_sync["notice"]
+        .as_str()
+        .expect("notice")
+        .contains("--offline"));
+    assert_eq!(jira_sync["payload"]["provider"], "jira");
+
+    // 5. Invalid provider returns 400.
+    let (status, _, _) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/tracker/sync",
+            Some(json!({ "provider": "unknown-tracker" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // 6. --no-ai daemon (with offline=false) also refuses live write with explicit notice.
+    let no_ai_data_dir = TempDir::new().expect("no-ai data dir");
+    let no_ai_state = Arc::new(
+        AppState::new_with_data_dir(
+            state.store.clone(),
+            4747,
+            "deadbeef-token".to_owned(),
+            false,
+            true,
+            Some(no_ai_data_dir.path().to_path_buf()),
+        )
+        .expect("no-ai state"),
+    );
+    let no_ai_router = build_router(no_ai_state);
+    let (status, _, no_ai_resp) = send(
+        &no_ai_router,
+        authed_req(
+            Method::POST,
+            "/api/tracker/sync",
+            Some(json!({ "provider": "linear", "dry_run": false })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(no_ai_resp["live_executed"], false);
+    assert_eq!(no_ai_resp["live_refused"], true);
+    assert!(no_ai_resp["notice"]
+        .as_str()
+        .expect("notice")
+        .contains("--no-ai"));
+
+    let _ = dir;
+}

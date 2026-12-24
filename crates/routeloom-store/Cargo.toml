@@ -12,6 +12,7 @@ description = "Canonical TOML repository store, atomic writes, fs2 locking, and 
 workspace = true
 
 [dependencies]
+chrono.workspace = true
 fs2.workspace = true
 notify.workspace = true
 routeloom-model.workspace = true
@@ -22,4 +23,3 @@ toml.workspace = true
 walkdir.workspace = true
 
 [dev-dependencies]
-chrono.workspace = true

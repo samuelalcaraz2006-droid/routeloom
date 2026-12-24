@@ -18,4 +18,7 @@ pub use scanner::{
     DiscoveredEdge, DiscoveredSurface, ScanOptions, ScanResult, ScanWarning, ScannerCapabilities,
     ScannerPort, DEFAULT_MAX_DEPTH, DEFAULT_MAX_FILE_BYTES,
 };
-pub use tracker::{DefaultTrackerExporter, TrackerPort};
+pub use tracker::{
+    tracker_adapter, DefaultTrackerExporter, GithubIssuesTrackerAdapter, JiraTrackerAdapter,
+    LinearTrackerAdapter, TrackerAdapter, TrackerPort, TrackerSyncPlan, TrackerSyncProvider,
+};
