@@ -114,6 +114,12 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/audit", get(routes::get_audit))
         .route("/diff", get(routes::get_diff))
         .route("/readiness", get(routes::get_readiness))
+        .route("/wave-digests", get(routes::get_wave_digests))
+        .route("/zones/promote", post(routes::post_promote_zone))
+        .route(
+            "/preferences",
+            get(routes::get_preferences).put(routes::put_preferences),
+        )
         .route("/feature-contract", get(routes::get_feature_contract))
         .route("/layout/flow", post(routes::post_flow_layout))
         .route(

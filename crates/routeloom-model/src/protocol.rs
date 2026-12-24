@@ -173,6 +173,8 @@ pub enum DiagnosticCode {
     WireframeOrphanBlock,
     ApiEndpointUnauthenticated,
     SurfaceWithoutE2e,
+    LifecycleInvalidTransition,
+    DestructiveSqlMigration,
 }
 
 /// Single diagnostic entry emitted by `routeloom check` or MCP `read_diagnostics`.
@@ -368,6 +370,16 @@ pub struct FeatureReadinessSummary {
     #[ts(optional)]
     pub parity_avg: Option<usize>,
     pub readiness_score: usize,
+    #[serde(default)]
+    pub is_sandbox: bool,
+    #[serde(default)]
+    pub sandbox_count: usize,
+    #[serde(default)]
+    pub product_uncertainty: usize,
+    #[serde(default)]
+    pub blast_radius_score: usize,
+    #[serde(default)]
+    pub risk_tier: String,
 }
 
 /// Self-contained multi-surface Markdown implementation contract for an entire product zone.
@@ -444,7 +456,60 @@ pub struct AuditReport {
     pub e2e_covered_surfaces: usize,
     pub e2e_target_surfaces: usize,
     pub untested_surface_ids: Vec<SurfaceId>,
+    #[serde(default)]
+    pub migration_lints: Vec<MigrationLintFinding>,
     pub markdown_brief: String,
+}
+
+/// Off-Git user guidance profile controlling UI explanations and socratic guardrails.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum GuidanceProfile {
+    Guided,
+    #[default]
+    Standard,
+    Expert,
+}
+
+/// Personal preferences persisted outside the Git repository (`$XDG_DATA_HOME/routeloom/`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct UserPreferences {
+    #[serde(default)]
+    pub guidance_profile: GuidanceProfile,
+}
+
+/// Risk-ranked review digest for a product zone (feature wave).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct WaveDigestItem {
+    pub zone: String,
+    pub risk_tier: String,
+    pub surface_count: usize,
+    pub sandbox_count: usize,
+    pub readiness_score: usize,
+    pub product_uncertainty: usize,
+    pub blast_radius_score: usize,
+    pub pending_proposals: usize,
+    pub critical_findings: usize,
+    pub summary: String,
+}
+
+/// Static Expand/Contract lint finding emitted from SQL migration files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct MigrationLintFinding {
+    pub file: String,
+    pub line: usize,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub table_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub column_name: Option<String>,
+    pub severity: DiagnosticSeverity,
+    pub message: String,
+    pub expand_contract_hint: String,
+    #[serde(default)]
+    pub impacted_surface_ids: Vec<SurfaceId>,
 }
 
 /// Semantic delta between a base Git ref snapshot and the current product graph.

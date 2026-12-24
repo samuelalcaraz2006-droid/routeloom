@@ -1,0 +1,64 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "WaveDigestItem",
+  "description": "Risk-ranked review digest for a product zone (feature wave).",
+  "type": "object",
+  "required": [
+    "blast_radius_score",
+    "critical_findings",
+    "pending_proposals",
+    "product_uncertainty",
+    "readiness_score",
+    "risk_tier",
+    "sandbox_count",
+    "summary",
+    "surface_count",
+    "zone"
+  ],
+  "properties": {
+    "blast_radius_score": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "critical_findings": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "pending_proposals": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "product_uncertainty": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "readiness_score": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "risk_tier": {
+      "type": "string"
+    },
+    "sandbox_count": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "summary": {
+      "type": "string"
+    },
+    "surface_count": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "zone": {
+      "type": "string"
+    }
+  }
+}

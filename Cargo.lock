@@ -1689,6 +1689,8 @@ dependencies = [
  "hyper-util",
  "routeloom-graph",
  "routeloom-model",
+ "routeloom-ports",
+ "routeloom-scanner-sql",
  "routeloom-server",
  "routeloom-store",
  "schemars",

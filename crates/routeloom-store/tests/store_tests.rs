@@ -540,6 +540,7 @@ fn saves_loads_deletes_rules_objects_and_tracker_links_with_v01_backcompat() {
             },
         )]),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     assert!(store
         .save_object(&mut object)

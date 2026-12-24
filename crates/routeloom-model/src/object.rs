@@ -78,11 +78,37 @@ pub struct ApiEndpointAudit {
     pub is_public_webhook: bool,
 }
 
+/// Transition between two states in a [`DomainObject`] state machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct LifecycleTransition {
+    pub from: String,
+    pub to: String,
+    pub trigger: String,
+    #[serde(default)]
+    pub allowed_roles: Vec<String>,
+    #[serde(default)]
+    pub rule_codes: Vec<String>,
+    #[serde(default)]
+    pub side_effects: Vec<String>,
+}
+
+/// Optional business state machine attached to a [`DomainObject`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct ObjectLifecycle {
+    pub initial_state: String,
+    #[serde(default)]
+    pub states: Vec<String>,
+    #[serde(default)]
+    pub terminal_states: Vec<String>,
+    #[serde(default)]
+    pub transitions: Vec<LifecycleTransition>,
+}
+
 /// Canonical data entity owned by the product along with its RLS matrix and endpoints.
 ///
 /// Scalar fields and primitive arrays (`endpoints`) precede array-of-tables (`fields`,
-/// `raw_policies`, `endpoint_audits`) and map tables (`rls_matrix`, `validated_refs`) so TOML
-/// serialization never triggers `ValueAfterTable`.
+/// `raw_policies`, `endpoint_audits`) and map/sub-tables (`rls_matrix`, `validated_refs`,
+/// `lifecycle`) so TOML serialization never triggers `ValueAfterTable`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct DomainObject {
     pub id: ObjectId,
@@ -110,6 +136,9 @@ pub struct DomainObject {
     pub rls_matrix: BTreeMap<PersonaId, RlsPermissions>,
     #[serde(default)]
     pub validated_refs: BTreeMap<EntityId, RevHash>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lifecycle: Option<ObjectLifecycle>,
 }
 
 #[derive(Serialize)]

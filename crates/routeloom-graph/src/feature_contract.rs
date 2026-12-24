@@ -3,8 +3,9 @@ use std::fmt::Write as _;
 
 use routeloom_model::{
     BusinessRule, DesignTokenCategory, EdgeKind, FeatureImplementationContract,
-    FeatureReadinessSummary, ObjectId, ReadingPriority, RedesignParityReport, StateCoverage,
-    Surface, SurfaceId, SurfaceStatus, WireframeBlock,
+    FeatureReadinessSummary, ObjectId, Proposal, ProposalState, ReadingPriority,
+    RedesignParityReport, StateCoverage, Surface, SurfaceId, SurfaceStatus, WaveDigestItem,
+    WireframeBlock,
 };
 
 use crate::error::GraphError;
@@ -156,7 +157,14 @@ impl ProductGraph {
         // 5. Redesign parity gaps touching any surface in this zone.
         write_parity_section(&mut md, &parity_reports, &zone_surface_ids);
 
-        // 6. Design System tokens & primitives summary.
+        // 6. Automatic operational invariants, lifecycles, and 4 stress profiles.
+        let direct_objs: Vec<_> = direct_obj_ids
+            .iter()
+            .filter_map(|id| self.object(id))
+            .collect();
+        write_feature_invariants_section(&mut md, &direct_objs);
+
+        // 7. Design System tokens & primitives summary.
         self.write_feature_design_section(&mut md);
 
         let estimated_tokens = crate::packs::estimate_tokens(&md);
@@ -398,7 +406,8 @@ impl ProductGraph {
 #[allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
+    clippy::cast_sign_loss,
+    clippy::too_many_lines
 )]
 fn build_zone_readiness(
     graph: &ProductGraph,
@@ -468,12 +477,74 @@ fn build_zone_readiness(
         })
         .map(|r| r.parity_score)
         .collect();
+    if !matching_parity.is_empty() {
+        // Keep parity available in the summary below.
+    }
     let parity_avg = if matching_parity.is_empty() {
         None
     } else {
         let sum: usize = matching_parity.iter().sum();
         Some((sum as f64 / matching_parity.len() as f64).round() as usize)
     };
+
+    let sandbox_count = surfaces
+        .iter()
+        .filter(|s| s.status == SurfaceStatus::Sandbox)
+        .count();
+    let is_sandbox = surface_count > 0 && sandbox_count == surface_count;
+
+    // Product uncertainty: missing intents (35%), missing states (30%), missing wireframes (20%),
+    // missing scenario/rule anchors (15%).
+    let missing_intents_ratio = 1.0 - intent_ratio;
+    let missing_states_ratio = 1.0 - states_ratio;
+    let missing_wf_ratio = 1.0 - wireframe_ratio;
+    let has_scenarios = graph.scenarios().values().any(|sc| {
+        sc.steps
+            .iter()
+            .any(|st| zone_surface_ids.contains(&st.surface_id))
+    });
+    let has_rules = graph.rules().values().any(|r| {
+        r.surface_ids
+            .iter()
+            .any(|sid| zone_surface_ids.contains(sid))
+    });
+    let anchor_gap = if has_scenarios || has_rules { 0.0 } else { 1.0 };
+    let product_uncertainty = ((missing_intents_ratio * 35.0)
+        + (missing_states_ratio * 30.0)
+        + (missing_wf_ratio * 20.0)
+        + (anchor_gap * 15.0))
+        .round() as usize;
+
+    // Blast radius: cross-zone edges, shared direct objects, referenced ADR/rules, zone size.
+    let cross_zone_edges = surfaces
+        .iter()
+        .flat_map(|s| s.edges.iter())
+        .filter(|e| !zone_surface_ids.contains(&e.target_id))
+        .count();
+    let shared_objects = graph
+        .surfaces()
+        .values()
+        .filter(|s| !zone_surface_ids.contains(&s.id) && s.status != SurfaceStatus::Deprecated)
+        .flat_map(direct_object_ids_of)
+        .filter(|oid| {
+            surfaces
+                .iter()
+                .any(|zs| direct_object_ids_of(zs).contains(oid))
+        })
+        .collect::<BTreeSet<_>>()
+        .len();
+    let blast_radius_score =
+        (surface_count * 3 + cross_zone_edges * 5 + shared_objects * 6).min(100);
+    let risk_tier = if is_sandbox {
+        "sandbox"
+    } else if blast_radius_score >= 60 && product_uncertainty >= 45 {
+        "high"
+    } else if blast_radius_score >= 35 || product_uncertainty >= 60 {
+        "medium"
+    } else {
+        "low"
+    }
+    .to_owned();
 
     FeatureReadinessSummary {
         zone,
@@ -485,6 +556,11 @@ fn build_zone_readiness(
         total_objects,
         parity_avg,
         readiness_score: readiness_score.min(100),
+        is_sandbox,
+        sandbox_count,
+        product_uncertainty: product_uncertainty.min(100),
+        blast_radius_score,
+        risk_tier,
     }
 }
 
@@ -604,6 +680,116 @@ fn write_parity_section(
     }
 }
 
+fn write_feature_invariants_section(md: &mut String, objects: &[&routeloom_model::DomainObject]) {
+    let _ = writeln!(
+        md,
+        "\n## 6. Invariants opérationnels, Cycles de vie & Profils de stress"
+    );
+    for obj in objects {
+        if let Some(lc) = &obj.lifecycle {
+            let _ = writeln!(
+                md,
+                "- **Cycle de vie `{}`** : initial `{}` · états `[{}]` · terminaux `[{}]` ({} transition(s))",
+                obj.name,
+                lc.initial_state,
+                lc.states.join(", "),
+                lc.terminal_states.join(", "),
+                lc.transitions.len()
+            );
+        }
+    }
+    for line in crate::invariants::build_operational_invariants_markdown(objects) {
+        let _ = writeln!(md, "- {line}");
+    }
+}
+
+impl ProductGraph {
+    /// Builds risk-ranked zone review digests for the Truth-Driven loop.
+    #[must_use]
+    pub fn compute_wave_digests(&self, proposals: &[Proposal]) -> Vec<WaveDigestItem> {
+        let readiness = self.compute_feature_readiness();
+        let mut surface_zone: BTreeMap<SurfaceId, String> = BTreeMap::new();
+        for s in self.surfaces().values() {
+            surface_zone.insert(s.id.clone(), zone_key_of(s).to_owned());
+        }
+
+        let diagnostics = self.run_diagnostics(crate::graph::DiagnosticScope::All);
+        let mut digests: Vec<WaveDigestItem> = readiness
+            .into_iter()
+            .map(|r| {
+                let pending_proposals = proposals
+                    .iter()
+                    .filter(|p| {
+                        p.state == ProposalState::Pending
+                            && p.target_ref
+                                .surface_id
+                                .as_ref()
+                                .and_then(|sid| surface_zone.get(sid))
+                                .is_some_and(|z| z == &r.zone)
+                    })
+                    .count();
+                let critical_findings = diagnostics
+                    .items
+                    .iter()
+                    .filter(|item| {
+                        matches!(
+                            item.severity,
+                            routeloom_model::DiagnosticSeverity::Error
+                                | routeloom_model::DiagnosticSeverity::Warning
+                        ) && item
+                            .entity_id
+                            .as_ref()
+                            .and_then(|eid| eid.as_str().parse::<SurfaceId>().ok())
+                            .and_then(|sid| surface_zone.get(&sid))
+                            .is_some_and(|z| z == &r.zone)
+                    })
+                    .count();
+                let summary = if r.is_sandbox {
+                    format!(
+                        "Zone sandbox ({} écran(s)) — informatif pur, 0 blocage CI.",
+                        r.surface_count
+                    )
+                } else {
+                    format!(
+                        "Maturité {}/100 · Incertitude {}% · Blast {}% · {} alerte(s).",
+                        r.readiness_score,
+                        r.product_uncertainty,
+                        r.blast_radius_score,
+                        critical_findings
+                    )
+                };
+                WaveDigestItem {
+                    zone: r.zone,
+                    risk_tier: r.risk_tier,
+                    surface_count: r.surface_count,
+                    sandbox_count: r.sandbox_count,
+                    readiness_score: r.readiness_score,
+                    product_uncertainty: r.product_uncertainty,
+                    blast_radius_score: r.blast_radius_score,
+                    pending_proposals,
+                    critical_findings,
+                    summary,
+                }
+            })
+            .collect();
+
+        digests.sort_by_key(|d| {
+            let tier = match d.risk_tier.as_str() {
+                "high" => 0_u8,
+                "medium" => 1,
+                "low" => 2,
+                _ => 3,
+            };
+            (
+                tier,
+                std::cmp::Reverse(d.blast_radius_score),
+                d.zone.clone(),
+            )
+        });
+        digests
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -696,6 +882,7 @@ mod tests {
                 },
             )]),
             validated_refs: BTreeMap::new(),
+            lifecycle: None,
         };
         obj.refresh_rev_hash().unwrap();
 

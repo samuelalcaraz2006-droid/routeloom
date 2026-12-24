@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowRight,
   Database,
+  GitBranch,
   Inbox,
   Plus,
   Save,
@@ -15,14 +17,16 @@ import type {
   BusinessRule,
   DiagnosticItem,
   DomainObject,
+  LifecycleTransition,
   ObjectField,
+  ObjectLifecycle,
   Persona,
   RlsPermissions,
   RuleSeverity,
   Surface,
 } from "../generated";
 import { generateUlidId, useStudioStore } from "../store/useStudioStore";
-import { Button, Chip, InfoNote, type Tone } from "./ui";
+import { Button, Chip, InfoNote, PedagogyTip, type Tone } from "./ui";
 
 const SECURITY_CODES = new Set([
   "rls_ui_asymmetry",
@@ -212,6 +216,7 @@ export function RulesRlsView() {
       updated_at: now,
       rev_hash: "00000000",
       endpoints: [],
+      endpoint_audits: [],
       fields: [],
       raw_policies: [],
       rls_matrix: {},
@@ -1111,9 +1116,26 @@ interface ObjectEditorProps {
   onDelete: () => Promise<void>;
 }
 
+function parseCsvList(input: string): string[] {
+  return input
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 function ObjectEditor({ object, personas, onSave, onDelete }: ObjectEditorProps) {
   const [draft, setDraft] = useState<DomainObject>(object);
   const [endpointsText, setEndpointsText] = useState(() => object.endpoints.join("\n"));
+  const [statesText, setStatesText] = useState(() => object.lifecycle?.states.join(", ") ?? "");
+  const [terminalStatesText, setTerminalStatesText] = useState(
+    () => object.lifecycle?.terminal_states.join(", ") ?? "",
+  );
+  const [newTrFrom, setNewTrFrom] = useState("");
+  const [newTrTo, setNewTrTo] = useState("");
+  const [newTrTrigger, setNewTrTrigger] = useState("");
+  const [newTrRoles, setNewTrRoles] = useState("");
+  const [newTrRuleCodes, setNewTrRuleCodes] = useState("");
+  const [newTrSideEffects, setNewTrSideEffects] = useState("");
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -1121,12 +1143,86 @@ function ObjectEditor({ object, personas, onSave, onDelete }: ObjectEditorProps)
     if (!dirty) {
       setDraft(object);
       setEndpointsText(object.endpoints.join("\n"));
+      setStatesText(object.lifecycle?.states.join(", ") ?? "");
+      setTerminalStatesText(object.lifecycle?.terminal_states.join(", ") ?? "");
     }
   }, [object.id, object.rev_hash, object.updated_at, dirty, object]);
 
   function editDraft(updater: (prev: DomainObject) => DomainObject) {
     setDraft(updater);
     setDirty(true);
+  }
+
+  function ensureLifecycle(prev: DomainObject): ObjectLifecycle {
+    return (
+      prev.lifecycle ?? {
+        initial_state: "draft",
+        states: ["draft", "active"],
+        terminal_states: [],
+        transitions: [],
+      }
+    );
+  }
+
+  function handleInitLifecycle() {
+    const initial: ObjectLifecycle = {
+      initial_state: "draft",
+      states: ["draft", "active"],
+      terminal_states: [],
+      transitions: [],
+    };
+    setStatesText(initial.states.join(", "));
+    setTerminalStatesText("");
+    editDraft((prev) => ({ ...prev, lifecycle: initial }));
+  }
+
+  function handleClearLifecycle() {
+    setStatesText("");
+    setTerminalStatesText("");
+    editDraft((prev) => ({ ...prev, lifecycle: undefined }));
+  }
+
+  function handleAddTransition() {
+    if (!newTrFrom.trim() || !newTrTo.trim() || !newTrTrigger.trim()) {
+      return;
+    }
+    const transition: LifecycleTransition = {
+      from: newTrFrom.trim(),
+      to: newTrTo.trim(),
+      trigger: newTrTrigger.trim(),
+      allowed_roles: parseCsvList(newTrRoles),
+      rule_codes: parseCsvList(newTrRuleCodes),
+      side_effects: parseCsvList(newTrSideEffects),
+    };
+    editDraft((prev) => {
+      const lc = ensureLifecycle(prev);
+      return {
+        ...prev,
+        lifecycle: {
+          ...lc,
+          transitions: [...lc.transitions, transition],
+        },
+      };
+    });
+    setNewTrFrom("");
+    setNewTrTo("");
+    setNewTrTrigger("");
+    setNewTrRoles("");
+    setNewTrRuleCodes("");
+    setNewTrSideEffects("");
+  }
+
+  function handleRemoveTransition(index: number) {
+    editDraft((prev) => {
+      if (!prev.lifecycle) return prev;
+      return {
+        ...prev,
+        lifecycle: {
+          ...prev.lifecycle,
+          transitions: prev.lifecycle.transitions.filter((_, idx) => idx !== index),
+        },
+      };
+    });
   }
 
   function handleEndpointsChange(value: string) {
@@ -1414,15 +1510,266 @@ function ObjectEditor({ object, personas, onSave, onDelete }: ObjectEditorProps)
         </div>
       )}
 
+      {/* Lifecycle (State Machine) Editor */}
+      <div
+        className="overflow-hidden rounded-[14px] border"
+        style={{ backgroundColor: "var(--surface-s0)", borderColor: "var(--outline-med)" }}
+      >
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3.5"
+          style={{ borderColor: "var(--outline-low)" }}
+        >
+          <div className="flex items-center gap-2">
+            <GitBranch className="h-4 w-4" style={{ color: "var(--text-med)" }} aria-hidden="true" />
+            <h2 className="font-display text-sm font-semibold">
+              Cycle de vie (Machine à états)
+            </h2>
+            {draft.lifecycle && (
+              <Chip tone="neutral" mono className="tabular-nums px-1.5 py-0 text-[10px]">
+                {draft.lifecycle.states.length} états · {draft.lifecycle.transitions.length} tr.
+              </Chip>
+            )}
+          </div>
+          {draft.lifecycle ? (
+            <Button variant="ghost" size="xs" onClick={handleClearLifecycle}>
+              Retirer
+            </Button>
+          ) : (
+            <Button variant="secondary" size="xs" onClick={handleInitLifecycle}>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Initialiser</span>
+            </Button>
+          )}
+        </div>
+
+        <div className="space-y-4 p-5">
+          <PedagogyTip topic="lifecycle" />
+
+          {!draft.lifecycle ? (
+            <p className="text-xs" style={{ color: "var(--text-med)" }}>
+              Aucun cycle de vie défini. Ajoutez une machine à états pour valider les transitions
+              métier (ex. <code>draft → sent → accepted</code>) et les rôles autorisés.
+            </p>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label htmlFor="lifecycle-initial-state" className="block text-xs font-medium">
+                    État initial
+                  </label>
+                  <input
+                    id="lifecycle-initial-state"
+                    value={draft.lifecycle.initial_state}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      editDraft((prev) => ({
+                        ...prev,
+                        lifecycle: { ...ensureLifecycle(prev), initial_state: val },
+                      }));
+                    }}
+                    placeholder="draft"
+                    className="at-input font-mono-code mt-1.5 w-full px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="lifecycle-states" className="block text-xs font-medium">
+                    États (séparés par virgules)
+                  </label>
+                  <input
+                    id="lifecycle-states"
+                    value={statesText}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setStatesText(raw);
+                      editDraft((prev) => ({
+                        ...prev,
+                        lifecycle: { ...ensureLifecycle(prev), states: parseCsvList(raw) },
+                      }));
+                    }}
+                    placeholder="draft, sent, accepted"
+                    className="at-input font-mono-code mt-1.5 w-full px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="lifecycle-terminal-states" className="block text-xs font-medium">
+                    États terminaux
+                  </label>
+                  <input
+                    id="lifecycle-terminal-states"
+                    value={terminalStatesText}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setTerminalStatesText(raw);
+                      editDraft((prev) => ({
+                        ...prev,
+                        lifecycle: {
+                          ...ensureLifecycle(prev),
+                          terminal_states: parseCsvList(raw),
+                        },
+                      }));
+                    }}
+                    placeholder="accepted, cancelled"
+                    className="at-input font-mono-code mt-1.5 w-full px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+              </div>
+
+              {draft.lifecycle.states.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {draft.lifecycle.states.map((st) => {
+                    const isInit = st === draft.lifecycle?.initial_state;
+                    const isTerm = draft.lifecycle?.terminal_states.includes(st);
+                    return (
+                      <Chip
+                        key={st}
+                        tone={isInit ? "brand" : isTerm ? "success" : "neutral"}
+                        mono
+                        className="px-2 py-0.5 text-[10px]"
+                      >
+                        {st}
+                        {isInit ? " (init)" : ""}
+                        {isTerm ? " (terminal)" : ""}
+                      </Chip>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="space-y-2 border-t pt-4" style={{ borderColor: "var(--outline-low)" }}>
+                <p
+                  className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--text-low)" }}
+                >
+                  Transitions ({draft.lifecycle.transitions.length})
+                </p>
+
+                {draft.lifecycle.transitions.length > 0 && (
+                  <ul className="divide-y rounded-[10px] border" style={{ borderColor: "var(--outline-low)" }}>
+                    {draft.lifecycle.transitions.map((tr, idx) => (
+                      <li
+                        key={`${tr.from}-${tr.to}-${tr.trigger}-${idx}`}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                        style={{ borderColor: "var(--outline-low)" }}
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <code className="font-mono-code font-semibold">{tr.from}</code>
+                            <ArrowRight className="h-3 w-3" style={{ color: "var(--text-low)" }} aria-hidden="true" />
+                            <code className="font-mono-code font-semibold">{tr.to}</code>
+                            <span style={{ color: "var(--text-med)" }}>via {tr.trigger}</span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                            {tr.allowed_roles.length > 0 && (
+                              <Chip tone="info" mono className="px-1.5 py-0 text-[10px]">
+                                rôles: {tr.allowed_roles.join(", ")}
+                              </Chip>
+                            )}
+                            {tr.rule_codes.length > 0 && (
+                              <Chip tone="brand" mono className="px-1.5 py-0 text-[10px]">
+                                règles: {tr.rule_codes.join(", ")}
+                              </Chip>
+                            )}
+                            {tr.side_effects.length > 0 && (
+                              <Chip tone="warning" mono className="px-1.5 py-0 text-[10px]">
+                                effets: {tr.side_effects.join(", ")}
+                              </Chip>
+                            )}
+                          </div>
+                        </div>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          aria-label={`Supprimer transition ${tr.from} vers ${tr.to}`}
+                          onClick={() => handleRemoveTransition(idx)}
+                          className="h-7 w-7 p-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <div
+                  className="grid grid-cols-1 gap-2 rounded-[10px] border p-3 sm:grid-cols-3"
+                  style={{
+                    backgroundColor: "var(--surface-s1)",
+                    borderColor: "var(--outline-low)",
+                  }}
+                >
+                  <input
+                    aria-label="Transition depuis (from)"
+                    value={newTrFrom}
+                    onChange={(e) => setNewTrFrom(e.target.value)}
+                    placeholder="De (ex. draft)"
+                    className="at-input font-mono-code px-2.5 py-1.5 text-xs"
+                  />
+                  <input
+                    aria-label="Transition vers (to)"
+                    value={newTrTo}
+                    onChange={(e) => setNewTrTo(e.target.value)}
+                    placeholder="Vers (ex. sent)"
+                    className="at-input font-mono-code px-2.5 py-1.5 text-xs"
+                  />
+                  <input
+                    aria-label="Déclencheur de la transition"
+                    value={newTrTrigger}
+                    onChange={(e) => setNewTrTrigger(e.target.value)}
+                    placeholder="Déclencheur (ex. send)"
+                    className="at-input px-2.5 py-1.5 text-xs"
+                  />
+                  <input
+                    aria-label="Rôles autorisés"
+                    value={newTrRoles}
+                    onChange={(e) => setNewTrRoles(e.target.value)}
+                    placeholder="Rôles (admin, owner)"
+                    className="at-input font-mono-code px-2.5 py-1.5 text-xs"
+                  />
+                  <input
+                    aria-label="Codes de règles"
+                    value={newTrRuleCodes}
+                    onChange={(e) => setNewTrRuleCodes(e.target.value)}
+                    placeholder="Règles (RM-001)"
+                    className="at-input font-mono-code px-2.5 py-1.5 text-xs"
+                  />
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      aria-label="Effets de bord"
+                      value={newTrSideEffects}
+                      onChange={(e) => setNewTrSideEffects(e.target.value)}
+                      placeholder="Effets (send_email)"
+                      className="at-input font-mono-code min-w-0 flex-1 px-2.5 py-1.5 text-xs"
+                    />
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      disabled={!newTrFrom.trim() || !newTrTo.trim() || !newTrTrigger.trim()}
+                      onClick={handleAddTransition}
+                    >
+                      <Plus className="h-3 w-3" aria-hidden="true" />
+                      <span>Ajouter</span>
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
       {/* Interactive RLS Matrix */}
       <div
         className="overflow-hidden rounded-[14px] border"
         style={{ backgroundColor: "var(--surface-s0)", borderColor: "var(--outline-med)" }}
       >
-        <div className="border-b px-5 py-3.5" style={{ borderColor: "var(--outline-low)" }}>
+        <div
+          className="space-y-2.5 border-b px-5 py-3.5"
+          style={{ borderColor: "var(--outline-low)" }}
+        >
           <h2 className="font-display text-sm font-semibold">
             Matrice RLS (Personas × CRUD)
           </h2>
+          <PedagogyTip topic="rls" />
         </div>
 
         {personas.length === 0 ? (

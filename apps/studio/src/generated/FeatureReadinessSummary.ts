@@ -3,4 +3,4 @@
 /**
  * Aggregated readiness metrics for a product zone (feature area).
  */
-export type FeatureReadinessSummary = { zone: string, surface_count: number, intent_covered: number, states_covered_pct: number, wireframe_count: number, rls_protected_objects: number, total_objects: number, parity_avg?: number, readiness_score: number, };
+export type FeatureReadinessSummary = { zone: string, surface_count: number, intent_covered: number, states_covered_pct: number, wireframe_count: number, rls_protected_objects: number, total_objects: number, parity_avg?: number, readiness_score: number, is_sandbox: boolean, sandbox_count: number, product_uncertainty: number, blast_radius_score: number, risk_tier: string, };

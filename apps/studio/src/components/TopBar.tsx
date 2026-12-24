@@ -1,12 +1,33 @@
 import { ClipboardCopy, Inbox, ScanSearch, Search } from "lucide-react";
+import type { GuidanceProfile } from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
 import { ACTIVE_TAB_LABELS } from "./SidebarNav";
 import { Button, Chip, Kbd, ThemeToggle } from "./ui";
+
+const GUIDANCE_OPTIONS: Array<{ value: GuidanceProfile; label: string; title: string }> = [
+  {
+    value: "guided",
+    label: "Guidé",
+    title: "Explications complètes et garde-fous socratiques avant actions sensibles",
+  },
+  {
+    value: "standard",
+    label: "Standard",
+    title: "Aides contextuelles repliées et confirmations rapides",
+  },
+  {
+    value: "expert",
+    label: "Expert",
+    title: "Mode silencieux sans friction ni cartes pédagogiques",
+  },
+];
 
 export function TopBar() {
   const activeTab = useStudioStore((s) => s.activeTab);
   const proposals = useStudioStore((s) => s.proposals);
   const proposalsOpen = useStudioStore((s) => s.proposalsOpen);
+  const guidanceProfile = useStudioStore((s) => s.guidanceProfile);
+  const setGuidanceProfile = useStudioStore((s) => s.setGuidanceProfile);
   const setProposalsOpen = useStudioStore((s) => s.setProposalsOpen);
   const setCommandPaletteOpen = useStudioStore((s) => s.setCommandPaletteOpen);
   const setScanModalOpen = useStudioStore((s) => s.setScanModalOpen);
@@ -57,7 +78,29 @@ export function TopBar() {
         </span>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <div
+          role="group"
+          aria-label="Profil d'accompagnement"
+          className="at-switcher shrink-0 p-[2px]"
+        >
+          {GUIDANCE_OPTIONS.map((opt) => {
+            const active = guidanceProfile === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={active}
+                title={opt.title}
+                onClick={() => void setGuidanceProfile(opt.value)}
+                className="at-switcher-item min-h-[1.5rem] px-2 text-[11px] leading-none"
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
         <Button
           variant="secondary"
           size="xs"

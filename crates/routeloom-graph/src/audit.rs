@@ -24,8 +24,42 @@ impl ProductGraph {
     #[must_use]
     #[allow(clippy::too_many_lines)]
     pub fn build_audit_report(&self) -> AuditReport {
+        self.build_audit_report_with_migrations(Vec::new())
+    }
+
+    /// Computes the 6-axis product audit report enriched with SQL Expand/Contract lint findings.
+    #[must_use]
+    #[allow(clippy::too_many_lines)]
+    pub fn build_audit_report_with_migrations(
+        &self,
+        mut migration_lints: Vec<routeloom_model::MigrationLintFinding>,
+    ) -> AuditReport {
         let project_name = self.snapshot().manifest.project.name.clone();
         let diagnostics = self.run_diagnostics(DiagnosticScope::All);
+
+        // Cross-reference SQL findings with active surfaces using those tables.
+        for finding in &mut migration_lints {
+            if let Some(table) = finding.table_name.as_deref() {
+                let t_low = table.to_ascii_lowercase();
+                let mut impacted = Vec::new();
+                for surface in self.surfaces().values() {
+                    if surface.status == SurfaceStatus::Deprecated {
+                        continue;
+                    }
+                    let hits_obj = surface.object_refs.iter().any(|oid| {
+                        self.object(oid).is_some_and(|obj| {
+                            obj.table_name
+                                .as_deref()
+                                .is_some_and(|tn| tn.eq_ignore_ascii_case(&t_low))
+                        })
+                    });
+                    if hits_obj {
+                        impacted.push(surface.id.clone());
+                    }
+                }
+                finding.impacted_surface_ids = impacted;
+            }
+        }
 
         let api_endpoints = self.collect_api_endpoint_summaries();
         let contrast_checks = self
@@ -63,13 +97,30 @@ impl ProductGraph {
         #[allow(clippy::cast_possible_truncation)]
         let global_score = ((weighted + 50) / 100).min(100) as u8;
 
-        let action_items = build_action_items(
+        let mut action_items = build_action_items(
             &diagnostics,
             &contrast_checks,
             &api_endpoints,
             &untested_surface_ids,
             self,
         );
+        for (idx, lint) in migration_lints.iter().take(10).enumerate() {
+            action_items.push(AuditActionItem {
+                id: format!("sql:{idx}"),
+                severity: lint.severity,
+                axis: "security".to_owned(),
+                title: format!("Migration SQL `{}` ({})", lint.kind, lint.file),
+                detail: lint.message.clone(),
+                entity_id: lint
+                    .impacted_surface_ids
+                    .first()
+                    .cloned()
+                    .map(EntityId::from),
+                target_tab: "audit".to_owned(),
+            });
+        }
+        action_items.sort_by_key(|a| severity_rank(a.severity));
+        action_items.truncate(MAX_ACTION_ITEMS);
 
         let markdown_brief = render_markdown_brief(
             &project_name,
@@ -93,6 +144,7 @@ impl ProductGraph {
             e2e_covered_surfaces,
             e2e_target_surfaces,
             untested_surface_ids,
+            migration_lints,
             markdown_brief,
         }
     }
@@ -458,7 +510,9 @@ fn build_action_items(
             DiagnosticCode::ObjectMissingRls
             | DiagnosticCode::RlsUiAsymmetry
             | DiagnosticCode::ApiEndpointUnauthenticated
-            | DiagnosticCode::SurfaceWithoutE2e => ("security", "rules"),
+            | DiagnosticCode::SurfaceWithoutE2e
+            | DiagnosticCode::DestructiveSqlMigration => ("security", "rules"),
+            DiagnosticCode::LifecycleInvalidTransition => ("truth", "rules"),
             DiagnosticCode::MissingState => ("states", "matrix"),
             DiagnosticCode::SurfaceCognitiveOverload
             | DiagnosticCode::WireframeUnrepresentedRule

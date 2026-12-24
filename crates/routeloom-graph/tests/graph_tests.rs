@@ -753,6 +753,7 @@ fn build_security_fixture(store: &RepoStore) -> (Decision, Surface, DomainObject
             ),
         ]),
         validated_refs: BTreeMap::from([(EntityId::from(dec.id.clone()), dec.rev_hash.clone())]),
+        lifecycle: None,
     };
     store.save_object(&mut quote_obj).expect("save quote_obj");
 
@@ -773,6 +774,7 @@ fn build_security_fixture(store: &RepoStore) -> (Decision, Surface, DomainObject
         endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     store
         .save_object(&mut empty_rls_obj)
@@ -1096,6 +1098,7 @@ fn direct_object_refs_trigger_rls_ui_asymmetry_and_disabled_rls_warns_without_pe
         endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     store.save_object(&mut disabled_obj).expect("save disabled");
     let g_no_personas = ProductGraph::from_snapshot(store.load_snapshot().expect("snapshot"));
@@ -1159,6 +1162,7 @@ fn direct_object_refs_trigger_rls_ui_asymmetry_and_disabled_rls_warns_without_pe
             ),
         ]),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     store.save_object(&mut protected_obj).expect("save order");
 
@@ -1267,6 +1271,7 @@ fn ingestion_pack_shape_and_token_budget_hold_for_large_graphs() {
             endpoint_audits: Vec::new(),
             rls_matrix: BTreeMap::new(),
             validated_refs: BTreeMap::new(),
+            lifecycle: None,
         };
         store.save_object(&mut obj).expect("save obj");
     }
@@ -1369,6 +1374,7 @@ fn compile_only_gaps_filters_completed_entities_and_groups_milestone_2_by_zone()
             },
         )]),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     let mut gap_obj = DomainObject {
         id: "obj_01j90bj0000000000000000302"
@@ -1387,6 +1393,7 @@ fn compile_only_gaps_filters_completed_entities_and_groups_milestone_2_by_zone()
         endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     store.save_object(&mut done_obj).expect("save done_obj");
     store.save_object(&mut gap_obj).expect("save gap_obj");
@@ -1535,6 +1542,7 @@ fn rls_ui_asymmetry_silences_unconfigured_direct_refs_and_groups_tickets_by_surf
             ),
         ]),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     let mut invoices = DomainObject {
         id: "obj_01j90bj0000000000000000402"
@@ -1553,6 +1561,7 @@ fn rls_ui_asymmetry_silences_unconfigured_direct_refs_and_groups_tickets_by_surf
         endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::from([(admin.id.clone(), RlsPermissions::default())]),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     store.save_object(&mut orders).expect("save orders");
     store.save_object(&mut invoices).expect("save invoices");
@@ -1685,6 +1694,7 @@ fn analyze_page_ia_ranks_objects_budgets_p1_simulates_personas_and_fits_pack_bud
             (viewer.id.clone(), read_only),
         ]),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     let mut invoices = DomainObject {
         id: "obj_01j90bj0000000000000000502"
@@ -1706,6 +1716,7 @@ fn analyze_page_ia_ranks_objects_budgets_p1_simulates_personas_and_fits_pack_bud
             (viewer.id.clone(), RlsPermissions::default()),
         ]),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     let mut audit_logs = DomainObject {
         id: "obj_01j90bj0000000000000000503"
@@ -1727,6 +1738,7 @@ fn analyze_page_ia_ranks_objects_budgets_p1_simulates_personas_and_fits_pack_bud
             (viewer.id.clone(), RlsPermissions::default()),
         ]),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     for obj in [&mut orders, &mut invoices, &mut audit_logs] {
         store.save_object(obj).expect("save object");
@@ -1863,6 +1875,7 @@ fn intra_page_wireframe_diagnostics_flag_overload_unrepresented_rule_and_orphan_
         endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     store.save_object(&mut orders).expect("save orders");
 

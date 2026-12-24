@@ -312,6 +312,7 @@ fn seed_security_cli_fixture(root: &Path) {
             },
         )]),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     store.save_object(&mut quote_obj).expect("save object");
 

@@ -11,6 +11,7 @@ use tokio::sync::broadcast;
 use crate::error::ServerError;
 use crate::preview_profiles::PreviewProfileStore;
 use crate::preview_proxy::{build_proxy_client, ProxyHttpClient};
+use crate::user_prefs::UserPreferencesStore;
 
 const MAX_EVENT_HISTORY: usize = 128;
 
@@ -20,6 +21,7 @@ pub struct AppState {
     pub graph: RwLock<ProductGraph>,
     pub events_tx: broadcast::Sender<DaemonEvent>,
     pub preview_profiles: PreviewProfileStore,
+    pub user_prefs: UserPreferencesStore,
     pub proxy_client: ProxyHttpClient,
     history: RwLock<VecDeque<DaemonEvent>>,
     seq: AtomicU64,
@@ -56,6 +58,7 @@ impl AppState {
             Some(base_dir) => PreviewProfileStore::new_at(base_dir, &project_id)?,
             None => PreviewProfileStore::for_project(&project_id)?,
         };
+        let user_prefs = UserPreferencesStore::new_at(preview_profiles.repo_dir());
         let graph = ProductGraph::from_snapshot(snapshot);
         let (events_tx, _) = broadcast::channel(256);
 
@@ -64,6 +67,7 @@ impl AppState {
             graph: RwLock::new(graph),
             events_tx,
             preview_profiles,
+            user_prefs,
             proxy_client: build_proxy_client(),
             history: RwLock::new(VecDeque::new()),
             seq: AtomicU64::new(0),

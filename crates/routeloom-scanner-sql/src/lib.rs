@@ -1,8 +1,11 @@
 //! Read-only static SQL migration (Postgres/Supabase) and TypeScript role scanner.
 
+pub mod migration_linter;
 pub mod security;
 pub mod sql_parser;
 pub mod ts_roles;
+
+pub use migration_linter::{lint_sql_content, lint_sql_migrations};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

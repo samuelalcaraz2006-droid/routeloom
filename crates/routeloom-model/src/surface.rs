@@ -52,6 +52,7 @@ pub enum Fidelity {
 pub enum SurfaceStatus {
     #[default]
     Ghost,
+    Sandbox,
     Existing,
     Deprecated,
 }

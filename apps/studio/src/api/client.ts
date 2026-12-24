@@ -23,7 +23,15 @@ import type {
   Scenario,
   Surface,
   TrackerLink,
+  UserPreferences,
+  WaveDigestItem,
 } from "../generated";
+
+export interface PromoteZoneResponse {
+  zone: string;
+  promoted_count: number;
+  surface_ids?: string[];
+}
 
 export type PreviewSimulationMode =
   | "normal"
@@ -301,6 +309,18 @@ export const api = {
     }),
   fetchParity: () => requestJson<RedesignParityReport[]>("/api/parity"),
   fetchAudit: () => requestJson<AuditReport>("/api/audit"),
+  fetchPreferences: () => requestJson<UserPreferences>("/api/preferences"),
+  savePreferences: (prefs: UserPreferences) =>
+    requestJson<UserPreferences>("/api/preferences", {
+      method: "PUT",
+      body: JSON.stringify(prefs),
+    }),
+  fetchWaveDigests: () => requestJson<WaveDigestItem[]>("/api/wave-digests"),
+  promoteZone: (zone: string) =>
+    requestJson<PromoteZoneResponse>("/api/zones/promote", {
+      method: "POST",
+      body: JSON.stringify({ zone }),
+    }),
   fetchDiff: (base = "HEAD") =>
     requestJson<GraphDiffReport>(`/api/diff?base=${encodeURIComponent(base)}`),
   fetchReadiness: () => requestJson<FeatureReadinessSummary[]>("/api/readiness"),

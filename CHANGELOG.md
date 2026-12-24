@@ -8,6 +8,12 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce pr
 
 ### Added
 
+- **Palier v0.5 — Profils d'accompagnement, Sandbox & Digests de Vague, Cycles de vie & Linter SQL Expand/Contract (`routeloom-model`, `routeloom-graph`, `routeloom-scanner-sql`, `routeloom-server`, `routeloom-mcp`, `routeloom-cli`, `apps/studio`)** :
+  - Préférences utilisateur hors dépôt (`UserPreferencesStore`, `GET/PUT /api/preferences`) avec 3 profils d'accompagnement (**`Guidé`** / **`Standard`** / **`Expert`**) dans `TopBar`, catalogue pédagogique bilingue métier/technique (`PedagogyTip`), garde socratique (`SocraticGuardDialog`) sur les actions critiques et 4 archétypes Day-0 avec escape hatch CLI/TOML dans `WelcomeView`.
+  - Mode **`Sandbox`** (`SurfaceStatus::Sandbox`, 0 blocage CI), double jauge **Incertitude Produit × Blast Radius**, promotion de zone **`POST /api/zones/promote`** (`Sandbox → Existing`) et **Digests de Vague** triés par risque (`GET /api/wave-digests`, `CockpitView`).
+  - Machines à états sur les `DomainObject` (`ObjectLifecycle` / `LifecycleTransition`), éditeur compact dans `RulesRlsView` et diagnostic `lifecycle_invalid_transition` (y compris SARIF).
+  - Linter statique de migrations SQL **Expand/Contract** (`lint_sql_migrations`, diagnostic `destructive_sql_migration`) intégré dans `/api/audit`, `routeloom audit`, `routeloom-mcp` et `AuditView`.
+
 - **Audit multi-axes « Passe au crible », sécurité API `route.ts`, contraste WCAG 2.1 & Diff sémantique Git (`routeloom-model`, `routeloom-scanner-nextjs`, `routeloom-graph`, `routeloom-store`, `routeloom-server`, `routeloom-mcp`, `routeloom-cli`, `apps/studio`)** :
   - Détection statique des gardes d'authentification (`getUser`, `requireAuth`, `CRON_SECRET`, …), webhooks signés et clients `service_role`/admin sur les `route.{ts,js}` (et helpers locaux 1-hop) persistée dans `DomainObject.endpoint_audits`.
   - Nouveaux diagnostics `api_endpoint_unauthenticated` et `surface_without_e2e`, et rétrogradation en `info` des transitions `scenario_broken_transition` issues d'une surface `auth` (redirection serveur post-auth).

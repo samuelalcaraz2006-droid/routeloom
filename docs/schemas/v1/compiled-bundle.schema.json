@@ -59,7 +59,9 @@
         "wireframe_unrepresented_rule",
         "wireframe_orphan_block",
         "api_endpoint_unauthenticated",
-        "surface_without_e2e"
+        "surface_without_e2e",
+        "lifecycle_invalid_transition",
+        "destructive_sql_migration"
       ]
     },
     "DiagnosticItem": {

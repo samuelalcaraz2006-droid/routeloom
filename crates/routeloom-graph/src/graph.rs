@@ -902,12 +902,18 @@ impl ProductGraph {
                 continue;
             }
             let entity_id = EntityId::from(surface.id.clone());
+            let is_sandbox = surface.status == SurfaceStatus::Sandbox;
+            let non_blocking_sev = if is_sandbox {
+                DiagnosticSeverity::Info
+            } else {
+                DiagnosticSeverity::Warning
+            };
 
             if active_surface_count > 1 {
                 if surface.edges.is_empty() && incoming_surfaces.contains(&surface.id) {
                     items.push(DiagnosticItem {
                         code: DiagnosticCode::DeadEndSurface,
-                        severity: DiagnosticSeverity::Warning,
+                        severity: non_blocking_sev,
                         entity_id: Some(entity_id.clone()),
                         message: format!("Surface `{}` has no outgoing links", surface.title),
                     });
@@ -919,7 +925,7 @@ impl ProductGraph {
                 {
                     items.push(DiagnosticItem {
                         code: DiagnosticCode::OrphanSurface,
-                        severity: DiagnosticSeverity::Warning,
+                        severity: non_blocking_sev,
                         entity_id: Some(entity_id.clone()),
                         message: format!(
                             "Surface `{}` is isolated (no incoming or outgoing links)",
@@ -944,6 +950,10 @@ impl ProductGraph {
             }
 
             self.collect_surface_wireframe_diagnostics(surface, &entity_id, items);
+        }
+
+        for object in self.snapshot.objects.values() {
+            self.collect_lifecycle_diagnostics(object, items);
         }
 
         self.collect_scenario_ergonomics_diagnostics(items);
@@ -1534,7 +1544,7 @@ pub fn is_auth_surface(surface: &Surface) -> bool {
 pub fn is_e2e_target_surface(surface: &Surface) -> bool {
     if matches!(
         surface.status,
-        SurfaceStatus::Deprecated | SurfaceStatus::Ghost
+        SurfaceStatus::Deprecated | SurfaceStatus::Ghost | SurfaceStatus::Sandbox
     ) || surface.kind != SurfaceKind::Page
     {
         return false;
@@ -1549,6 +1559,73 @@ pub fn is_e2e_target_surface(surface: &Surface) -> bool {
 }
 
 impl ProductGraph {
+    fn collect_lifecycle_diagnostics(
+        &self,
+        object: &DomainObject,
+        items: &mut Vec<DiagnosticItem>,
+    ) {
+        let _ = self;
+        let Some(lifecycle) = &object.lifecycle else {
+            return;
+        };
+        let entity_id = EntityId::from(object.id.clone());
+        let state_set: BTreeSet<&str> = lifecycle
+            .states
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if lifecycle.initial_state.trim().is_empty()
+            || !state_set.contains(lifecycle.initial_state.trim())
+        {
+            items.push(DiagnosticItem {
+                code: DiagnosticCode::LifecycleInvalidTransition,
+                severity: DiagnosticSeverity::Warning,
+                entity_id: Some(entity_id.clone()),
+                message: format!(
+                    "Object `{}` lifecycle initial state `{}` is missing from declared states",
+                    object.name, lifecycle.initial_state
+                ),
+            });
+        }
+        let terminal_set: BTreeSet<&str> = lifecycle
+            .terminal_states
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let mut with_outgoing: BTreeSet<&str> = BTreeSet::new();
+        for tr in &lifecycle.transitions {
+            let from = tr.from.trim();
+            let to = tr.to.trim();
+            if !state_set.contains(from) || !state_set.contains(to) {
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::LifecycleInvalidTransition,
+                    severity: DiagnosticSeverity::Warning,
+                    entity_id: Some(entity_id.clone()),
+                    message: format!(
+                        "Object `{}` transition `{from} -> {to}` references an undeclared state",
+                        object.name
+                    ),
+                });
+            }
+            with_outgoing.insert(from);
+        }
+        for state in &state_set {
+            if !terminal_set.contains(state) && !with_outgoing.contains(state) {
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::LifecycleInvalidTransition,
+                    severity: DiagnosticSeverity::Warning,
+                    entity_id: Some(entity_id.clone()),
+                    message: format!(
+                        "Object `{}` non-terminal state `{state}` has no outgoing transition",
+                        object.name
+                    ),
+                });
+            }
+        }
+    }
+
     /// Returns the set of [`SurfaceId`]s visited by at least one scenario step.
     #[must_use]
     pub fn e2e_covered_surface_ids(&self) -> BTreeSet<SurfaceId> {

@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "DomainObject",
-  "description": "Canonical data entity owned by the product along with its RLS matrix and endpoints.\n\nScalar fields and primitive arrays (`endpoints`) precede array-of-tables (`fields`, `raw_policies`, `endpoint_audits`) and map tables (`rls_matrix`, `validated_refs`) so TOML serialization never triggers `ValueAfterTable`.",
+  "description": "Canonical data entity owned by the product along with its RLS matrix and endpoints.\n\nScalar fields and primitive arrays (`endpoints`) precede array-of-tables (`fields`, `raw_policies`, `endpoint_audits`) and map/sub-tables (`rls_matrix`, `validated_refs`, `lifecycle`) so TOML serialization never triggers `ValueAfterTable`.",
   "type": "object",
   "required": [
     "created_at",
@@ -41,6 +41,16 @@
     },
     "id": {
       "$ref": "#/definitions/ObjectId"
+    },
+    "lifecycle": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/ObjectLifecycle"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "name": {
       "type": "string"
@@ -120,6 +130,47 @@
         }
       }
     },
+    "LifecycleTransition": {
+      "description": "Transition between two states in a [`DomainObject`] state machine.",
+      "type": "object",
+      "required": [
+        "from",
+        "to",
+        "trigger"
+      ],
+      "properties": {
+        "allowed_roles": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "from": {
+          "type": "string"
+        },
+        "rule_codes": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "side_effects": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "to": {
+          "type": "string"
+        },
+        "trigger": {
+          "type": "string"
+        }
+      }
+    },
     "ObjectField": {
       "description": "Attribute declared on a [`DomainObject`].",
       "type": "object",
@@ -147,6 +198,39 @@
     "ObjectId": {
       "description": "Immutable identifier for a `DomainObject` (`obj_<ulid>`).",
       "type": "string"
+    },
+    "ObjectLifecycle": {
+      "description": "Optional business state machine attached to a [`DomainObject`].",
+      "type": "object",
+      "required": [
+        "initial_state"
+      ],
+      "properties": {
+        "initial_state": {
+          "type": "string"
+        },
+        "states": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "terminal_states": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "transitions": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/LifecycleTransition"
+          }
+        }
+      }
     },
     "RevHash": {
       "description": "Short semantic revision hash: first 8 lowercase hex characters of `blake3`.",

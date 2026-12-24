@@ -342,6 +342,32 @@ impl ProductGraph {
         let _ = writeln!(md, "- **Entrées** : {in_line}");
         let _ = writeln!(md, "- **Sorties** : {out_line}");
 
+        let direct_objs: Vec<_> = surface
+            .direct_object_refs
+            .iter()
+            .filter_map(|id| self.object(id))
+            .collect();
+        let _ = writeln!(
+            md,
+            "\n## 6 bis. Invariants opérationnels & Profils de stress"
+        );
+        for obj in &direct_objs {
+            if let Some(lc) = &obj.lifecycle {
+                let _ = writeln!(
+                    md,
+                    "- **Cycle de vie `{}`** : initial `{}` · états `[{}]` · terminaux `[{}]` ({} transition(s))",
+                    obj.name,
+                    lc.initial_state,
+                    lc.states.join(", "),
+                    lc.terminal_states.join(", "),
+                    lc.transitions.len()
+                );
+            }
+        }
+        for line in crate::invariants::build_operational_invariants_markdown(&direct_objs) {
+            let _ = writeln!(md, "- {line}");
+        }
+
         if let Some(design) = self.design() {
             let _ = writeln!(md, "\n## 7. Tokens Design System & Primitives");
             let colors: Vec<String> = design

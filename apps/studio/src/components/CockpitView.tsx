@@ -6,15 +6,37 @@ import {
   GitCompareArrows,
   LayoutGrid,
   Map as MapIcon,
+  Rocket,
   ScanSearch,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import { useStudioStore } from "../store/useStudioStore";
 import { SURFACE_STATES } from "./SurfaceNode";
-import { Button, Chip, InfoNote } from "./ui";
+import { Button, Chip, InfoNote, PedagogyTip, type Tone } from "./ui";
 
 const UNCLASSIFIED_ZONE = "non-classé";
+
+function riskTierTone(tier: string): Tone {
+  switch (tier.toLowerCase()) {
+    case "critical":
+    case "high":
+      return "danger";
+    case "medium":
+    case "moderate":
+      return "warning";
+    case "sandbox":
+      return "info";
+    default:
+      return "success";
+  }
+}
+
+function gaugeColor(score: number): string {
+  if (score >= 70) return "var(--p-danger-500)";
+  if (score >= 40) return "var(--p-warning-500)";
+  return "var(--p-success-500)";
+}
 
 export function CockpitView() {
   const surfaces = useStudioStore((s) => s.surfaces);
@@ -24,6 +46,8 @@ export function CockpitView() {
   const proposals = useStudioStore((s) => s.proposals);
   const parityReports = useStudioStore((s) => s.parityReports);
   const featureReadiness = useStudioStore((s) => s.featureReadiness);
+  const waveDigests = useStudioStore((s) => s.waveDigests);
+  const promoteZone = useStudioStore((s) => s.promoteZone);
   const copyFeatureContract = useStudioStore((s) => s.copyFeatureContract);
   const design = useStudioStore((s) => s.design);
 
@@ -78,11 +102,17 @@ export function CockpitView() {
   );
 
   const zones = useMemo(() => {
-    const map = new Map<string, { count: number; missing: number; withIntent: number }>();
+    const map = new Map<
+      string,
+      { count: number; missing: number; withIntent: number; sandboxCount: number }
+    >();
     for (const s of surfaces) {
       const z = s.zone?.trim() || UNCLASSIFIED_ZONE;
-      const entry = map.get(z) ?? { count: 0, missing: 0, withIntent: 0 };
+      const entry = map.get(z) ?? { count: 0, missing: 0, withIntent: 0, sandboxCount: 0 };
       entry.count += 1;
+      if (s.status === "sandbox") {
+        entry.sandboxCount += 1;
+      }
       for (const k of SURFACE_STATES) {
         if (s.states[k] === "missing") {
           entry.missing += 1;
@@ -367,11 +397,19 @@ export function CockpitView() {
                   : readiness && readiness.readiness_score >= 45
                     ? "warning"
                     : "danger";
+              const isSandboxZone = Boolean(
+                readiness?.is_sandbox ||
+                  (readiness?.sandbox_count ?? 0) > 0 ||
+                  stat.sandboxCount > 0,
+              );
+              const uncertainty = readiness?.product_uncertainty ?? 0;
+              const blastRadius = readiness?.blast_radius_score ?? 0;
               return (
                 <div
                   key={zone}
                   role="button"
                   tabIndex={0}
+                  aria-label={`Ouvrir la zone ${zone}`}
                   onClick={() => openCanvasZone(zone)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
@@ -379,7 +417,7 @@ export function CockpitView() {
                       openCanvasZone(zone);
                     }
                   }}
-                  className="at-card flex cursor-pointer flex-col gap-2 rounded-[12px] p-3.5 text-left transition-colors hover:border-[var(--brand-border)]"
+                  className="at-card flex cursor-pointer flex-col gap-2.5 rounded-[12px] p-3.5 text-left transition-colors hover:border-[var(--brand-border)]"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <code
@@ -388,10 +426,27 @@ export function CockpitView() {
                     >
                       {zone}
                     </code>
-                    <Chip tone="neutral" mono className="tabular-nums px-1.5 py-0 text-[10px]">
-                      {stat.count}
-                    </Chip>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {readiness?.risk_tier && (
+                        <Chip
+                          tone={riskTierTone(readiness.risk_tier)}
+                          className="px-1.5 py-0 text-[10px]"
+                        >
+                          {readiness.risk_tier}
+                        </Chip>
+                      )}
+                      <Chip tone="neutral" mono className="tabular-nums px-1.5 py-0 text-[10px]">
+                        {stat.count}
+                      </Chip>
+                    </div>
                   </div>
+
+                  {isSandboxZone && (
+                    <Chip tone="info" dot className="self-start px-1.5 py-0 text-[10px]">
+                      Sandbox · 0 blocage CI
+                    </Chip>
+                  )}
+
                   <div
                     className="flex items-center justify-between text-[11px]"
                     style={{ color: "var(--text-med)" }}
@@ -403,6 +458,59 @@ export function CockpitView() {
                       <span style={{ color: "var(--warning-text)" }}>{stat.missing} trous</span>
                     )}
                   </div>
+
+                  {readiness && (
+                    <div
+                      className="space-y-1.5 rounded-[8px] border p-2 text-[10px]"
+                      style={{
+                        backgroundColor: "var(--surface-s1)",
+                        borderColor: "var(--outline-low)",
+                      }}
+                      aria-label={`Double jauge ${zone}`}
+                    >
+                      <div className="space-y-0.5">
+                        <div className="flex items-center justify-between">
+                          <span style={{ color: "var(--text-med)" }}>Incertitude Produit</span>
+                          <span className="font-mono-code tabular-nums font-semibold">
+                            {uncertainty}%
+                          </span>
+                        </div>
+                        <div
+                          className="h-1 w-full overflow-hidden rounded-full"
+                          style={{ backgroundColor: "var(--surface-s2)" }}
+                        >
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              width: `${Math.min(100, Math.max(0, uncertainty))}%`,
+                              backgroundColor: gaugeColor(uncertainty),
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-0.5">
+                        <div className="flex items-center justify-between">
+                          <span style={{ color: "var(--text-med)" }}>Blast Radius</span>
+                          <span className="font-mono-code tabular-nums font-semibold">
+                            {blastRadius}%
+                          </span>
+                        </div>
+                        <div
+                          className="h-1 w-full overflow-hidden rounded-full"
+                          style={{ backgroundColor: "var(--surface-s2)" }}
+                        >
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              width: `${Math.min(100, Math.max(0, blastRadius))}%`,
+                              backgroundColor: gaugeColor(blastRadius),
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   <div
                     className="mt-auto flex flex-wrap items-center justify-between gap-1.5 border-t pt-2"
                     style={{ borderColor: "var(--outline-low)" }}
@@ -418,17 +526,32 @@ export function CockpitView() {
                     ) : (
                       <span />
                     )}
-                    <Button
-                      variant="secondary"
-                      size="xs"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void copyFeatureContract(zone);
-                      }}
-                    >
-                      <ClipboardCopy className="h-3 w-3" aria-hidden="true" />
-                      <span>Contrat Feature</span>
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {isSandboxZone && (
+                        <Button
+                          variant="primary"
+                          size="xs"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void promoteZone(zone);
+                          }}
+                        >
+                          <Rocket className="h-3 w-3" aria-hidden="true" />
+                          <span>Promouvoir en active</span>
+                        </Button>
+                      )}
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void copyFeatureContract(zone);
+                        }}
+                      >
+                        <ClipboardCopy className="h-3 w-3" aria-hidden="true" />
+                        <span>Contrat Feature</span>
+                      </Button>
+                    </div>
                   </div>
                 </div>
               );
@@ -436,6 +559,92 @@ export function CockpitView() {
           </div>
         </section>
       )}
+
+      {/* Wave Digests */}
+      <section className="space-y-3" aria-label="Digests de Vague">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2
+            className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+            style={{ color: "var(--text-low)" }}
+          >
+            Digests de Vague (triés par risque)
+          </h2>
+          <Chip tone="neutral" mono className="tabular-nums px-1.5 py-0 text-[10px]">
+            {waveDigests.length}
+          </Chip>
+        </div>
+
+        <PedagogyTip topic="sandbox" />
+
+        {waveDigests.length === 0 ? (
+          <div className="at-card rounded-[12px] p-4 text-xs" style={{ color: "var(--text-med)" }}>
+            Aucun digest de vague disponible pour le moment.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {waveDigests.map((digest) => (
+              <div
+                key={digest.zone}
+                className="at-card flex flex-wrap items-center justify-between gap-3 rounded-[12px] p-3.5 text-xs"
+              >
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <code
+                      className="font-mono-code font-semibold"
+                      style={{ color: "var(--text-high)" }}
+                    >
+                      {digest.zone}
+                    </code>
+                    <Chip tone={riskTierTone(digest.risk_tier)} className="px-1.5 py-0 text-[10px]">
+                      {digest.risk_tier}
+                    </Chip>
+                    {digest.sandbox_count > 0 && (
+                      <Chip tone="info" dot className="px-1.5 py-0 text-[10px]">
+                        Sandbox ({digest.sandbox_count}) · 0 blocage CI
+                      </Chip>
+                    )}
+                    <Chip tone="neutral" mono className="tabular-nums px-1.5 py-0 text-[10px]">
+                      Prêt {digest.readiness_score}%
+                    </Chip>
+                  </div>
+                  <p className="text-[11px]" style={{ color: "var(--text-med)" }}>
+                    {digest.summary}
+                  </p>
+                  <div
+                    className="flex flex-wrap items-center gap-3 text-[10px] font-mono-code tabular-nums"
+                    style={{ color: "var(--text-low)" }}
+                  >
+                    <span>Surfaces: {digest.surface_count}</span>
+                    <span>Incertitude: {digest.product_uncertainty}%</span>
+                    <span>Blast: {digest.blast_radius_score}%</span>
+                    <span>Propositions: {digest.pending_proposals}</span>
+                    <span>Critiques: {digest.critical_findings}</span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {digest.sandbox_count > 0 && (
+                    <Button
+                      variant="primary"
+                      size="xs"
+                      onClick={() => void promoteZone(digest.zone)}
+                    >
+                      <Rocket className="h-3 w-3" aria-hidden="true" />
+                      <span>Promouvoir en active</span>
+                    </Button>
+                  )}
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => openCanvasZone(digest.zone)}
+                  >
+                    Ouvrir
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

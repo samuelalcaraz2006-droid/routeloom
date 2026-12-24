@@ -13,6 +13,7 @@ import type {
   DesignContract,
   FeatureImplementationContract,
   FeatureReadinessSummary,
+  GuidanceProfile,
   PageIaBlueprint,
   PageImplementationContract,
   Persona,
@@ -21,6 +22,7 @@ import type {
   StaleStatus,
   Surface,
   TrackerLink,
+  WaveDigestItem,
 } from "../generated";
 import {
   api,
@@ -29,6 +31,7 @@ import {
   type PreviewProfile,
   type PreviewProfileInput,
   type PreviewSimulationMode,
+  type PromoteZoneResponse,
   type ProposalListItem,
   type ScanResponse,
   type SupersedePayload,
@@ -56,7 +59,9 @@ export interface StudioState {
   design: DesignContract | null;
   parityReports: RedesignParityReport[];
   featureReadiness: FeatureReadinessSummary[];
+  waveDigests: WaveDigestItem[];
   auditReport: AuditReport | null;
+  guidanceProfile: GuidanceProfile;
   trackerLinks: TrackerLink[];
   previewProfiles: PreviewProfile[];
   compiledBundle: CompiledBundle | null;
@@ -113,6 +118,8 @@ export interface StudioState {
   stopWalkthrough: () => void;
   toggleSurfaceExpanded: (id: string) => void;
   setToast: (message: string | null) => void;
+  setGuidanceProfile: (profile: GuidanceProfile) => Promise<void>;
+  promoteZone: (zone: string) => Promise<PromoteZoneResponse | null>;
 
   runScan: (apply?: boolean) => Promise<ScanResponse | null>;
   updateNodePosition: (id: string, x: number, y: number) => Promise<void>;
@@ -199,7 +206,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   design: null,
   parityReports: [],
   featureReadiness: [],
+  waveDigests: [],
   auditReport: null,
+  guidanceProfile: "standard",
   trackerLinks: [],
   previewProfiles: [],
   compiledBundle: null,
@@ -232,24 +241,39 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   loadAll: async () => {
     set({ loading: true, error: null });
     try {
-      const [graph, proposals, diagnostics, previewProfiles, parityReports, featureReadiness, auditReport] =
-        await Promise.all([
-          api.fetchGraph(),
-          api.fetchProposals(),
-          api.fetchCheck("all"),
-          Promise.resolve()
-            .then(() => api.fetchPreviewProfiles())
-            .catch(() => [] as PreviewProfile[]),
-          Promise.resolve()
-            .then(() => api.fetchParity())
-            .catch(() => [] as RedesignParityReport[]),
-          Promise.resolve()
-            .then(() => api.fetchReadiness())
-            .catch(() => [] as FeatureReadinessSummary[]),
-          Promise.resolve()
-            .then(() => api.fetchAudit())
-            .catch(() => null as AuditReport | null),
-        ]);
+      const [
+        graph,
+        proposals,
+        diagnostics,
+        previewProfiles,
+        parityReports,
+        featureReadiness,
+        auditReport,
+        preferences,
+        waveDigests,
+      ] = await Promise.all([
+        api.fetchGraph(),
+        api.fetchProposals(),
+        api.fetchCheck("all"),
+        Promise.resolve()
+          .then(() => api.fetchPreviewProfiles())
+          .catch(() => [] as PreviewProfile[]),
+        Promise.resolve()
+          .then(() => api.fetchParity())
+          .catch(() => [] as RedesignParityReport[]),
+        Promise.resolve()
+          .then(() => api.fetchReadiness())
+          .catch(() => [] as FeatureReadinessSummary[]),
+        Promise.resolve()
+          .then(() => api.fetchAudit())
+          .catch(() => null as AuditReport | null),
+        Promise.resolve()
+          .then(() => api.fetchPreferences())
+          .catch(() => null),
+        Promise.resolve()
+          .then(() => api.fetchWaveDigests())
+          .catch(() => [] as WaveDigestItem[]),
+      ]);
       const statuses: Record<string, StaleStatus> = {};
       for (const s of graph.statuses) {
         statuses[s.id] = s.stale;
@@ -264,7 +288,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         design: graph.design ?? null,
         parityReports: Array.isArray(parityReports) ? parityReports : [],
         featureReadiness: Array.isArray(featureReadiness) ? featureReadiness : [],
+        waveDigests: Array.isArray(waveDigests) ? waveDigests : [],
         auditReport,
+        guidanceProfile: preferences?.guidance_profile ?? get().guidanceProfile,
         trackerLinks: graph.tracker_links ?? [],
         previewProfiles: Array.isArray(previewProfiles) ? previewProfiles : [],
         statuses,
@@ -296,19 +322,23 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   refreshGraph: async () => {
     try {
-      const [graph, diagnostics, parityReports, featureReadiness, auditReport] = await Promise.all([
-        api.fetchGraph(),
-        api.fetchCheck("all"),
-        Promise.resolve()
-          .then(() => api.fetchParity())
-          .catch(() => [] as RedesignParityReport[]),
-        Promise.resolve()
-          .then(() => api.fetchReadiness())
-          .catch(() => [] as FeatureReadinessSummary[]),
-        Promise.resolve()
-          .then(() => api.fetchAudit())
-          .catch(() => null as AuditReport | null),
-      ]);
+      const [graph, diagnostics, parityReports, featureReadiness, auditReport, waveDigests] =
+        await Promise.all([
+          api.fetchGraph(),
+          api.fetchCheck("all"),
+          Promise.resolve()
+            .then(() => api.fetchParity())
+            .catch(() => [] as RedesignParityReport[]),
+          Promise.resolve()
+            .then(() => api.fetchReadiness())
+            .catch(() => [] as FeatureReadinessSummary[]),
+          Promise.resolve()
+            .then(() => api.fetchAudit())
+            .catch(() => null as AuditReport | null),
+          Promise.resolve()
+            .then(() => api.fetchWaveDigests())
+            .catch(() => [] as WaveDigestItem[]),
+        ]);
       const statuses: Record<string, StaleStatus> = {};
       for (const s of graph.statuses) {
         statuses[s.id] = s.stale;
@@ -323,6 +353,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         design: graph.design ?? null,
         parityReports: Array.isArray(parityReports) ? parityReports : [],
         featureReadiness: Array.isArray(featureReadiness) ? featureReadiness : [],
+        waveDigests: Array.isArray(waveDigests) ? waveDigests : [],
         auditReport,
         trackerLinks: graph.tracker_links ?? [],
         statuses,
@@ -442,6 +473,41 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       },
     })),
   setToast: (toast) => set({ toast }),
+
+  setGuidanceProfile: async (profile) => {
+    set({ guidanceProfile: profile });
+    try {
+      const saved = await api.savePreferences({ guidance_profile: profile });
+      if (saved?.guidance_profile) {
+        set({ guidanceProfile: saved.guidance_profile });
+      }
+    } catch (err) {
+      set({
+        error:
+          err instanceof Error
+            ? err.message
+            : "Impossible d'enregistrer le profil d'accompagnement",
+      });
+    }
+  },
+
+  promoteZone: async (zone) => {
+    try {
+      const res = await api.promoteZone(zone);
+      await get().refreshGraph();
+      const count = res.promoted_count;
+      set({
+        toast: `Zone « ${res.zone} » promue : ${count} surface${count > 1 ? "s" : ""} passée${count > 1 ? "s" : ""} en active.`,
+        error: null,
+      });
+      return res;
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : "Échec de la promotion de zone",
+      });
+      return null;
+    }
+  },
 
   runScan: async (apply = false) => {
     try {

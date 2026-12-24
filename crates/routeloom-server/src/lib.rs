@@ -10,6 +10,7 @@ pub mod security;
 pub mod server;
 pub mod state;
 pub mod studio_assets;
+pub mod user_prefs;
 
 pub use daemon_info::{
     generate_session_token, read_daemon_info, write_daemon_info, DaemonInfo, DaemonInfoGuard,
@@ -26,3 +27,4 @@ pub use server::{
     build_router, serve_until_ctrl_c, spawn_server, RunningServer, ServerConfig, DEFAULT_PORT,
 };
 pub use state::{event_name, event_seq, AppState};
+pub use user_prefs::UserPreferencesStore;

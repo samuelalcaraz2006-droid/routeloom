@@ -5,8 +5,8 @@ use std::path::Path;
 use routeloom_graph::{CompileOptions, DiagnosticScope, ProductGraph};
 use routeloom_model::{DiagnosticCode, DiagnosticReport, DiagnosticSeverity, EntityId, SurfaceId};
 use routeloom_ports::{
-    DefaultTrackerExporter, ScanDiff, ScanOptions, ScanResult, ScannerPort, SqlScanResult,
-    TrackerPort,
+    DefaultTrackerExporter, ScanDiff, ScanOptions, ScanResult, ScannerPort, SqlScanOptions,
+    SqlScanResult, TrackerPort,
 };
 use routeloom_scanner_nextjs::NextjsScanner;
 use routeloom_server::{run_full_ingestion, IngestionApplySummary};
@@ -285,8 +285,10 @@ pub fn run_pack_feature_contract(
 
 pub fn run_audit(root: &Path) -> Result<routeloom_model::AuditReport, CliError> {
     let store = RepoStore::new(root);
+    let migration_lints =
+        routeloom_scanner_sql::lint_sql_migrations(root, &SqlScanOptions::default());
     let graph = ProductGraph::from_snapshot(store.load_snapshot()?);
-    Ok(graph.build_audit_report())
+    Ok(graph.build_audit_report_with_migrations(migration_lints))
 }
 
 pub fn run_diff(root: &Path, base_ref: &str) -> Result<routeloom_model::GraphDiffReport, CliError> {
@@ -497,6 +499,8 @@ const fn diagnostic_code_id(code: DiagnosticCode) -> &'static str {
         DiagnosticCode::WireframeOrphanBlock => "wireframe_orphan_block",
         DiagnosticCode::ApiEndpointUnauthenticated => "api_endpoint_unauthenticated",
         DiagnosticCode::SurfaceWithoutE2e => "surface_without_e2e",
+        DiagnosticCode::LifecycleInvalidTransition => "lifecycle_invalid_transition",
+        DiagnosticCode::DestructiveSqlMigration => "destructive_sql_migration",
     }
 }
 
@@ -541,6 +545,12 @@ const fn diagnostic_code_summary(code: DiagnosticCode) -> &'static str {
         }
         DiagnosticCode::SurfaceWithoutE2e => {
             "Interactive surface is not covered by any E2E scenario"
+        }
+        DiagnosticCode::LifecycleInvalidTransition => {
+            "DomainObject lifecycle state machine contains invalid transitions or states"
+        }
+        DiagnosticCode::DestructiveSqlMigration => {
+            "SQL migration contains a destructive operation violating Expand/Contract"
         }
     }
 }

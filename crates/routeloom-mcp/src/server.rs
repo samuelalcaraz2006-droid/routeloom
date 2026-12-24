@@ -317,8 +317,12 @@ impl McpServer {
         let val = if let Some(v) = report_val {
             v
         } else {
+            let migration_lints = routeloom_scanner_sql::lint_sql_migrations(
+                self.store.repo_root(),
+                &routeloom_ports::SqlScanOptions::default(),
+            );
             let graph = self.load_graph()?;
-            serde_json::to_value(graph.build_audit_report())
+            serde_json::to_value(graph.build_audit_report_with_migrations(migration_lints))
                 .map_err(|err| (-32603, err.to_string()))?
         };
 

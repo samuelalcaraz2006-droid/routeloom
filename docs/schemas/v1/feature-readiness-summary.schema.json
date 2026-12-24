@@ -14,10 +14,20 @@
     "zone"
   ],
   "properties": {
+    "blast_radius_score": {
+      "default": 0,
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
     "intent_covered": {
       "type": "integer",
       "format": "uint",
       "minimum": 0.0
+    },
+    "is_sandbox": {
+      "default": false,
+      "type": "boolean"
     },
     "parity_avg": {
       "type": [
@@ -27,12 +37,28 @@
       "format": "uint",
       "minimum": 0.0
     },
+    "product_uncertainty": {
+      "default": 0,
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
     "readiness_score": {
       "type": "integer",
       "format": "uint",
       "minimum": 0.0
     },
+    "risk_tier": {
+      "default": "",
+      "type": "string"
+    },
     "rls_protected_objects": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "sandbox_count": {
+      "default": 0,
       "type": "integer",
       "format": "uint",
       "minimum": 0.0

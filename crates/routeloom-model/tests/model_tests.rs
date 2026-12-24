@@ -5,13 +5,14 @@ use routeloom_model::{
     all_json_schemas, BindingConfidence, BindingOrigin, BusinessRule, CanvasLayout,
     CanvasNodeLayout, CanvasNote, CodeBinding, CompiledBundle, Decision, DecisionId,
     DecisionStatus, DiagnosticReport, DomainObject, EdgeKind, EntityId, ErrorCost, Fidelity,
-    GeneratedTicket, Manifest, ObjectField, ObjectId, OffAppChannel, Persona, PersonaAccessLevel,
-    PersonaId, Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState,
-    ProposalTargetRef, ReadingPriority, RelativePath, RevHash, RlsPermissions, RuleId,
-    RuleSeverity, Scenario, ScenarioId, ScenarioStep, SqlPolicySummary, StateCoverage, Surface,
-    SurfaceArchetype, SurfaceEdge, SurfaceId, SurfaceKind, SurfaceStateKey, SurfaceStates,
-    SurfaceStatus, TechComfort, TrackerLink, TrackerLinksFile, TrackerProvider,
-    TrackerTicketStatus, UsageFrequency, WireframeBlock, WireframeSpec,
+    GeneratedTicket, LifecycleTransition, Manifest, ObjectField, ObjectId, ObjectLifecycle,
+    OffAppChannel, Persona, PersonaAccessLevel, PersonaId, Proposal, ProposalId, ProposalKind,
+    ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef, ReadingPriority, RelativePath,
+    RevHash, RlsPermissions, RuleId, RuleSeverity, Scenario, ScenarioId, ScenarioStep,
+    SqlPolicySummary, StateCoverage, Surface, SurfaceArchetype, SurfaceEdge, SurfaceId,
+    SurfaceKind, SurfaceStateKey, SurfaceStates, SurfaceStatus, TechComfort, TrackerLink,
+    TrackerLinksFile, TrackerProvider, TrackerTicketStatus, UsageFrequency, WireframeBlock,
+    WireframeSpec,
 };
 
 fn sample_decision() -> Decision {
@@ -390,7 +391,7 @@ fn v06_proposal_patches_roundtrip_toml_without_value_after_table() {
 #[test]
 fn generates_all_json_schemas() {
     let schemas = all_json_schemas();
-    assert_eq!(schemas.len(), 24);
+    assert_eq!(schemas.len(), 26);
     for (name, schema) in schemas {
         let json = serde_json::to_string(&schema).unwrap();
         assert!(!json.is_empty(), "empty schema for {name}");
@@ -588,6 +589,7 @@ fn rule_object_tracker_and_bundle_validate_hash_and_roundtrip() {
             },
         )]),
         validated_refs: BTreeMap::from([(EntityId::from(rule_id.clone()), rule.rev_hash.clone())]),
+        lifecycle: None,
     };
     obj.normalize();
     assert_eq!(obj.name, "Quote");
@@ -606,6 +608,71 @@ fn rule_object_tracker_and_bundle_validate_hash_and_roundtrip() {
     let mut invalid_obj = obj.clone();
     invalid_obj.name = "  ".to_owned();
     assert!(invalid_obj.validate().is_err());
+}
+
+#[test]
+fn domain_object_with_lifecycle_roundtrips_toml_without_value_after_table() {
+    let ts = Utc.with_ymd_and_hms(2026, 12, 24, 10, 0, 0).unwrap();
+    let mut obj = DomainObject {
+        id: ObjectId::generate(),
+        name: "Invoice".to_owned(),
+        description: "Customer invoice".to_owned(),
+        table_name: Some("invoices".to_owned()),
+        rls_enabled: Some(true),
+        created_at: ts,
+        updated_at: ts,
+        rev_hash: RevHash::try_from("00000000".to_owned()).unwrap(),
+        endpoints: vec!["POST /api/invoices".to_owned()],
+        fields: vec![ObjectField {
+            name: "status".to_owned(),
+            field_type: "text".to_owned(),
+            required: true,
+            notes: "Lifecycle state".to_owned(),
+        }],
+        raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
+        rls_matrix: BTreeMap::from([(
+            PersonaId::generate(),
+            RlsPermissions {
+                read: true,
+                create: true,
+                update: true,
+                delete: false,
+            },
+        )]),
+        validated_refs: BTreeMap::new(),
+        lifecycle: Some(ObjectLifecycle {
+            initial_state: "draft".to_owned(),
+            states: vec!["draft".to_owned(), "sent".to_owned(), "paid".to_owned()],
+            terminal_states: vec!["paid".to_owned()],
+            transitions: vec![
+                LifecycleTransition {
+                    from: "draft".to_owned(),
+                    to: "sent".to_owned(),
+                    trigger: "Send invoice".to_owned(),
+                    allowed_roles: vec!["member".to_owned()],
+                    rule_codes: vec!["RM-001".to_owned()],
+                    side_effects: vec!["email:invoice_sent".to_owned()],
+                },
+                LifecycleTransition {
+                    from: "sent".to_owned(),
+                    to: "paid".to_owned(),
+                    trigger: "Record payment".to_owned(),
+                    allowed_roles: vec!["admin".to_owned()],
+                    rule_codes: Vec::new(),
+                    side_effects: vec!["audit:payment_recorded".to_owned()],
+                },
+            ],
+        }),
+    };
+    obj.normalize();
+    obj.refresh_rev_hash().unwrap();
+    obj.validate().unwrap();
+
+    let serialized = toml::to_string_pretty(&obj).expect("TOML serialize without ValueAfterTable");
+    let parsed: DomainObject = toml::from_str(&serialized).expect("TOML parse");
+    assert_eq!(obj, parsed);
+    assert_eq!(parsed.lifecycle.as_ref().unwrap().transitions.len(), 2);
 }
 
 #[test]

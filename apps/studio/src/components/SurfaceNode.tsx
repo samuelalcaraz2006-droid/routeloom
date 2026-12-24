@@ -71,6 +71,9 @@ function fidelityTone(surface: Surface): Tone {
   if (surface.status === "ghost") {
     return "neutral";
   }
+  if (surface.status === "sandbox") {
+    return "info";
+  }
   switch (surface.fidelity) {
     case "live_mockup":
       return "success";
@@ -167,13 +170,20 @@ export function SurfaceNode({ data, selected }: NodeProps) {
           <span className="truncate text-sm font-semibold" style={{ color: "var(--text-high)" }}>
             {surface.title}
           </span>
-          {highlighted && (
-            <span
-              className="h-2.5 w-2.5 shrink-0 rounded-full"
-              style={{ backgroundColor: "var(--warning-dot)" }}
-              aria-label="À réconcilier"
-            />
-          )}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {surface.status === "sandbox" && (
+              <Chip tone="info" className="px-1.5 py-0 text-[10px]">
+                Sandbox
+              </Chip>
+            )}
+            {highlighted && (
+              <span
+                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                style={{ backgroundColor: "var(--warning-dot)" }}
+                aria-label="À réconcilier"
+              />
+            )}
+          </div>
         </div>
       ) : (
         <div className="flex flex-col gap-2.5">
@@ -185,7 +195,11 @@ export function SurfaceNode({ data, selected }: NodeProps) {
               {surface.title}
             </span>
             <Chip tone={fidelityTone(surface)} className="px-1.5 py-0 text-[10px]">
-              {surface.status === "ghost" ? "Fantôme" : surface.fidelity}
+              {surface.status === "ghost"
+                ? "Fantôme"
+                : surface.status === "sandbox"
+                  ? "Sandbox"
+                  : surface.fidelity}
             </Chip>
           </div>
 

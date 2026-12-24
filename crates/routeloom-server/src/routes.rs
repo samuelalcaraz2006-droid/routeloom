@@ -20,9 +20,9 @@ use routeloom_model::{
     ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
     RedesignParityReport, RevHash, RuleId, Scenario, ScenarioId, Surface, SurfaceId, SurfaceKind,
     SurfaceStatus, TechComfort, TrackerLink, TrackerProvider, TrackerTicketStatus, UsageFrequency,
-    WireframeSpec, SCHEMA_VERSION,
+    UserPreferences, WaveDigestItem, WireframeSpec, SCHEMA_VERSION,
 };
-use routeloom_ports::{DefaultTrackerExporter, TrackerPort};
+use routeloom_ports::{DefaultTrackerExporter, SqlScanOptions, TrackerPort};
 use routeloom_store::{load_snapshot_from_git_ref, ProposalOrigin};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -992,8 +992,14 @@ pub struct DiffQuery {
 pub async fn get_audit(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<AuditReport>, ServerError> {
+    let migration_lints = routeloom_scanner_sql::lint_sql_migrations(
+        state.store.repo_root(),
+        &SqlScanOptions::default(),
+    );
     let guard = read_graph(&state)?;
-    Ok(Json(guard.build_audit_report()))
+    Ok(Json(
+        guard.build_audit_report_with_migrations(migration_lints),
+    ))
 }
 
 pub async fn get_diff(
@@ -1064,6 +1070,93 @@ pub async fn get_readiness(
 ) -> Result<Json<Vec<FeatureReadinessSummary>>, ServerError> {
     let guard = read_graph(&state)?;
     Ok(Json(guard.compute_feature_readiness()))
+}
+
+pub async fn get_preferences(State(state): State<Arc<AppState>>) -> Json<UserPreferences> {
+    Json(state.user_prefs.load())
+}
+
+pub async fn put_preferences(
+    State(state): State<Arc<AppState>>,
+    Json(prefs): Json<UserPreferences>,
+) -> Result<Json<UserPreferences>, ServerError> {
+    Ok(Json(state.user_prefs.save(&prefs)?))
+}
+
+pub async fn get_wave_digests(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<WaveDigestItem>>, ServerError> {
+    let guard = read_graph(&state)?;
+    let proposals: Vec<Proposal> = guard
+        .proposals()
+        .values()
+        .map(|entry| entry.proposal.clone())
+        .collect();
+    Ok(Json(guard.compute_wave_digests(&proposals)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PromoteZoneRequest {
+    pub zone: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PromoteZoneResponse {
+    pub zone: String,
+    pub promoted_count: usize,
+    pub surface_ids: Vec<SurfaceId>,
+}
+
+pub async fn post_promote_zone(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<PromoteZoneRequest>,
+) -> Result<Json<PromoteZoneResponse>, ServerError> {
+    let target_zone = req.zone.trim();
+    if target_zone.is_empty() {
+        return Err(ServerError::BadRequest("zone cannot be empty".to_owned()));
+    }
+
+    let mut to_promote: Vec<Surface> = {
+        let guard = read_graph(&state)?;
+        guard
+            .surfaces()
+            .values()
+            .filter(|s| {
+                if s.status != SurfaceStatus::Sandbox {
+                    return false;
+                }
+                let zone_key = s
+                    .zone
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|z| !z.is_empty())
+                    .unwrap_or(routeloom_graph::feature_contract::UNCLASSIFIED_ZONE);
+                zone_key == target_zone
+            })
+            .cloned()
+            .collect()
+    };
+
+    let now = Utc::now();
+    let mut surface_ids = Vec::with_capacity(to_promote.len());
+    for surface in &mut to_promote {
+        surface.status = SurfaceStatus::Existing;
+        surface.updated_at = now;
+        state.store.save_surface(surface)?;
+        surface_ids.push(surface.id.clone());
+    }
+
+    let promoted_count = surface_ids.len();
+    if promoted_count > 0 {
+        state.reload_graph()?;
+        state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    }
+
+    Ok(Json(PromoteZoneResponse {
+        zone: target_zone.to_owned(),
+        promoted_count,
+        surface_ids,
+    }))
 }
 
 pub async fn get_feature_contract(

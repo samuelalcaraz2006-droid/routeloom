@@ -3,9 +3,10 @@ import type { ApiEndpointSummary } from "./ApiEndpointSummary";
 import type { AuditActionItem } from "./AuditActionItem";
 import type { AuditAxisScore } from "./AuditAxisScore";
 import type { ContrastCheckResult } from "./ContrastCheckResult";
+import type { MigrationLintFinding } from "./MigrationLintFinding";
 import type { SurfaceId } from "./SurfaceId";
 
 /**
  * Comprehensive multi-axis `SaaS` readiness and audit report.
  */
-export type AuditReport = { project_name: string, generated_at: string, global_score: number, axes: Array<AuditAxisScore>, action_items: Array<AuditActionItem>, contrast_checks: Array<ContrastCheckResult>, api_endpoints: Array<ApiEndpointSummary>, e2e_covered_surfaces: number, e2e_target_surfaces: number, untested_surface_ids: Array<SurfaceId>, markdown_brief: string, };
+export type AuditReport = { project_name: string, generated_at: string, global_score: number, axes: Array<AuditAxisScore>, action_items: Array<AuditActionItem>, contrast_checks: Array<ContrastCheckResult>, api_endpoints: Array<ApiEndpointSummary>, e2e_covered_surfaces: number, e2e_target_surfaces: number, untested_surface_ids: Array<SurfaceId>, migration_lints: Array<MigrationLintFinding>, markdown_brief: string, };

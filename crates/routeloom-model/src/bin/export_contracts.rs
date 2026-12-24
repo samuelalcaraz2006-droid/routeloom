@@ -7,7 +7,7 @@ use routeloom_model::{
     DaemonEvent, Decision, DesignContract, DiagnosticReport, DomainObject, EntityStatusSummary,
     FeatureImplementationContract, FeatureReadinessSummary, FocusedContextPack, GraphDiffReport,
     MacroIndexPack, Manifest, PageIaBlueprint, PageImplementationContract, Persona, Proposal,
-    RedesignParityReport, Scenario, Surface, TrackerLinksFile,
+    RedesignParityReport, Scenario, Surface, TrackerLinksFile, UserPreferences, WaveDigestItem,
 };
 use ts_rs::TS;
 
@@ -74,6 +74,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     FeatureImplementationContract::export_all_to(&ts_dir)?;
     AuditReport::export_all_to(&ts_dir)?;
     GraphDiffReport::export_all_to(&ts_dir)?;
+    UserPreferences::export_all_to(&ts_dir)?;
+    WaveDigestItem::export_all_to(&ts_dir)?;
 
     // Emit a deterministic barrel file re-exporting all generated types.
     let mut stems = Vec::new();

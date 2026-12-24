@@ -333,6 +333,7 @@ fn upsert_domain_objects(
                     .map_or_default(|eps| eps.audits.iter().cloned().collect()),
                 rls_matrix: BTreeMap::new(),
                 validated_refs: BTreeMap::new(),
+                lifecycle: None,
             };
             hydrate_rls_for_all_personas(&mut obj, &existing.personas);
             store.save_object(&mut obj)?;

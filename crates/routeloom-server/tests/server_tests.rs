@@ -808,6 +808,7 @@ fn make_object(
         endpoint_audits: Vec::new(),
         rls_matrix,
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     obj.refresh_rev_hash().expect("refresh");
     obj
@@ -2106,4 +2107,148 @@ async fn readiness_feature_contract_and_canvas_notes_roundtrip() {
 
     let (_, _, graph) = send(&router, authed_req(Method::GET, "/api/graph", None)).await;
     assert_eq!(graph["layout"]["notes"][0]["text"], "Check empty state");
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn v05_preferences_wave_digests_zone_promote_sandbox_and_audit_lints() {
+    let (dir, state, router) = setup_repo();
+
+    // 1. GET/PUT /api/preferences persists off-repo without writing to .routeloom/.
+    let (status, _, initial_prefs) =
+        send(&router, authed_req(Method::GET, "/api/preferences", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(initial_prefs["guidance_profile"], "standard");
+
+    let (status, _, updated_prefs) = send(
+        &router,
+        authed_req(
+            Method::PUT,
+            "/api/preferences",
+            Some(json!({ "guidance_profile": "guided" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated_prefs["guidance_profile"], "guided");
+    assert!(!dir.path().join(".routeloom/preferences.json").exists());
+
+    // 2. Seed a Sandbox zone + an Existing surface + an object with an invalid lifecycle transition.
+    let mut sandbox_surf = make_surface(
+        "surf_01j9srf0000000000000000501",
+        "Sandbox Experiment",
+        None,
+    );
+    sandbox_surf.zone = Some("sandbox/lab".to_owned());
+    sandbox_surf.status = SurfaceStatus::Sandbox;
+    let mut active_surf = make_surface("surf_01j9srf0000000000000000502", "Active Billing", None);
+    active_surf.zone = Some("billing".to_owned());
+    active_surf.status = SurfaceStatus::Existing;
+    let mut bad_obj = make_object("obj_01j90bj0000000000000000501", "Invoice", BTreeMap::new());
+    bad_obj.table_name = Some("invoices".to_owned());
+    bad_obj.lifecycle = Some(routeloom_model::ObjectLifecycle {
+        initial_state: "draft".to_owned(),
+        states: vec!["draft".to_owned(), "paid".to_owned()],
+        terminal_states: vec!["paid".to_owned()],
+        transitions: vec![routeloom_model::LifecycleTransition {
+            from: "draft".to_owned(),
+            to: "ghost_state".to_owned(),
+            trigger: "Jump".to_owned(),
+            allowed_roles: Vec::new(),
+            rule_codes: Vec::new(),
+            side_effects: Vec::new(),
+        }],
+    });
+    active_surf.object_refs.push(bad_obj.id.clone());
+
+    state
+        .store
+        .save_surface(&mut sandbox_surf)
+        .expect("save sandbox");
+    state
+        .store
+        .save_surface(&mut active_surf)
+        .expect("save active");
+    state.store.save_object(&mut bad_obj).expect("save object");
+    state.reload_graph().expect("reload");
+
+    // 3. Sandbox surface produces zero Warning/Error diagnostics; invalid lifecycle is flagged.
+    let (status, _, check) = send(&router, authed_req(Method::GET, "/api/check", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let items = check["items"].as_array().expect("items");
+    assert!(
+        items
+            .iter()
+            .filter(|i| i["entity_id"] == sandbox_surf.id.as_str())
+            .all(|i| i["severity"] == "info"),
+        "expected only info diagnostics for sandbox surface, got: {items:?}"
+    );
+    assert!(items
+        .iter()
+        .any(|i| i["code"] == "lifecycle_invalid_transition"));
+
+    // 4. GET /api/wave-digests returns risk-ranked zones including sandbox flag.
+    let (status, _, digests) =
+        send(&router, authed_req(Method::GET, "/api/wave-digests", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let digests_arr = digests.as_array().expect("digests array");
+    let lab = digests_arr
+        .iter()
+        .find(|d| d["zone"] == "sandbox/lab")
+        .expect("sandbox/lab digest");
+    assert_eq!(lab["sandbox_count"], 1);
+    assert_eq!(lab["risk_tier"], "sandbox");
+
+    // 5. POST /api/zones/promote validates empty zone and promotes sandbox surfaces to existing.
+    let (status, _, _) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/zones/promote",
+            Some(json!({ "zone": "  " })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _, promoted) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/zones/promote",
+            Some(json!({ "zone": "sandbox/lab" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(promoted["promoted_count"], 1);
+    assert_eq!(promoted["surface_ids"][0], sandbox_surf.id.as_str());
+
+    let (_, _, surfaces_after) =
+        send(&router, authed_req(Method::GET, "/api/surfaces", None)).await;
+    let promoted_surf = surfaces_after
+        .as_array()
+        .expect("surfaces")
+        .iter()
+        .find(|s| s["surface"]["id"] == sandbox_surf.id.as_str())
+        .expect("promoted surface");
+    assert_eq!(promoted_surf["surface"]["status"], "existing");
+
+    // 6. GET /api/audit runs SQL Expand/Contract migration linter and cross-references impacted surfaces.
+    let mig_dir = dir.path().join("supabase/migrations");
+    std::fs::create_dir_all(&mig_dir).expect("mkdir migrations");
+    std::fs::write(
+        mig_dir.join("0001_drop.sql"),
+        "ALTER TABLE public.invoices DROP COLUMN legacy_code;\n",
+    )
+    .expect("write migration");
+
+    let (status, _, audit) = send(&router, authed_req(Method::GET, "/api/audit", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let lints = audit["migration_lints"]
+        .as_array()
+        .expect("migration_lints array");
+    assert_eq!(lints.len(), 1);
+    assert_eq!(lints[0]["kind"], "drop_column");
+    assert_eq!(lints[0]["impacted_surface_ids"][0], active_surf.id.as_str());
 }

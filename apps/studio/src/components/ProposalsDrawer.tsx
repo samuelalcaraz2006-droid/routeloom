@@ -1,9 +1,18 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Check, CheckCheck, Eye, GitPullRequestArrow, Info, X } from "lucide-react";
 import { archetypeLabel } from "../data/wireframeCatalog";
 import type { ProposalPatch, Surface } from "../generated";
+import type { ProposalListItem } from "../api/client";
 import { useStudioStore } from "../store/useStudioStore";
-import { Button, Chip, InfoNote, Kbd } from "./ui";
+import { Button, Chip, InfoNote, Kbd, SocraticGuardDialog } from "./ui";
+
+function isSensitiveProposal(prop: ProposalListItem): boolean {
+  return (
+    prop.lens === "security" ||
+    prop.kind === "persona_draft" ||
+    prop.patch.op === "create_persona"
+  );
+}
 
 function ProposalPatchPreview({
   patch,
@@ -180,6 +189,7 @@ export function ProposalsDrawer() {
   const proposalsOpen = useStudioStore((s) => s.proposalsOpen);
   const proposals = useStudioStore((s) => s.proposals);
   const surfaces = useStudioStore((s) => s.surfaces);
+  const guidanceProfile = useStudioStore((s) => s.guidanceProfile);
   const setProposalsOpen = useStudioStore((s) => s.setProposalsOpen);
   const acceptProposal = useStudioStore((s) => s.acceptProposal);
   const acceptAllPersonaDrafts = useStudioStore((s) => s.acceptAllPersonaDrafts);
@@ -192,10 +202,22 @@ export function ProposalsDrawer() {
   const pendingPersonaDrafts = pending.filter((p) => p.kind === "persona_draft");
   const [focusedIndex, setFocusedIndex] = useState(0);
   const [acceptingAll, setAcceptingAll] = useState(false);
+  const [pendingReject, setPendingReject] = useState<ProposalListItem | null>(null);
   const active = pending[focusedIndex] ?? pending[0] ?? null;
 
+  const requestReject = useCallback(
+    (prop: ProposalListItem) => {
+      if (isSensitiveProposal(prop) && guidanceProfile !== "expert") {
+        setPendingReject(prop);
+        return;
+      }
+      void rejectProposal(prop.id);
+    },
+    [guidanceProfile, rejectProposal],
+  );
+
   useEffect(() => {
-    if (!proposalsOpen || !active) {
+    if (!proposalsOpen || !active || pendingReject !== null) {
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
@@ -218,7 +240,7 @@ export function ProposalsDrawer() {
         void acceptProposal(active.id);
       } else if (key === "r") {
         e.preventDefault();
-        void rejectProposal(active.id);
+        requestReject(active);
       } else if (key === "e") {
         e.preventDefault();
         const refId = active.target_ref.surface_id ?? active.target_ref.decision_id;
@@ -230,7 +252,15 @@ export function ProposalsDrawer() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [proposalsOpen, active, acceptProposal, rejectProposal, selectEntity, setActiveTab]);
+  }, [
+    proposalsOpen,
+    active,
+    pendingReject,
+    acceptProposal,
+    requestReject,
+    selectEntity,
+    setActiveTab,
+  ]);
 
   if (!proposalsOpen) {
     return null;
@@ -361,7 +391,7 @@ export function ProposalsDrawer() {
                   <Button
                     variant="ghost"
                     size="xs"
-                    onClick={() => void rejectProposal(prop.id)}
+                    onClick={() => requestReject(prop)}
                   >
                     <span>Rejeter (R)</span>
                   </Button>
@@ -381,6 +411,39 @@ export function ProposalsDrawer() {
           })
         )}
       </div>
+
+      <SocraticGuardDialog
+        open={pendingReject !== null}
+        title={
+          pendingReject?.lens === "security"
+            ? "Rejeter une proposition de sécurité ?"
+            : "Rejeter ce persona détecté ?"
+        }
+        question={
+          pendingReject?.lens === "security"
+            ? "Si vous rejetez cette proposition de sécurité, quelle protection garantit qu'un utilisateur non autorisé ne pourra pas accéder à cette donnée ou route ?"
+            : "En rejetant ce persona, comment vérifierez-vous que ses droits d'accès et ses états « accès refusé » restent couverts sur les écrans concernés ?"
+        }
+        consequence={
+          pendingReject ? `Proposition concernée : « ${pendingReject.title} ».` : undefined
+        }
+        confirmLabel="Rejeter quand même"
+        cancelLabel="Conserver"
+        confirmVariant="warning"
+        bypassKey={
+          pendingReject?.lens === "security"
+            ? "reject-security-proposal"
+            : "reject-persona-proposal"
+        }
+        onConfirm={() => {
+          const target = pendingReject;
+          setPendingReject(null);
+          if (target) {
+            void rejectProposal(target.id);
+          }
+        }}
+        onCancel={() => setPendingReject(null)}
+      />
     </aside>
   );
 }

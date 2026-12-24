@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Check,
   Copy,
+  DatabaseZap,
   GitCompareArrows,
   RefreshCw,
   ShieldAlert,
@@ -13,7 +14,7 @@ import {
 import { api } from "../api/client";
 import type { AuditActionItem, GraphDiffReport } from "../generated";
 import { useStudioStore, type ActiveTab } from "../store/useStudioStore";
-import { Button, Chip, InfoNote, type Tone } from "./ui";
+import { Button, Chip, InfoNote, PedagogyTip, type Tone } from "./ui";
 
 function scoreTone(score: number): Tone {
   if (score >= 80) return "success";
@@ -338,8 +339,8 @@ export function AuditView() {
         )}
       </section>
 
-      <section className="at-card rounded-[16px] p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+      <section className="at-card space-y-3 rounded-[16px] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <ShieldAlert className="h-4 w-4" style={{ color: "var(--text-med)" }} aria-hidden="true" />
             <h2 className="font-display text-sm font-semibold">
@@ -359,6 +360,8 @@ export function AuditView() {
             <span>À risque uniquement ({riskyApiCount})</span>
           </Button>
         </div>
+
+        <PedagogyTip topic="api_auth" />
 
         {filteredEndpoints.length === 0 ? (
           <p className="text-xs" style={{ color: "var(--text-med)" }}>
@@ -421,6 +424,120 @@ export function AuditView() {
               </tbody>
             </table>
           </div>
+        )}
+      </section>
+
+      <section className="at-card space-y-3 rounded-[16px] p-4" aria-label="Migrations SQL — Linter Expand/Contract">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <DatabaseZap className="h-4 w-4" style={{ color: "var(--text-med)" }} aria-hidden="true" />
+            <h2 className="font-display text-sm font-semibold">
+              Migrations SQL — Linter Expand/Contract
+            </h2>
+            <Chip
+              tone={
+                (auditReport.migration_lints?.length ?? 0) > 0
+                  ? auditReport.migration_lints.some((l) => l.severity === "error")
+                    ? "danger"
+                    : "warning"
+                  : "success"
+              }
+              mono
+              className="tabular-nums px-1.5 py-0 text-[10px]"
+            >
+              {auditReport.migration_lints?.length ?? 0}
+            </Chip>
+          </div>
+        </div>
+
+        <PedagogyTip topic="destructive_sql" />
+
+        {!auditReport.migration_lints || auditReport.migration_lints.length === 0 ? (
+          <InfoNote
+            tone="success"
+            icon={<ShieldCheck className="h-4 w-4" />}
+            title="Aucune migration SQL destructive détectée"
+          />
+        ) : (
+          <ul className="space-y-2.5">
+            {auditReport.migration_lints.map((lint, idx) => (
+              <li
+                key={`${lint.file}:${lint.line}:${lint.kind}:${idx}`}
+                className="space-y-2 rounded-[12px] border p-3.5 text-xs"
+                style={{
+                  backgroundColor: "var(--surface-s1)",
+                  borderColor: "var(--outline-low)",
+                }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Chip tone={severityTone(lint.severity)} dot className="px-1.5 py-0 text-[10px]">
+                      {lint.severity}
+                    </Chip>
+                    <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+                      {lint.kind}
+                    </Chip>
+                    {(lint.table_name || lint.column_name) && (
+                      <code
+                        className="font-mono-code rounded-[5px] border px-1.5 py-0 text-[11px] font-semibold"
+                        style={{
+                          backgroundColor: "var(--surface-s0)",
+                          borderColor: "var(--outline-low)",
+                        }}
+                      >
+                        {[lint.table_name, lint.column_name].filter(Boolean).join(".")}
+                      </code>
+                    )}
+                  </div>
+                  <code className="font-mono-code text-[10px]" style={{ color: "var(--text-low)" }}>
+                    {lint.file}:{lint.line}
+                  </code>
+                </div>
+
+                <p style={{ color: "var(--text-high)" }}>{lint.message}</p>
+
+                {lint.expand_contract_hint && (
+                  <p
+                    className="rounded-[8px] border px-2.5 py-1.5 text-[11px]"
+                    style={{
+                      backgroundColor: "var(--surface-s0)",
+                      borderColor: "var(--outline-low)",
+                      color: "var(--text-med)",
+                    }}
+                  >
+                    <strong style={{ color: "var(--text-high)" }}>Expand/Contract :</strong>{" "}
+                    {lint.expand_contract_hint}
+                  </p>
+                )}
+
+                {lint.impacted_surface_ids.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="text-[10px] font-medium" style={{ color: "var(--text-low)" }}>
+                      Surfaces impactées :
+                    </span>
+                    {lint.impacted_surface_ids.map((sid) => {
+                      const surf = surfaceById.get(sid);
+                      return (
+                        <button
+                          key={sid}
+                          type="button"
+                          onClick={() => {
+                            selectEntity(sid, true);
+                            setActiveTab("canvas");
+                          }}
+                          className="cursor-pointer rounded-[7px] transition-opacity hover:opacity-80"
+                        >
+                          <Chip tone="brand" mono className="px-1.5 py-0 text-[10px]">
+                            {surf?.code_binding?.route_pattern ?? surf?.title ?? sid}
+                          </Chip>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
         )}
       </section>
 

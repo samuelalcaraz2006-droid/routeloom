@@ -1,12 +1,26 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, ClipboardCopy, LayoutGrid, Link2, Plus, Save, Trash2, X } from "lucide-react";
 import { ARCHETYPE_OPTIONS, FIDELITY_OPTIONS } from "../data/wireframeCatalog";
-import type { EdgeKind, Fidelity, StateCoverage, SurfaceArchetype, SurfaceStateKey } from "../generated";
+import type {
+  EdgeKind,
+  Fidelity,
+  StateCoverage,
+  SurfaceArchetype,
+  SurfaceStateKey,
+  SurfaceStatus,
+} from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
 import { SURFACE_STATES } from "./SurfaceNode";
-import { Button, Chip, InfoNote } from "./ui";
+import { Button, Chip, InfoNote, PedagogyTip, SocraticGuardDialog } from "./ui";
 
 const COVERAGE_OPTIONS: StateCoverage[] = ["missing", "draft", "covered", "na"];
+
+const STATUS_OPTIONS: Array<{ value: SurfaceStatus; label: string }> = [
+  { value: "ghost", label: "Fantôme (ghost)" },
+  { value: "sandbox", label: "Sandbox (0 blocage CI)" },
+  { value: "existing", label: "Active (existing)" },
+  { value: "deprecated", label: "Dépréciée (deprecated)" },
+];
 
 function coverageDotColor(coverage: StateCoverage): string {
   switch (coverage) {
@@ -65,6 +79,7 @@ export function InspectorDrawer() {
   const openRule = useStudioStore((s) => s.openRule);
   const openObject = useStudioStore((s) => s.openObject);
   const copyContextPack = useStudioStore((s) => s.copyContextPack);
+  const guidanceProfile = useStudioStore((s) => s.guidanceProfile);
 
   const [selectedDecisionId, setSelectedDecisionId] = useState("");
   const [showInheritedObjects, setShowInheritedObjects] = useState(false);
@@ -79,6 +94,7 @@ export function InspectorDrawer() {
   const [newEdgeTrigger, setNewEdgeTrigger] = useState("");
   const [newEdgeKind, setNewEdgeKind] = useState<EdgeKind>("navigation");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [guardDeleteOpen, setGuardDeleteOpen] = useState(false);
 
   useEffect(() => {
     setDraftTitle(surface?.title ?? "");
@@ -87,6 +103,7 @@ export function InspectorDrawer() {
     setNewEdgeTarget("");
     setNewEdgeTrigger("");
     setConfirmDelete(false);
+    setGuardDeleteOpen(false);
   }, [surface?.id, surface?.title, surface?.summary, surface?.zone]);
 
   const availableZones = useMemo(() => {
@@ -431,6 +448,36 @@ export function InspectorDrawer() {
                   <InlineCodeText text={surface.summary} />
                 </p>
               )}
+            </div>
+
+            <div className="space-y-2">
+              <div>
+                <label
+                  htmlFor="inspector-status"
+                  className="block text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--text-low)" }}
+                >
+                  Statut
+                </label>
+                <select
+                  id="inspector-status"
+                  value={surface.status}
+                  onChange={(e) =>
+                    void updateSurface({
+                      ...surface,
+                      status: e.target.value as SurfaceStatus,
+                    })
+                  }
+                  className="at-input mt-1.5 w-full px-2 py-1.5 text-xs"
+                >
+                  {STATUS_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <PedagogyTip topic="sandbox" />
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
@@ -980,12 +1027,35 @@ export function InspectorDrawer() {
                   variant="ghost"
                   size="xs"
                   className="w-full"
-                  onClick={() => setConfirmDelete(true)}
+                  onClick={() => {
+                    if (guidanceProfile === "guided") {
+                      setGuardDeleteOpen(true);
+                    } else {
+                      setConfirmDelete(true);
+                    }
+                  }}
                 >
                   <Trash2 className="h-3 w-3" aria-hidden="true" />
                   <span>Supprimer cette Surface</span>
                 </Button>
               )}
+              <SocraticGuardDialog
+                open={guardDeleteOpen}
+                title={`Supprimer « ${surface.title} » ?`}
+                question="Avez-vous vérifié qu'aucun parcours utilisateur, règle métier ou transition active ne dépend encore de cet écran ?"
+                consequence={
+                  surface.edges.length > 0 || linkedRules.length > 0 || linkedDecisions.length > 0
+                    ? `${surface.edges.length} transition(s), ${linkedRules.length} règle(s) et ${linkedDecisions.length} décision(s) rattachée(s) pourraient devenir orphelines.`
+                    : "Cette surface sera retirée du graphe produit et ses liaisons seront perdues."
+                }
+                confirmLabel="Supprimer définitivement"
+                bypassKey="delete-surface"
+                onConfirm={() => {
+                  setGuardDeleteOpen(false);
+                  void deleteSurface(surface.id);
+                }}
+                onCancel={() => setGuardDeleteOpen(false)}
+              />
             </div>
           </>
         )}

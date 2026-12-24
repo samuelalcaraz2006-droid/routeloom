@@ -36,7 +36,10 @@ pub use manifest::{
     NextjsScannerConfig, ProjectMeta, ScannersConfig, SecurityConfig, SqlScannerConfig,
     TrackersConfig,
 };
-pub use object::{ApiEndpointAudit, DomainObject, ObjectField, RlsPermissions, SqlPolicySummary};
+pub use object::{
+    ApiEndpointAudit, DomainObject, LifecycleTransition, ObjectField, ObjectLifecycle,
+    RlsPermissions, SqlPolicySummary,
+};
 pub use persona::{ErrorCost, Persona, PersonaAccessLevel, TechComfort, UsageFrequency};
 pub use proposal::{
     Proposal, ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
@@ -46,10 +49,11 @@ pub use protocol::{
     CompiledBundle, ContextItem, ContextPriority, ContrastCheckResult, DaemonEvent, DiagnosticCode,
     DiagnosticItem, DiagnosticReport, DiagnosticSeverity, EntityStatusSummary,
     FeatureImplementationContract, FeatureReadinessSummary, FocusedContextPack, GeneratedTicket,
-    GraphDiffReport, ImpactedNode, MacroDecisionEntry, MacroIndexPack, MacroObjectEntry,
-    MacroPersonaEntry, MacroRuleEntry, MacroScenarioEntry, MacroSurfaceEntry, PageCognitiveBudget,
-    PageGrillQuestion, PageIaBlueprint, PageImplementationContract, PageObjectRanking,
-    PageObjectRole, PagePersonaPreview, RedesignParityReport,
+    GraphDiffReport, GuidanceProfile, ImpactedNode, MacroDecisionEntry, MacroIndexPack,
+    MacroObjectEntry, MacroPersonaEntry, MacroRuleEntry, MacroScenarioEntry, MacroSurfaceEntry,
+    MigrationLintFinding, PageCognitiveBudget, PageGrillQuestion, PageIaBlueprint,
+    PageImplementationContract, PageObjectRanking, PageObjectRole, PagePersonaPreview,
+    RedesignParityReport, UserPreferences, WaveDigestItem,
 };
 pub use rule::{BusinessRule, RuleSeverity};
 pub use scenario::{Scenario, ScenarioStep};
@@ -100,5 +104,7 @@ pub fn all_json_schemas() -> BTreeMap<&'static str, RootSchema> {
         ),
         ("audit-report", schema_for!(AuditReport)),
         ("graph-diff-report", schema_for!(GraphDiffReport)),
+        ("user-preferences", schema_for!(UserPreferences)),
+        ("wave-digest-item", schema_for!(WaveDigestItem)),
     ])
 }

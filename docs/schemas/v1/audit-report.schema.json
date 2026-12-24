@@ -63,6 +63,13 @@
     "markdown_brief": {
       "type": "string"
     },
+    "migration_lints": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/MigrationLintFinding"
+      }
+    },
     "project_name": {
       "type": "string"
     },
@@ -247,6 +254,59 @@
     "EntityId": {
       "description": "Generic immutable identifier accepting any RouteLoom entity prefix.",
       "type": "string"
+    },
+    "MigrationLintFinding": {
+      "description": "Static Expand/Contract lint finding emitted from SQL migration files.",
+      "type": "object",
+      "required": [
+        "expand_contract_hint",
+        "file",
+        "kind",
+        "line",
+        "message",
+        "severity"
+      ],
+      "properties": {
+        "column_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expand_contract_hint": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "impacted_surface_ids": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SurfaceId"
+          }
+        },
+        "kind": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "message": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/definitions/DiagnosticSeverity"
+        },
+        "table_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "ObjectId": {
       "description": "Immutable identifier for a `DomainObject` (`obj_<ulid>`).",

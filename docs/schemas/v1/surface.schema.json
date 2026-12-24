@@ -404,6 +404,7 @@
       "type": "string",
       "enum": [
         "ghost",
+        "sandbox",
         "existing",
         "deprecated"
       ]
