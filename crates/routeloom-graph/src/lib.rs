@@ -3,6 +3,7 @@
 
 pub mod audit;
 pub mod compiler;
+pub mod compliance;
 pub mod contrast;
 pub mod diff;
 pub mod error;
@@ -17,6 +18,9 @@ pub mod ratchet;
 pub mod slice;
 
 pub use compiler::CompileOptions;
+pub use compliance::{
+    classify_pii_field, deterministic_signal_id, ComplianceReport, PiiFieldFinding,
+};
 pub use contrast::{compute_design_contrasts, contrast_ratio, parse_css_color, Rgb};
 pub use diff::compute_graph_diff;
 pub use error::GraphError;

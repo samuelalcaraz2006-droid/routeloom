@@ -1,0 +1,35 @@
+# Optional self-hosted ephemeral coordination hub for RouteLoom.
+# Stores ZERO source code and writes nothing to disk (purely in-memory metadata).
+# Publish strictly to host loopback; front with your own TLS/auth proxy if you
+# intentionally expose it to a private team network.
+
+services:
+  routeloom-hub:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.hub
+    image: routeloom-hub:local
+    container_name: routeloom-hub
+    # Non-root UID/GID matching deploy/Dockerfile.hub.
+    user: "10001:10001"
+    # Bind strictly to host loopback (do not expose publicly without TLS + auth).
+    ports:
+      - "127.0.0.1:4780:4780"
+    environment:
+      # Container listens on all container-net interfaces so Docker port-forwarding works;
+      # the host port mapping above keeps exposure strictly on 127.0.0.1.
+      ROUTELOOM_HUB_BIND: "0.0.0.0:4780"
+    # Read-only root filesystem: routeloom-hub is purely ephemeral in RAM and requires
+    # zero persistent volumes or writable directories.
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/routeloom-hub", "--healthcheck"]
+      interval: 15s
+      timeout: 3s
+      start_period: 5s
+      retries: 3

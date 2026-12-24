@@ -19,6 +19,7 @@ import {
   ArrowRight,
   Eye,
   EyeOff,
+  LayoutGrid,
   LayoutList,
   Play,
   Plus,
@@ -281,6 +282,7 @@ export function CanvasView() {
   const [selectedEdgeRef, setSelectedEdgeRef] = useState<SelectedEdgeRef | null>(null);
   const [jumpQuery, setJumpQuery] = useState("");
   const [jumpOpen, setJumpOpen] = useState(false);
+  const [zoneOverviewOpen, setZoneOverviewOpen] = useState(false);
   const [fitRequest, setFitRequest] = useState<FitRequest | null>(null);
   const [history, setHistory] = useState<{
     past: CanvasHistoryEntry[];
@@ -524,6 +526,33 @@ export function CanvasView() {
       if (a === UNCLASSIFIED_ZONE) return 1;
       if (b === UNCLASSIFIED_ZONE) return -1;
       return a.localeCompare(b, "fr");
+    });
+  }, [surfaces]);
+
+  const zoneSummaries = useMemo(() => {
+    const map = new Map<
+      string,
+      { zone: string; surfaceCount: number; sandboxCount: number; signalCount: number }
+    >();
+    for (const s of surfaces) {
+      const key = surfaceZoneKey(s.zone);
+      const existing = map.get(key) ?? {
+        zone: key,
+        surfaceCount: 0,
+        sandboxCount: 0,
+        signalCount: 0,
+      };
+      existing.surfaceCount += 1;
+      if (s.status === "sandbox") {
+        existing.sandboxCount += 1;
+      }
+      existing.signalCount += s.signals?.length ?? 0;
+      map.set(key, existing);
+    }
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.zone === UNCLASSIFIED_ZONE) return 1;
+      if (b.zone === UNCLASSIFIED_ZONE) return -1;
+      return a.zone.localeCompare(b.zone, "fr");
     });
   }, [surfaces]);
 
@@ -1075,6 +1104,8 @@ export function CanvasView() {
         unauthorized: "missing",
       },
       edges: [],
+      signals: [],
+      dom_probe_findings: [],
       validated_refs: {},
       created_at: now,
       updated_at: now,
@@ -1152,6 +1183,27 @@ export function CanvasView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <span
+            title="Mode local-first actif — compatible avec routeloom-hub optionnel (leases sémantiques, ordre de fusion et provenance sans stockage de code)."
+            className="inline-flex shrink-0 items-center"
+          >
+            <Chip tone="neutral" dot className="px-2 py-0.5 text-[10px]">
+              Hub: mode local-first
+            </Chip>
+          </span>
+
+          <Button
+            variant={zoneOverviewOpen ? "primary" : "secondary"}
+            size="xs"
+            aria-pressed={zoneOverviewOpen}
+            onClick={() => setZoneOverviewOpen((v) => !v)}
+            className="shrink-0"
+            title="Afficher un aperçu synthétique de toutes les zones (idéal pour 60–300+ surfaces)"
+          >
+            <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Vue Multi-Domaines (Zones)</span>
+          </Button>
+
           {/* Quick node jump */}
           <div className="relative">
             <Search
@@ -1301,6 +1353,125 @@ export function CanvasView() {
           </Button>
         </div>
       </div>
+
+      {zoneOverviewOpen && (
+        <section
+          aria-label="Vue Multi-Domaines (Zones)"
+          className="shrink-0 border-b px-3 py-2.5"
+          style={{
+            backgroundColor: "var(--surface-s0)",
+            borderColor: "var(--outline-med)",
+          }}
+        >
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <LayoutGrid
+                className="h-3.5 w-3.5"
+                style={{ color: "var(--brand-text)" }}
+                aria-hidden="true"
+              />
+              <span
+                className="text-xs font-semibold"
+                style={{ color: "var(--text-high)" }}
+              >
+                Vue Multi-Domaines (Zones)
+              </span>
+              <Chip tone="neutral" mono className="tabular-nums px-1.5 py-0 text-[10px]">
+                {zoneSummaries.length} zone{zoneSummaries.length > 1 ? "s" : ""} ·{" "}
+                {surfaces.length} surface{surfaces.length > 1 ? "s" : ""}
+              </Chip>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {effectiveZone !== "all" && (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => {
+                    setSelectedZone("all");
+                    requestFit("all");
+                  }}
+                >
+                  Afficher toutes les zones
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-label="Fermer la vue multi-domaines"
+                onClick={() => setZoneOverviewOpen(false)}
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
+
+          {zoneSummaries.length === 0 ? (
+            <p className="text-[11px]" style={{ color: "var(--text-med)" }}>
+              Aucune zone disponible.
+            </p>
+          ) : (
+            <div className="grid max-h-48 grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3 lg:grid-cols-5">
+              {zoneSummaries.map((item) => {
+                const active = effectiveZone === item.zone;
+                return (
+                  <button
+                    key={item.zone}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      setSelectedZone(item.zone);
+                      requestFit("all");
+                    }}
+                    className="flex cursor-pointer flex-col gap-1.5 rounded-[10px] border p-2.5 text-left transition-colors"
+                    style={{
+                      backgroundColor: active ? "var(--brand-tint)" : "var(--surface-s1)",
+                      borderColor: active ? "var(--brand-border)" : "var(--outline-low)",
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <code
+                        className="font-mono-code truncate text-[11px] font-semibold"
+                        style={{ color: active ? "var(--brand-text)" : "var(--text-high)" }}
+                      >
+                        {item.zone}
+                      </code>
+                      <Chip
+                        tone={active ? "brand" : "neutral"}
+                        mono
+                        className="tabular-nums shrink-0 px-1.5 py-0 text-[10px]"
+                      >
+                        {item.surfaceCount}
+                      </Chip>
+                    </div>
+                    <div
+                      className="tabular-nums flex flex-wrap items-center gap-1.5 text-[10px]"
+                      style={{ color: "var(--text-med)" }}
+                    >
+                      <span>
+                        {item.surfaceCount} surface{item.surfaceCount > 1 ? "s" : ""}
+                      </span>
+                      {item.sandboxCount > 0 ? (
+                        <Chip tone="info" className="px-1.5 py-0 text-[10px]">
+                          {item.sandboxCount} sandbox
+                        </Chip>
+                      ) : (
+                        <span style={{ color: "var(--text-low)" }}>0 sandbox</span>
+                      )}
+                      {item.signalCount > 0 ? (
+                        <Chip tone="warning" className="px-1.5 py-0 text-[10px]">
+                          {item.signalCount} signal{item.signalCount > 1 ? "s" : ""}
+                        </Chip>
+                      ) : (
+                        <span style={{ color: "var(--text-low)" }}>0 signal</span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       <div ref={canvasContainerRef} className="relative min-h-0 flex-1">
         <ReactFlow

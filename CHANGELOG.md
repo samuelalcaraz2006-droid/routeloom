@@ -8,6 +8,12 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce pr
 
 ### Added
 
+- **Phase 6 (cible `v0.4.0 opt-in`) — `routeloom-hub`, Signaux Production & Conformité PII/RGPD (`routeloom-hub`, `routeloom-graph`, `routeloom-server`, `routeloom-cli`, `apps/studio`, `deploy/`)** :
+  - Nouveau crate optionnel self-hosted **`routeloom-hub`** (éphémère, zéro code source, loopback `127.0.0.1:4780` par défaut, `#![forbid(unsafe_code)]`) : baux sémantiques `POST/GET/DELETE /hub/leases` avec détection de collisions `409 Conflict` et TTL, ordre de merge recommandé (`GET /hub/merge-order`), journal de provenance chaîné `blake3` (`GET /hub/provenance`), healthcheck (`GET /hub/health`), et manifests `deploy/Dockerfile.hub` + `deploy/docker-compose.hub.yml`.
+  - Classifieur statique **PII / RGPD** (`compliance.rs`, `GET /api/compliance`, `routeloom compliance export [--format json|md]`) avec comptage des champs sensibles non couverts par RLS, checklist multi-référentiels (`RGPD`, `SOC 2`, `ISO 27001`, `EAA`) et export Markdown Audit Trail.
+  - Ingestion opt-in de **signaux production/CI** (`POST /api/signals/ingest`, `routeloom signals import <file.json>`) rattachés aux `Surface` par ID déterministe, et exposition HTTP des **Loom Packs** (`GET /api/loom-packs`, `POST /api/loom-packs/apply`).
+  - Enrichissements Studio entreprise : vue **Multi-Domaines (Zones)** + indicateur **`Hub: mode local-first`** dans `CanvasView`, carte **Conformité PII / RGPD & Audit Trail** dans `AuditView`, sélecteur **Synchronisation Multi-Trackers (dry-run)** dans `SpecsExportView`, et section **Loom Packs** dans `CockpitView`.
+
 - **Phase 5 (cible `v0.3.0-alpha.N`) — Scanners Multi-Stack, Loom Packs, Sync Multi-Trackers & Packaging 1-Commande (`routeloom-scanner-nextjs`, `routeloom-scanner-multistack`, `routeloom-store`, `routeloom-ports`, `routeloom-server`, `routeloom-cli`, `packaging/`)** :
   - Détection statique Next.js avancée (`advanced.rs` : Server Actions `"use server"`, Parallel routes `@slot`, Intercepting routes `(.)`/`(..)`/`(...)`).
   - Nouveau crate pur Rust lecture seule **`routeloom-scanner-multistack`** (Vite/React Router, SvelteKit, Nuxt, Prisma, Drizzle, OpenAPI) exposé via `routeloom scan-multistack [--json]`.

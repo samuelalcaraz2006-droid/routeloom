@@ -7,11 +7,12 @@ use clap::{Parser, Subcommand, ValueEnum};
 use routeloom_graph::{DiagnosticScope, DEFAULT_FOCUSED_PACK_BUDGET};
 
 use crate::commands::{
-    format_check_sarif, run_audit, run_check, run_compile, run_dev, run_diff, run_diff_ratchet,
-    run_init, run_loom_pack_apply, run_loom_pack_list, run_mcp, run_pack_entity,
-    run_pack_feature_contract, run_pack_focused, run_pack_ingestion, run_pack_macro,
-    run_pack_page_contract, run_pack_page_ia, run_probe_import, run_proposal_stage, run_scan,
-    run_scan_multistack, run_slice, run_verify_contract, CliError, CompileFormat,
+    format_check_sarif, run_audit, run_check, run_compile, run_compliance_export, run_dev,
+    run_diff, run_diff_ratchet, run_init, run_loom_pack_apply, run_loom_pack_list, run_mcp,
+    run_pack_entity, run_pack_feature_contract, run_pack_focused, run_pack_ingestion,
+    run_pack_macro, run_pack_page_contract, run_pack_page_ia, run_probe_import, run_proposal_stage,
+    run_scan, run_scan_multistack, run_signals_import, run_slice, run_verify_contract, CliError,
+    CompileFormat,
 };
 
 #[derive(Debug, Parser)]
@@ -152,6 +153,46 @@ enum Commands {
     },
     /// Run the read-only multi-stack static scanner (Vite/RR, `SvelteKit`, Nuxt, Prisma, Drizzle, `OpenAPI`).
     ScanMultistack {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Export deterministic PII/RGPD compliance reports and immutable audit trails.
+    Compliance {
+        #[command(subcommand)]
+        command: ComplianceCommand,
+    },
+    /// Import opt-in production/CI signals onto matching surfaces.
+    Signals {
+        #[command(subcommand)]
+        command: SignalsCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ComplianceCommand {
+    /// Export the PII/RGPD compliance report as JSON or Git-friendly Markdown.
+    Export {
+        /// Output format (`json` or `md`).
+        #[arg(long, value_enum, default_value_t = ComplianceFormatArg::Md)]
+        format: ComplianceFormatArg,
+        /// Optional output file path (defaults to stdout).
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum ComplianceFormatArg {
+    Json,
+    Md,
+}
+
+#[derive(Debug, Subcommand)]
+enum SignalsCommand {
+    /// Import production/CI signals JSON into `.routeloom/surfaces/`.
+    Import {
+        /// Path to a JSON file shaped as `{ "source": "sentry|lcp|ci|analytics", "items": [...] }`.
+        file: PathBuf,
         #[arg(long)]
         json: bool,
     },
@@ -717,5 +758,43 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        Commands::Compliance { command } => match command {
+            ComplianceCommand::Export { format, out } => {
+                let report = run_compliance_export(&cli.root)?;
+                let rendered = match format {
+                    ComplianceFormatArg::Json => serde_json::to_string_pretty(&report)?,
+                    ComplianceFormatArg::Md => report.audit_trail_markdown,
+                };
+                if let Some(path) = out {
+                    if let Some(parent) = path.parent() {
+                        if !parent.as_os_str().is_empty() {
+                            std::fs::create_dir_all(parent)?;
+                        }
+                    }
+                    std::fs::write(&path, rendered)?;
+                    println!("Wrote compliance export to {}", path.display());
+                } else {
+                    print!("{rendered}");
+                    if format == ComplianceFormatArg::Json {
+                        println!();
+                    }
+                }
+                Ok(ExitCode::SUCCESS)
+            }
+        },
+        Commands::Signals { command } => match command {
+            SignalsCommand::Import { file, json } => {
+                let summary = run_signals_import(&cli.root, &file)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&summary)?);
+                } else {
+                    println!(
+                        "Ingested {} signal(s) across {} surface(s) ({} unmatched).",
+                        summary.signals_ingested, summary.updated_surfaces, summary.unmatched_count
+                    );
+                }
+                Ok(ExitCode::SUCCESS)
+            }
+        },
     }
 }

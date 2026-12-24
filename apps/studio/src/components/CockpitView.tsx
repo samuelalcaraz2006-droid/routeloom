@@ -1,21 +1,51 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
+  Check,
   CheckCheck,
   ClipboardCopy,
   GitCompareArrows,
   LayoutGrid,
   Map as MapIcon,
+  Package,
   Rocket,
   ScanSearch,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
+import { api, type LoomPackMeta } from "../api/client";
 import { useStudioStore } from "../store/useStudioStore";
 import { SURFACE_STATES } from "./SurfaceNode";
 import { Button, Chip, InfoNote, PedagogyTip, type Tone } from "./ui";
 
 const UNCLASSIFIED_ZONE = "non-classé";
+
+const FALLBACK_LOOM_PACKS: LoomPackMeta[] = [
+  {
+    id: "saas-b2b",
+    name: "SaaS B2B Starter",
+    description:
+      "Multi-tenant workspaces, RBAC roles, billing lifecycle, and tenant-isolation baselines.",
+  },
+  {
+    id: "ecommerce",
+    name: "E-Commerce Storefront",
+    description:
+      "Catalog, cart, checkout, order fulfillment, and refund guardrails.",
+  },
+  {
+    id: "design-agency",
+    name: "Design & Creative Agency",
+    description:
+      "Client portals, project briefs, versioned deliverables, and sign-off tracking.",
+  },
+  {
+    id: "rgpd",
+    name: "RGPD / GDPR Compliance",
+    description:
+      "Data minimization, consent records, DSAR export/erasure workflows, and retention controls.",
+  },
+];
 
 function riskTierTone(tier: string): Tone {
   switch (tier.toLowerCase()) {
@@ -59,6 +89,53 @@ export function CockpitView() {
   const setScanModalOpen = useStudioStore((s) => s.setScanModalOpen);
   const acceptAllPersonaDrafts = useStudioStore((s) => s.acceptAllPersonaDrafts);
   const updateSurface = useStudioStore((s) => s.updateSurface);
+  const refreshGraph = useStudioStore((s) => s.refreshGraph);
+  const setToast = useStudioStore((s) => s.setToast);
+
+  const [loomPacks, setLoomPacks] = useState<LoomPackMeta[]>(FALLBACK_LOOM_PACKS);
+  const [applyingPackId, setApplyingPackId] = useState<string | null>(null);
+  const [appliedPackIds, setAppliedPackIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .fetchLoomPacks()
+      .then((items) => {
+        if (active && Array.isArray(items) && items.length > 0) {
+          setLoomPacks(items);
+        }
+      })
+      .catch(() => {
+        // Keep curated fallback list when daemon is unavailable in unit tests.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleApplyPack(pack: LoomPackMeta) {
+    setApplyingPackId(pack.id);
+    try {
+      const result = await api.applyLoomPack(pack.id);
+      await refreshGraph();
+      setAppliedPackIds((prev) => ({ ...prev, [pack.id]: true }));
+      const totalCreated =
+        result.decisions_created +
+        result.rules_created +
+        result.personas_created +
+        result.objects_created +
+        result.surfaces_created;
+      setToast(
+        `Pack « ${pack.name} » appliqué (+${totalCreated} élément(s), ${result.skipped_existing} existant(s) conservé(s)).`,
+      );
+    } catch (err) {
+      setToast(
+        err instanceof Error ? err.message : `Impossible d'appliquer le pack « ${pack.id} ».`,
+      );
+    } finally {
+      setApplyingPackId((curr) => (curr === pack.id ? null : curr));
+    }
+  }
 
   const pendingPersonaDrafts = useMemo(
     () => proposals.filter((p) => p.state === "pending" && p.kind === "persona_draft"),
@@ -559,6 +636,71 @@ export function CockpitView() {
           </div>
         </section>
       )}
+
+      {/* Loom Packs */}
+      <section className="space-y-3" aria-label="Loom Packs (accélérateurs métier)">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Package className="h-3.5 w-3.5" style={{ color: "var(--text-med)" }} aria-hidden="true" />
+            <h2
+              className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+              style={{ color: "var(--text-low)" }}
+            >
+              Loom Packs (accélérateurs métier)
+            </h2>
+          </div>
+          <Chip tone="neutral" mono className="tabular-nums px-1.5 py-0 text-[10px]">
+            {loomPacks.length} packs
+          </Chip>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          {loomPacks.map((pack) => {
+            const isApplying = applyingPackId === pack.id;
+            const isApplied = Boolean(appliedPackIds[pack.id]);
+            return (
+              <div
+                key={pack.id}
+                className="at-card flex flex-col justify-between gap-2.5 rounded-[12px] p-3.5 text-xs"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold" style={{ color: "var(--text-high)" }}>
+                      {pack.name}
+                    </span>
+                    <Chip tone="neutral" mono className="shrink-0 px-1.5 py-0 text-[10px]">
+                      {pack.id}
+                    </Chip>
+                  </div>
+                  <p className="text-[11px] leading-snug" style={{ color: "var(--text-med)" }}>
+                    {pack.description}
+                  </p>
+                </div>
+                <div
+                  className="flex items-center justify-between gap-2 border-t pt-2"
+                  style={{ borderColor: "var(--outline-low)" }}
+                >
+                  <span className="font-mono-code text-[10px]" style={{ color: "var(--text-low)" }}>
+                    {typeof pack.surface_count === "number" && typeof pack.rule_count === "number"
+                      ? `${pack.surface_count} surf · ${pack.rule_count} règles`
+                      : "Idempotent"}
+                  </span>
+                  <Button
+                    variant={isApplied ? "secondary" : "primary"}
+                    size="xs"
+                    disabled={isApplying}
+                    aria-label={`Appliquer ${pack.id}`}
+                    onClick={() => void handleApplyPack(pack)}
+                  >
+                    {isApplied && <Check className="h-3 w-3" aria-hidden="true" />}
+                    <span>{isApplying ? "Application..." : "Appliquer"}</span>
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Wave Digests */}
       <section className="space-y-3" aria-label="Digests de Vague">

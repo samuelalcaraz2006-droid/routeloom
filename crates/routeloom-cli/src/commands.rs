@@ -12,7 +12,10 @@ use routeloom_ports::{
 };
 use routeloom_scanner_multistack::{scan_multistack, MultistackScanSummary};
 use routeloom_scanner_nextjs::NextjsScanner;
-use routeloom_server::{run_full_ingestion, IngestionApplySummary};
+use routeloom_server::{
+    ingest_signals_into_store, run_full_ingestion, IngestionApplySummary, SignalIngestRequest,
+    SignalIngestResponse,
+};
 use routeloom_store::{
     apply_loom_pack, list_loom_packs, CorruptFileError, LoomPackApplyResult, LoomPackMeta,
     RepoStore,
@@ -108,6 +111,20 @@ pub fn run_loom_pack_apply(root: &Path, pack_id: &str) -> Result<LoomPackApplyRe
 
 pub fn run_scan_multistack(root: &Path) -> Result<MultistackScanSummary, CliError> {
     Ok(scan_multistack(root)?)
+}
+
+pub fn run_compliance_export(root: &Path) -> Result<routeloom_graph::ComplianceReport, CliError> {
+    let store = RepoStore::new(root);
+    let graph = ProductGraph::from_snapshot(store.load_snapshot()?);
+    Ok(graph.build_compliance_report())
+}
+
+pub fn run_signals_import(root: &Path, file: &Path) -> Result<SignalIngestResponse, CliError> {
+    let raw = fs::read_to_string(file)?;
+    let req: SignalIngestRequest = serde_json::from_str(&raw)?;
+    let store = RepoStore::new(root);
+    let snapshot = store.load_snapshot()?;
+    Ok(ingest_signals_into_store(&store, &snapshot, &req)?)
 }
 
 pub fn run_init(
@@ -835,4 +852,125 @@ fn collect_probe_array(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use chrono::{TimeZone, Utc};
+    use routeloom_model::{
+        BindingConfidence, BindingOrigin, CodeBinding, DomainObject, Fidelity, ObjectField,
+        ObjectId, RelativePath, RevHash, Surface, SurfaceId, SurfaceKind, SurfaceStates,
+        SurfaceStatus,
+    };
+    use tempfile::TempDir;
+
+    use super::*;
+
+    fn ts() -> chrono::DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, 24, 12, 0, 0)
+            .single()
+            .expect("ts")
+    }
+
+    #[test]
+    fn compliance_export_and_signals_import_roundtrip() {
+        let dir = TempDir::new().expect("tempdir");
+        let store = RepoStore::new(dir.path());
+        store.init("cli-p6b", "CLI compliance test").expect("init");
+
+        let mut obj = DomainObject {
+            id: "obj_01j00000000000000000000099"
+                .parse::<ObjectId>()
+                .expect("obj id"),
+            name: "Account".to_owned(),
+            description: String::new(),
+            table_name: Some("accounts".to_owned()),
+            rls_enabled: Some(false),
+            created_at: ts(),
+            updated_at: ts(),
+            rev_hash: "00000000".parse::<RevHash>().expect("hash"),
+            endpoints: Vec::new(),
+            fields: vec![ObjectField {
+                name: "email".to_owned(),
+                field_type: "text".to_owned(),
+                required: true,
+                notes: String::new(),
+            }],
+            raw_policies: Vec::new(),
+            endpoint_audits: Vec::new(),
+            rls_matrix: BTreeMap::new(),
+            validated_refs: BTreeMap::new(),
+            lifecycle: None,
+        };
+        store.save_object(&mut obj).expect("save obj");
+
+        let surf_id = "surf_01j00000000000000000000099"
+            .parse::<SurfaceId>()
+            .expect("surf id");
+        let mut surface = Surface {
+            id: surf_id.clone(),
+            title: "Account Settings".to_owned(),
+            summary: String::new(),
+            kind: SurfaceKind::Page,
+            channel: None,
+            fidelity: Fidelity::LiveMockup,
+            status: SurfaceStatus::Existing,
+            archetype: None,
+            zone: Some("settings".to_owned()),
+            external_entry: false,
+            object_refs: vec![obj.id.clone()],
+            direct_object_refs: vec![obj.id.clone()],
+            replaces_surface_id: None,
+            code_binding: Some(CodeBinding {
+                route_pattern: "/settings/account".to_owned(),
+                entry_file: RelativePath::try_from("app/settings/account/page.tsx".to_owned())
+                    .expect("path"),
+                fingerprint: "fp1".to_owned(),
+                origin: BindingOrigin::Manual,
+                confidence: BindingConfidence::Exact,
+            }),
+            states: SurfaceStates::default(),
+            edges: Vec::new(),
+            signals: Vec::new(),
+            dom_probe_findings: Vec::new(),
+            wireframe: None,
+            validated_refs: BTreeMap::new(),
+            created_at: ts(),
+            updated_at: ts(),
+            rev_hash: "00000000".parse::<RevHash>().expect("hash"),
+        };
+        store.save_surface(&mut surface).expect("save surface");
+
+        let report = run_compliance_export(dir.path()).expect("compliance export");
+        assert_eq!(report.project_name, "cli-p6b");
+        assert_eq!(report.pii_without_rls_count, 1);
+        assert!(report.audit_trail_markdown.contains("`email`"));
+
+        let signal_file = dir.path().join("signals.json");
+        fs::write(
+            &signal_file,
+            serde_json::json!({
+                "source": "lcp",
+                "items": [{
+                    "route_pattern": "/settings/account",
+                    "severity": "warning",
+                    "summary": "LCP 3.8s on mobile",
+                    "count": 7
+                }]
+            })
+            .to_string(),
+        )
+        .expect("write signals");
+
+        let res = run_signals_import(dir.path(), &signal_file).expect("signals import");
+        assert_eq!(res.updated_surfaces, 1);
+        assert_eq!(res.unmatched_count, 0);
+        assert_eq!(res.signals_ingested, 1);
+
+        let snap = store.load_snapshot().expect("reload");
+        assert_eq!(snap.surfaces[&surf_id].signals.len(), 1);
+        assert_eq!(snap.surfaces[&surf_id].signals[0].source, "lcp");
+    }
 }

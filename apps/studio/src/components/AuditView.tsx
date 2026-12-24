@@ -11,10 +11,11 @@ import {
   Lock,
   Plus,
   RefreshCw,
+  Scale,
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
-import { api } from "../api/client";
+import { api, type ComplianceReport } from "../api/client";
 import type {
   AgentOpsMetrics,
   AuditActionItem,
@@ -77,6 +78,8 @@ export function AuditView() {
   const [runIterations, setRunIterations] = useState(1);
   const [runFailureReason, setRunFailureReason] = useState("");
   const [savingRun, setSavingRun] = useState(false);
+  const [compliance, setCompliance] = useState<ComplianceReport | null>(null);
+  const [copiedAuditTrail, setCopiedAuditTrail] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -85,6 +88,16 @@ export function AuditView() {
       .then((metrics) => {
         if (active) {
           setAgentOps(metrics);
+        }
+      })
+      .catch(() => {
+        // Optional endpoint when daemon is not running in unit tests.
+      });
+    void api
+      .fetchCompliance()
+      .then((report) => {
+        if (active) {
+          setCompliance(report);
         }
       })
       .catch(() => {
@@ -164,6 +177,16 @@ export function AuditView() {
     setCopiedBrief(true);
     setToast("Rapport d'audit Markdown copié.");
     window.setTimeout(() => setCopiedBrief(false), 1800);
+  }
+
+  async function handleCopyAuditTrail() {
+    if (!compliance?.audit_trail_markdown) return;
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(compliance.audit_trail_markdown);
+    }
+    setCopiedAuditTrail(true);
+    setToast("Audit Trail Markdown copié.");
+    window.setTimeout(() => setCopiedAuditTrail(false), 1800);
   }
 
   async function handleRescan() {
@@ -583,6 +606,210 @@ export function AuditView() {
           </form>
         </section>
       </div>
+
+      <section
+        aria-label="Conformité PII / RGPD & Audit Trail"
+        className="at-card space-y-3 rounded-[16px] p-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Scale className="h-4 w-4" style={{ color: "var(--text-med)" }} aria-hidden="true" />
+            <h2 className="font-display text-sm font-semibold">
+              Conformité PII / RGPD &amp; Audit Trail
+            </h2>
+            {compliance && (
+              <Chip
+                tone={compliance.pii_without_rls_count > 0 ? "danger" : "success"}
+                dot
+                className="px-1.5 py-0 text-[10px]"
+              >
+                {compliance.pii_without_rls_count > 0
+                  ? `${compliance.pii_without_rls_count} PII sans RLS`
+                  : "PII protégées RLS"}
+              </Chip>
+            )}
+          </div>
+          <Button
+            variant="secondary"
+            size="xs"
+            disabled={!compliance?.audit_trail_markdown}
+            onClick={() => void handleCopyAuditTrail()}
+          >
+            {copiedAuditTrail ? (
+              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{copiedAuditTrail ? "Copié !" : "Copier Audit Trail (MD)"}</span>
+          </Button>
+        </div>
+
+        {!compliance ? (
+          <p className="text-xs" style={{ color: "var(--text-med)" }}>
+            Analyse PII / RGPD indisponible hors-ligne. Connectez le daemon local pour consulter
+            les champs sensibles, la couverture RLS et exporter l&apos;Audit Trail Git-friendly.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div
+                className="rounded-[10px] border px-3 py-2"
+                style={{
+                  backgroundColor: "var(--surface-s1)",
+                  borderColor: "var(--outline-low)",
+                }}
+              >
+                <div className="text-[10px]" style={{ color: "var(--text-low)" }}>
+                  Champs PII détectés
+                </div>
+                <div
+                  className="font-display tabular-nums text-lg font-bold"
+                  style={{ color: "var(--text-high)" }}
+                >
+                  {compliance.pii_fields.length}
+                </div>
+              </div>
+              <div
+                className="rounded-[10px] border px-3 py-2"
+                style={{
+                  backgroundColor: "var(--surface-s1)",
+                  borderColor: "var(--outline-low)",
+                }}
+              >
+                <div className="text-[10px]" style={{ color: "var(--text-low)" }}>
+                  PII sans RLS
+                </div>
+                <div
+                  className="font-display tabular-nums text-lg font-bold"
+                  style={{
+                    color:
+                      compliance.pii_without_rls_count > 0
+                        ? "var(--danger-text)"
+                        : "var(--success-text)",
+                  }}
+                >
+                  {compliance.pii_without_rls_count}
+                </div>
+              </div>
+              <div
+                className="rounded-[10px] border px-3 py-2"
+                style={{
+                  backgroundColor: "var(--surface-s1)",
+                  borderColor: "var(--outline-low)",
+                }}
+              >
+                <div className="text-[10px]" style={{ color: "var(--text-low)" }}>
+                  Couverture RLS
+                </div>
+                <div
+                  className="font-display tabular-nums text-lg font-bold"
+                  style={{ color: "var(--text-high)" }}
+                >
+                  {compliance.rls_coverage_pct}%
+                  <span
+                    className="ml-1 text-[11px] font-normal"
+                    style={{ color: "var(--text-med)" }}
+                  >
+                    ({compliance.total_objects} obj.)
+                  </span>
+                </div>
+              </div>
+              <div
+                className="rounded-[10px] border px-3 py-2"
+                style={{
+                  backgroundColor: "var(--surface-s1)",
+                  borderColor: "var(--outline-low)",
+                }}
+              >
+                <div className="text-[10px]" style={{ color: "var(--text-low)" }}>
+                  Gouvernance tracée
+                </div>
+                <div
+                  className="font-display tabular-nums text-sm font-bold leading-7"
+                  style={{ color: "var(--text-high)" }}
+                >
+                  {compliance.active_decisions} ADR · {compliance.rule_count} règles
+                </div>
+              </div>
+            </div>
+
+            {compliance.frameworks.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5" aria-label="Référentiels conformité">
+                {compliance.frameworks.map((framework) => (
+                  <Chip key={framework} tone="brand" className="px-2 py-0 text-[10px]">
+                    {framework}
+                  </Chip>
+                ))}
+              </div>
+            )}
+
+            {compliance.pii_fields.length === 0 ? (
+              <InfoNote
+                tone="success"
+                icon={<ShieldCheck className="h-4 w-4" />}
+                title="Aucun champ PII non classifié détecté"
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[600px] border-collapse text-left text-xs">
+                  <thead>
+                    <tr
+                      className="border-b text-[10px] font-semibold uppercase tracking-[0.05em]"
+                      style={{ borderColor: "var(--outline-med)", color: "var(--text-low)" }}
+                    >
+                      <th className="px-2 py-2">Objet</th>
+                      <th className="px-2 py-2">Champ</th>
+                      <th className="px-2 py-2">Catégorie</th>
+                      <th className="px-2 py-2">Base légale</th>
+                      <th className="px-2 py-2">RLS</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y" style={{ borderColor: "var(--outline-low)" }}>
+                    {compliance.pii_fields.slice(0, 12).map((field, idx) => (
+                      <tr
+                        key={`${field.object_id}:${field.field_name}:${idx}`}
+                        style={{ borderColor: "var(--outline-low)" }}
+                      >
+                        <td className="px-2 py-2 font-medium" style={{ color: "var(--text-high)" }}>
+                          {field.object_name}
+                          {field.table_name && (
+                            <code
+                              className="font-mono-code ml-1.5 text-[10px]"
+                              style={{ color: "var(--text-low)" }}
+                            >
+                              {field.table_name}
+                            </code>
+                          )}
+                        </td>
+                        <td className="px-2 py-2 font-mono-code text-[11px]">
+                          {field.field_name}
+                        </td>
+                        <td className="px-2 py-2">
+                          <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+                            {field.category}
+                          </Chip>
+                        </td>
+                        <td className="px-2 py-2 text-[11px]" style={{ color: "var(--text-med)" }}>
+                          {field.legal_basis_hint}
+                        </td>
+                        <td className="px-2 py-2">
+                          <Chip
+                            tone={field.rls_enabled ? "success" : "danger"}
+                            dot
+                            className="px-1.5 py-0 text-[10px]"
+                          >
+                            {field.rls_enabled ? "RLS actif" : "Sans RLS"}
+                          </Chip>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
 
       <section aria-label="Scores par axe" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {auditReport.axes.map((axis) => {

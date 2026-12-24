@@ -11,6 +11,7 @@ members = [
     "crates/routeloom-server",
     "crates/routeloom-mcp",
     "crates/routeloom-cli",
+    "crates/routeloom-hub",
 ]
 
 [workspace.package]

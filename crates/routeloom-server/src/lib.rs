@@ -2,6 +2,7 @@
 
 pub mod agent_ops;
 pub mod ai_providers;
+pub mod compliance_signals;
 pub mod daemon_info;
 pub mod design_registries;
 pub mod error;
@@ -21,6 +22,10 @@ pub use ai_providers::{
     build_cli_command, ensure_ai_allowed, validate_cli_runner_config, validate_openai_base_url,
     validate_openai_config, CliRunnerConfig, CliRunnerProvider, OpenAiCompatibleConfig,
     OpenAiCompatibleProvider, ValidatedBaseUrl, DEFAULT_CLI_TIMEOUT, DEFAULT_HTTP_TIMEOUT,
+};
+pub use compliance_signals::{
+    ingest_signals_into_store, ApplyLoomPackRequest, SignalIngestItem, SignalIngestRequest,
+    SignalIngestResponse,
 };
 pub use daemon_info::{
     generate_session_token, read_daemon_info, write_daemon_info, DaemonInfo, DaemonInfoGuard,

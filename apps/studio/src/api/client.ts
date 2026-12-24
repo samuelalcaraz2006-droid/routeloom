@@ -19,6 +19,7 @@ import type {
   FeatureReadinessSummary,
   FeatureSlicePlan,
   FocusedContextPack,
+  GeneratedTicket,
   GraphDiffReport,
   MacroIndexPack,
   PageIaBlueprint,
@@ -70,6 +71,103 @@ export interface LinearExportResponse {
   dry_run: true;
   ticket_count: number;
   linear_json: unknown;
+}
+
+export interface PiiFieldFinding {
+  object_id: string;
+  object_name: string;
+  table_name?: string | null;
+  field_name: string;
+  category: string;
+  legal_basis_hint: string;
+  rls_enabled: boolean;
+}
+
+export interface ComplianceReport {
+  project_name: string;
+  pii_fields: PiiFieldFinding[];
+  pii_without_rls_count: number;
+  total_objects: number;
+  rls_coverage_pct: number;
+  active_decisions: number;
+  rule_count: number;
+  frameworks: string[];
+  audit_trail_markdown: string;
+}
+
+export type ProdSignalSource = "sentry" | "lcp" | "ci" | "analytics";
+
+export interface ProdSignalItem {
+  route_pattern?: string;
+  surface_id?: string;
+  rule_code?: string;
+  scenario_code?: string;
+  severity: string;
+  summary: string;
+  count: number;
+  cost_cents?: number;
+}
+
+export interface ProdSignalsIngestPayload {
+  source: ProdSignalSource;
+  items: ProdSignalItem[];
+}
+
+export interface ProdSignalsIngestResponse {
+  updated_surfaces: number;
+  unmatched_count: number;
+}
+
+export type TrackerSyncProviderId = "linear" | "github" | "jira";
+
+export interface TrackerProviderInfo {
+  id: TrackerSyncProviderId;
+  label: string;
+  token_env_var: string;
+  token_configured: boolean;
+  offline: boolean;
+  no_ai: boolean;
+  supports_dry_run: boolean;
+  default_dry_run: boolean;
+  live_write_available: boolean;
+  notice?: string;
+}
+
+export interface TrackerSyncPlan {
+  provider: TrackerSyncProviderId;
+  dry_run: boolean;
+  to_create: GeneratedTicket[];
+  to_update: TrackerLink[];
+  markdown: string;
+}
+
+export interface TrackerSyncResponse {
+  plan: TrackerSyncPlan;
+  payload: unknown;
+  live_executed?: boolean;
+  live_refused: boolean;
+  notice?: string;
+}
+
+export interface LoomPackMeta {
+  id: string;
+  name: string;
+  description: string;
+  decision_count?: number;
+  rule_count?: number;
+  persona_count?: number;
+  object_count?: number;
+  surface_count?: number;
+}
+
+export interface LoomPackApplyResult {
+  pack_id: string;
+  decisions_created: number;
+  rules_created: number;
+  personas_created: number;
+  objects_created: number;
+  surfaces_created: number;
+  skipped_existing: number;
 }
 
 export interface GraphResponse {
@@ -332,6 +430,25 @@ export const api = {
     }),
   fetchParity: () => requestJson<RedesignParityReport[]>("/api/parity"),
   fetchAudit: () => requestJson<AuditReport>("/api/audit"),
+  fetchCompliance: () => requestJson<ComplianceReport>("/api/compliance"),
+  ingestProdSignals: (payload: ProdSignalsIngestPayload) =>
+    requestJson<ProdSignalsIngestResponse>("/api/signals/ingest", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  fetchTrackerProviders: () =>
+    requestJson<TrackerProviderInfo[]>("/api/tracker/providers"),
+  syncTracker: (provider: TrackerSyncProviderId, dryRun = true) =>
+    requestJson<TrackerSyncResponse>("/api/tracker/sync", {
+      method: "POST",
+      body: JSON.stringify({ provider, dry_run: dryRun }),
+    }),
+  fetchLoomPacks: () => requestJson<LoomPackMeta[]>("/api/loom-packs"),
+  applyLoomPack: (packId: string) =>
+    requestJson<LoomPackApplyResult>("/api/loom-packs/apply", {
+      method: "POST",
+      body: JSON.stringify({ pack_id: packId }),
+    }),
   fetchPreferences: () => requestJson<UserPreferences>("/api/preferences"),
   savePreferences: (prefs: UserPreferences) =>
     requestJson<UserPreferences>("/api/preferences", {

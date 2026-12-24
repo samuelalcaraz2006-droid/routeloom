@@ -7,13 +7,19 @@ import {
   Download,
   ExternalLink,
   FileCode2,
+  GitMerge,
   Layers,
   ListChecks,
   Plus,
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { api } from "../api/client";
+import {
+  api,
+  type TrackerProviderInfo,
+  type TrackerSyncProviderId,
+  type TrackerSyncResponse,
+} from "../api/client";
 import type {
   FeatureSlicePlan,
   TaskTier,
@@ -61,6 +67,12 @@ const STATUS_OPTIONS: Array<{ value: TrackerTicketStatus; label: string; tone: T
 ];
 
 const LAYER_OPTIONS = ["front", "back", "tests", "product"] as const;
+
+const FALLBACK_TRACKER_PROVIDERS: Array<{ id: TrackerSyncProviderId; label: string }> = [
+  { id: "linear", label: "Linear" },
+  { id: "github", label: "GitHub Issues" },
+  { id: "jira", label: "Jira" },
+];
 
 function safeExternalUrl(raw: string | undefined): string | null {
   if (!raw) {
@@ -119,6 +131,49 @@ export function SpecsExportView() {
   const [slicePlansByZone, setSlicePlansByZone] = useState<Record<string, FeatureSlicePlan>>({});
   const [sliceOpenByZone, setSliceOpenByZone] = useState<Record<string, boolean>>({});
   const [sliceLoadingZone, setSliceLoadingZone] = useState<string | null>(null);
+  const [trackerProviders, setTrackerProviders] = useState<TrackerProviderInfo[]>([]);
+  const [syncProvider, setSyncProvider] = useState<TrackerSyncProviderId>("linear");
+  const [syncLoading, setSyncLoading] = useState(false);
+  const [syncResult, setSyncResult] = useState<TrackerSyncResponse | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .fetchTrackerProviders()
+      .then((items) => {
+        if (active && Array.isArray(items) && items.length > 0) {
+          setTrackerProviders(items);
+        }
+      })
+      .catch(() => {
+        // Optional endpoint when daemon is not running in unit tests.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleSyncTrackerDryRun(provider: TrackerSyncProviderId = syncProvider) {
+    setSyncProvider(provider);
+    setSyncLoading(true);
+    setSyncError(null);
+    try {
+      const response = await api.syncTracker(provider, true);
+      setSyncResult(response);
+      setToast(
+        `Plan dry-run ${provider} prêt (${response.plan.to_create.length} à créer, ${response.plan.to_update.length} à mettre à jour).`,
+      );
+    } catch (err) {
+      setSyncError(
+        err instanceof Error
+          ? err.message
+          : `Synchronisation dry-run ${provider} indisponible.`,
+      );
+    } finally {
+      setSyncLoading(false);
+    }
+  }
 
   async function handleCopyZoneContract(zone: string) {
     const contract = await fetchFeatureContract(zone);
@@ -475,6 +530,129 @@ export function SpecsExportView() {
       <div className="flex-1 overflow-y-auto p-6">
         {subView === "spec" && (
           <div className="mx-auto max-w-5xl space-y-5">
+            <section
+              aria-label="Synchronisation Multi-Trackers (dry-run)"
+              className="at-card space-y-3 rounded-[14px] p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <GitMerge
+                    className="h-4 w-4"
+                    style={{ color: "var(--text-med)" }}
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <h2
+                      className="font-display text-sm font-semibold"
+                      style={{ color: "var(--text-high)" }}
+                    >
+                      Synchronisation Multi-Trackers (dry-run)
+                    </h2>
+                    <p className="text-[11px]" style={{ color: "var(--text-med)" }}>
+                      Simule un export hors-ligne sans appel réseau vers Linear, GitHub Issues ou
+                      Jira.
+                    </p>
+                  </div>
+                </div>
+                <Chip tone="neutral" dot className="px-2 py-0 text-[10px]">
+                  Local-first · 0 écriture live
+                </Chip>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="at-switcher" role="group" aria-label="Choisir le tracker">
+                  {(trackerProviders.length > 0
+                    ? trackerProviders
+                    : FALLBACK_TRACKER_PROVIDERS
+                  ).map((provider) => (
+                    <button
+                      key={provider.id}
+                      type="button"
+                      aria-pressed={syncProvider === provider.id}
+                      onClick={() => setSyncProvider(provider.id)}
+                      className="at-switcher-item"
+                    >
+                      <span>{provider.label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <Button
+                  variant="primary"
+                  size="xs"
+                  disabled={syncLoading}
+                  onClick={() => void handleSyncTrackerDryRun(syncProvider)}
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${syncLoading ? "animate-spin" : ""}`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {syncLoading ? "Simulation..." : "Prévisualiser la sync (dry-run)"}
+                  </span>
+                </Button>
+              </div>
+
+              {syncError && (
+                <InfoNote tone="warning" icon={<AlertTriangle className="h-4 w-4" />} title={syncError} />
+              )}
+
+              {syncResult && (
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Chip tone="brand" mono className="tabular-nums px-2 py-0.5 text-[10px]">
+                        {syncResult.plan.to_create.length} à créer
+                      </Chip>
+                      <Chip tone="info" mono className="tabular-nums px-2 py-0.5 text-[10px]">
+                        {syncResult.plan.to_update.length} à mettre à jour
+                      </Chip>
+                      <Chip tone="neutral" mono className="px-2 py-0.5 text-[10px]">
+                        {syncResult.plan.provider}
+                      </Chip>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => {
+                        if (
+                          typeof navigator !== "undefined" &&
+                          navigator.clipboard?.writeText
+                        ) {
+                          void navigator.clipboard.writeText(syncResult.plan.markdown);
+                        }
+                        setToast(`Plan dry-run ${syncResult.plan.provider} copié.`);
+                      }}
+                    >
+                      <ClipboardCopy className="h-3 w-3" aria-hidden="true" />
+                      <span>Copier le plan MD</span>
+                    </Button>
+                  </div>
+
+                  <InfoNote
+                    tone={syncResult.live_refused ? "warning" : "info"}
+                    icon={<AlertTriangle className="h-3.5 w-3.5" />}
+                    title={
+                      syncResult.notice ??
+                      "Mode dry-run garanti : aucune écriture réseau effectuée vers le tracker externe."
+                    }
+                    className="py-2"
+                  />
+
+                  <pre
+                    className="font-mono-code max-h-56 overflow-auto whitespace-pre-wrap rounded-[10px] border p-3 text-[11px]"
+                    style={{
+                      backgroundColor: "var(--surface-s1)",
+                      borderColor: "var(--outline-low)",
+                      color: "var(--text-high)",
+                    }}
+                  >
+                    {syncResult.plan.markdown}
+                  </pre>
+                </div>
+              )}
+            </section>
+
             {featureReadiness.length > 0 && (
               <section
                 aria-label="Contrats de Feature par zone"
