@@ -667,6 +667,26 @@ fn entity_sarif_uri(id: &EntityId) -> String {
     format!(".routeloom/{dir}/{}.toml", id.as_str())
 }
 
+pub fn run_probe_run(
+    root: &Path,
+    url: &str,
+    explicit_surface: Option<&str>,
+) -> Result<routeloom_server::ProbeRunReport, CliError> {
+    let report = routeloom_server::run_dom_probe(url)?;
+    if let Some(raw_id) = explicit_surface {
+        let sid: SurfaceId = raw_id.parse()?;
+        let store = RepoStore::new(root);
+        let snapshot = store.load_snapshot()?;
+        let mut surface = snapshot.surfaces.get(&sid).cloned().ok_or_else(|| {
+            CliError::Usage(format!("surface `{sid}` not found in .routeloom/surfaces/"))
+        })?;
+        surface.dom_probe_findings.clone_from(&report.findings);
+        surface.updated_at = chrono::Utc::now();
+        store.save_surface(&mut surface)?;
+    }
+    Ok(report)
+}
+
 /// Summary emitted by `routeloom probe import`.
 #[derive(Debug, Serialize)]
 pub struct ProbeImportOutput {

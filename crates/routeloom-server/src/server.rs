@@ -113,6 +113,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/surfaces/{id}/dom-probe",
             post(routes::post_surface_dom_probe),
         )
+        .route(
+            "/surfaces/{id}/probe-run",
+            post(routes::post_surface_probe_run),
+        )
         .route("/surfaces/{id}/signals", post(routes::post_surface_signals))
         .route("/design", get(routes::get_design).put(routes::put_design))
         .route("/design/registries", get(routes::get_design_registries))

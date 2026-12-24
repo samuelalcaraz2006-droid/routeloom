@@ -6,15 +6,17 @@ use routeloom_model::{
     DomainObject, EdgeKind, EntityId, Fidelity, ObjectId, Persona, Proposal, ProposalId,
     ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef, RevHash, Scenario,
     ScenarioId, ScenarioStep, SqlPolicySummary, StateCoverage, Surface, SurfaceEdge, SurfaceId,
-    SurfaceStateKey, SurfaceStates, SurfaceStatus,
+    SurfaceSignal, SurfaceStateKey, SurfaceStates, SurfaceStatus,
 };
 use routeloom_ports::{
     compute_scan_diff, DiscoveredEdge, DiscoveredRlsPolicy, DomainScannerPort, ScanDiff,
     ScanOptions, ScanResult, ScannerPort, SqlScanOptions, SqlScanResult,
 };
+use routeloom_scanner_nextjs::backend::audit_source_files_security;
 use routeloom_scanner_nextjs::{
     scan_adr_decisions, scan_api_endpoints, scan_design_contract, scan_e2e_scenarios,
-    DiscoveredDecision, DiscoveredScenario, NextjsScanner,
+    scan_nextjs_advanced, DiscoveredDecision, DiscoveredScenario, NextjsAdvancedSummary,
+    NextjsScanner,
 };
 use routeloom_scanner_sql::{compute_rls_for_role, SqlDomainScanner};
 use routeloom_store::{RepoSnapshot, RepoStore};
@@ -43,6 +45,8 @@ pub struct IngestionApplySummary {
     pub decisions_updated: usize,
     pub scenarios_created: usize,
     pub scenarios_updated: usize,
+    pub server_actions_audited: usize,
+    pub overlay_routes_attached: usize,
 }
 
 /// Runs Next.js, API route, and SQL domain scanners in read-only mode and optionally applies
@@ -66,12 +70,24 @@ pub fn run_full_ingestion(
     let scan = NextjsScanner.scan(repo_root, &nextjs_opts)?;
     let diff = compute_scan_diff(&existing.surfaces, &scan);
 
-    let table_endpoints = if existing.manifest.scanners.backend.enabled
+    let advanced_scan = if existing.manifest.scanners.nextjs.enabled {
+        scan_nextjs_advanced(repo_root, &nextjs_opts).ok()
+    } else {
+        None
+    };
+
+    let (table_endpoints, server_actions_audited) = if existing.manifest.scanners.backend.enabled
         && existing.manifest.scanners.backend.scan_api_routes
     {
-        collect_table_endpoints(repo_root, &nextjs_opts)?
+        let mut map = collect_table_endpoints(repo_root, &nextjs_opts)?;
+        let actions_count = if let Some(ref adv) = advanced_scan {
+            merge_server_action_audits(repo_root, &nextjs_opts, adv, &mut map)?
+        } else {
+            0
+        };
+        (map, actions_count)
     } else {
-        BTreeMap::new()
+        (BTreeMap::new(), 0)
     };
 
     let sql_scan = if existing.manifest.scanners.sql.enabled {
@@ -108,6 +124,7 @@ pub fn run_full_ingestion(
         &existing.surfaces,
         &scan,
         &object_lookup,
+        advanced_scan.as_ref(),
         now,
         &placeholder_hash,
     )?;
@@ -115,6 +132,8 @@ pub fn run_full_ingestion(
     summary.surfaces_updated = surface_outcome.updated;
     summary.surfaces_unchanged = surface_outcome.unchanged;
     summary.edges_wired = surface_outcome.edges_wired;
+    summary.server_actions_audited = server_actions_audited;
+    summary.overlay_routes_attached = surface_outcome.overlay_routes_attached;
 
     summary.layout_placed = auto_layout_new_surfaces(
         store,
@@ -247,6 +266,113 @@ fn collect_table_endpoints(
         }
     }
     Ok(map)
+}
+
+fn merge_server_action_audits(
+    repo_root: &std::path::Path,
+    nextjs_opts: &ScanOptions,
+    advanced: &NextjsAdvancedSummary,
+    map: &mut BTreeMap<String, TableEndpointData>,
+) -> Result<usize, ServerError> {
+    if advanced.server_actions.is_empty() {
+        return Ok(0);
+    }
+
+    let unique_files: Vec<routeloom_model::RelativePath> = advanced
+        .server_actions
+        .iter()
+        .map(|a| a.source_file.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+
+    let audits_by_file = audit_source_files_security(repo_root, &unique_files, nextjs_opts)?;
+    let mut actions_audited = 0_usize;
+
+    for action in &advanced.server_actions {
+        let Some(file_audit) = audits_by_file.get(&action.source_file) else {
+            continue;
+        };
+        if file_audit.tables.is_empty() {
+            continue;
+        }
+        let path = format!("ACTION {}", action.name);
+        let audit = ApiEndpointAudit {
+            method: "ACTION".to_owned(),
+            path: path.clone(),
+            source_file: action.source_file.as_str().to_owned(),
+            auth_guard: file_audit.auth_guard.clone(),
+            uses_admin_client: file_audit.uses_admin_client,
+            is_public_webhook: false,
+        };
+        let mut attached = false;
+        for table in &file_audit.tables {
+            let key = normalize_table_key(table);
+            if !key.is_empty() {
+                let entry = map.entry(key).or_default();
+                entry.endpoints.insert(path.clone());
+                entry.audits.insert(audit.clone());
+                attached = true;
+            }
+        }
+        if attached {
+            actions_audited += 1;
+        }
+    }
+
+    Ok(actions_audited)
+}
+
+fn collect_route_overlays(advanced: &NextjsAdvancedSummary) -> BTreeMap<String, BTreeSet<String>> {
+    let mut overlays: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for parallel in &advanced.parallel_routes {
+        overlays
+            .entry(parallel.parent_route.clone())
+            .or_default()
+            .insert(parallel.slot.clone());
+    }
+    for intercept in &advanced.intercepting_routes {
+        let label = match &intercept.slot {
+            Some(slot) => format!("{slot}/{}", intercept.segment),
+            None => intercept.segment.clone(),
+        };
+        overlays
+            .entry(intercept.owner_route.clone())
+            .or_default()
+            .insert(label);
+    }
+    overlays
+}
+
+fn apply_overlay_signals(
+    surface: &mut Surface,
+    labels: Option<&BTreeSet<String>>,
+) -> (usize, bool) {
+    let desired: Vec<SurfaceSignal> = labels
+        .into_iter()
+        .flatten()
+        .map(|label| SurfaceSignal {
+            id: format!("overlay:{label}"),
+            source: "nextjs-advanced".to_owned(),
+            severity: "info".to_owned(),
+            summary: format!("Next.js overlay route {label}"),
+            count: 1,
+        })
+        .collect();
+
+    let prev: Vec<SurfaceSignal> = surface
+        .signals
+        .iter()
+        .filter(|s| s.source == "nextjs-advanced")
+        .cloned()
+        .collect();
+    if prev == desired {
+        return (desired.len(), false);
+    }
+    surface.signals.retain(|s| s.source != "nextjs-advanced");
+    surface.signals.extend(desired.iter().cloned());
+    surface.signals.sort();
+    (desired.len(), true)
 }
 
 fn upsert_domain_objects(
@@ -398,6 +524,7 @@ struct UpsertSurfacesOutcome {
     updated: usize,
     unchanged: usize,
     edges_wired: usize,
+    overlay_routes_attached: usize,
 }
 
 fn build_updated_surface(
@@ -446,9 +573,11 @@ fn upsert_surfaces(
     existing: &BTreeMap<SurfaceId, Surface>,
     scan: &ScanResult,
     object_lookup: &BTreeMap<String, ObjectId>,
+    advanced_scan: Option<&NextjsAdvancedSummary>,
     now: DateTime<Utc>,
     placeholder_hash: &RevHash,
 ) -> Result<UpsertSurfacesOutcome, ServerError> {
+    let route_overlays = advanced_scan.map_or_else(BTreeMap::new, collect_route_overlays);
     let mut by_route: BTreeMap<String, SurfaceId> = BTreeMap::new();
     let mut by_entry: BTreeMap<String, SurfaceId> = BTreeMap::new();
     for surface in existing.values() {
@@ -524,6 +653,7 @@ fn upsert_surfaces(
     }
 
     let mut edges_wired = 0_usize;
+    let mut overlay_routes_attached = 0_usize;
     for discovered in &scan.surfaces {
         let Some(src_id) = route_to_id.get(&discovered.route_pattern).cloned() else {
             continue;
@@ -538,8 +668,11 @@ fn upsert_surfaces(
             &route_to_id,
             surface,
         );
+        let (ov_count, ov_changed) =
+            apply_overlay_signals(surface, route_overlays.get(&discovered.route_pattern));
         edges_wired += wired;
-        *changed |= edge_changed;
+        overlay_routes_attached += ov_count;
+        *changed |= edge_changed || ov_changed;
     }
 
     let mut saved: BTreeMap<SurfaceId, Surface> = BTreeMap::new();
@@ -564,6 +697,7 @@ fn upsert_surfaces(
         updated,
         unchanged,
         edges_wired,
+        overlay_routes_attached,
     })
 }
 
@@ -1177,5 +1311,87 @@ mod tests {
         assert_eq!(s2.decisions_updated, 0);
         assert_eq!(s2.scenarios_created, 0);
         assert_eq!(s2.scenarios_updated, 0);
+    }
+
+    #[test]
+    fn ingests_server_actions_and_overlay_routes_idempotently() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("src/app");
+        let lib = dir.path().join("src/lib");
+        let sql = dir.path().join("supabase/migrations");
+        std::fs::create_dir_all(app.join("items/@modal/(.)new")).unwrap();
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::create_dir_all(&sql).unwrap();
+
+        std::fs::write(
+            sql.join("001_items.sql"),
+            "CREATE TABLE public.items (id uuid primary key);\nALTER TABLE public.items ENABLE ROW LEVEL SECURITY;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            lib.join("auth.ts"),
+            "export async function resolveAuth() { return supabase.auth.getClaims(); }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            lib.join("item-actions.ts"),
+            r#""use server";
+import { resolveAuth } from './auth';
+export async function createItemAction() {
+  await resolveAuth();
+  return supabase.from('items').insert({});
+}
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            app.join("items/page.tsx"),
+            "export default function Items() { return <main>Items</main>; }",
+        )
+        .unwrap();
+
+        let store = RepoStore::new(dir.path());
+        store.init("Test", "").unwrap();
+        let snap1 = store.load_snapshot().unwrap();
+        let (_, _, _, sum1) = run_full_ingestion(&store, &snap1, true).unwrap();
+        let s1 = sum1.unwrap();
+        assert_eq!(s1.server_actions_audited, 1);
+        assert!(s1.overlay_routes_attached >= 1);
+
+        let snap2 = store.load_snapshot().unwrap();
+        let items_obj = snap2
+            .objects
+            .values()
+            .find(|o| o.table_name.as_deref() == Some("items"))
+            .expect("items object");
+        let action_audit = items_obj
+            .endpoint_audits
+            .iter()
+            .find(|a| a.method == "ACTION" && a.path == "ACTION createItemAction")
+            .expect("ACTION audit");
+        assert_eq!(
+            action_audit.auth_guard.as_deref(),
+            Some("resolveAuth -> getClaims")
+        );
+
+        let items_surface = snap2
+            .surfaces
+            .values()
+            .find(|s| {
+                s.code_binding
+                    .as_ref()
+                    .is_some_and(|b| b.route_pattern == "/items")
+            })
+            .expect("/items surface");
+        assert!(items_surface
+            .signals
+            .iter()
+            .any(|sig| sig.source == "nextjs-advanced" && sig.id.contains("@modal")));
+
+        // Second run must be idempotent for overlay signals and action audits.
+        let (_, _, _, sum2) = run_full_ingestion(&store, &snap2, true).unwrap();
+        let s2 = sum2.unwrap();
+        assert_eq!(s2.surfaces_updated, 0);
+        assert_eq!(s2.objects_updated, 0);
     }
 }

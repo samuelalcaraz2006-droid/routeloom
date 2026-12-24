@@ -275,4 +275,43 @@ describe("v0.6 Terrain Réel UI", () => {
     });
     expect(signalPayload.id).toMatch(/^sig_/);
   });
+
+  it("runs a live DOM probe from InspectorDrawer and reports count & duration", async () => {
+    const probeSpy = vi.spyOn(api, "runLiveDomProbe").mockResolvedValue({
+      url: "http://127.0.0.1:3000/field/jobs",
+      viewport_mobile_overflow_px: 12,
+      viewport_desktop_overflow_px: 0,
+      findings: [
+        {
+          viewport: "375x812",
+          kind: "horizontal_overflow",
+          selector: "main > table",
+          severity: "high",
+          message: "Element causes 12px horizontal overflow on mobile (375x812)",
+        },
+      ],
+      duration_ms: 842,
+    });
+    const refreshGraph = vi.fn().mockResolvedValue(undefined);
+    const setToast = vi.fn();
+    useStudioStore.setState({ refreshGraph, setToast });
+
+    render(<InspectorDrawer />);
+
+    const urlInput = screen.getByLabelText("URL loopback locale") as HTMLInputElement;
+    expect(urlInput.value).toBe("http://127.0.0.1:3000/field/jobs");
+
+    fireEvent.click(screen.getByRole("button", { name: "Lancer sonde DOM live" }));
+
+    await waitFor(() => {
+      expect(probeSpy).toHaveBeenCalledWith(
+        BASE_SURFACE.id,
+        "http://127.0.0.1:3000/field/jobs",
+      );
+      expect(refreshGraph).toHaveBeenCalledTimes(1);
+      expect(setToast).toHaveBeenCalledWith(
+        "Sonde DOM terminée : 1 constat(s) (842 ms).",
+      );
+    });
+  });
 });

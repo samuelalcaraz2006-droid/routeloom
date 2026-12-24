@@ -145,7 +145,7 @@ pub fn scan_design_contract(
         return Ok(None);
     }
 
-    let tokens: Vec<DesignToken> = select_balanced_tokens(tokens_by_name.into_values());
+    let tokens: Vec<DesignToken> = select_balanced_tokens(tokens_by_name);
 
     let placeholder_hash: RevHash = "00000000"
         .parse()
@@ -173,9 +173,44 @@ pub fn scan_design_contract(
     Ok(Some(contract))
 }
 
-fn select_balanced_tokens(all_tokens: impl Iterator<Item = DesignToken>) -> Vec<DesignToken> {
+fn select_balanced_tokens(mut tokens_by_name: BTreeMap<String, DesignToken>) -> Vec<DesignToken> {
+    promote_var_color_tokens(&mut tokens_by_name);
+
+    let var_refs_by_token: BTreeMap<String, Vec<String>> = tokens_by_name
+        .iter()
+        .map(|(name, tok)| (name.clone(), extract_var_refs(&tok.value)))
+        .collect();
+
+    let mut all_var_targets: BTreeSet<String> = BTreeSet::new();
+    let mut semantic_roots: Vec<String> = Vec::new();
+    for (name, tok) in &tokens_by_name {
+        if let Some(refs) = var_refs_by_token.get(name) {
+            all_var_targets.extend(refs.iter().cloned());
+        }
+        if tok.category == DesignTokenCategory::Color && is_priority_semantic_color_token(name) {
+            semantic_roots.push(name.clone());
+        }
+    }
+
+    // Collect transitive `var(--...)` dependencies of semantic color tokens so base palette
+    // targets (e.g. `--slate-900`, `--white`) are never evicted before their semantic aliases.
+    let mut semantic_deps: BTreeSet<String> = BTreeSet::new();
+    let mut stack = semantic_roots;
+    while let Some(cur) = stack.pop() {
+        if !semantic_deps.insert(cur.clone()) {
+            continue;
+        }
+        if let Some(refs) = var_refs_by_token.get(&cur) {
+            for r in refs {
+                if tokens_by_name.contains_key(r) && !semantic_deps.contains(r) {
+                    stack.push(r.clone());
+                }
+            }
+        }
+    }
+
     let mut by_cat: BTreeMap<DesignTokenCategory, Vec<DesignToken>> = BTreeMap::new();
-    for token in all_tokens {
+    for token in tokens_by_name.into_values() {
         by_cat.entry(token.category).or_default().push(token);
     }
     let mut selected = Vec::with_capacity(MAX_TOKENS);
@@ -188,7 +223,15 @@ fn select_balanced_tokens(all_tokens: impl Iterator<Item = DesignToken>) -> Vec<
         DesignTokenCategory::Other,
     ] {
         if let Some(mut list) = by_cat.remove(&cat) {
-            list.sort_by(|a, b| a.name.cmp(&b.name));
+            if cat == DesignTokenCategory::Color {
+                list.sort_by(|a, b| {
+                    color_quota_rank(&a.name, &semantic_deps, &all_var_targets)
+                        .cmp(&color_quota_rank(&b.name, &semantic_deps, &all_var_targets))
+                        .then_with(|| a.name.cmp(&b.name))
+                });
+            } else {
+                list.sort_by(|a, b| a.name.cmp(&b.name));
+            }
             list.truncate(category_quota(cat));
             selected.extend(list);
         }
@@ -200,6 +243,125 @@ fn select_balanced_tokens(all_tokens: impl Iterator<Item = DesignToken>) -> Vec<
     });
     selected.truncate(MAX_TOKENS);
     selected
+}
+
+fn promote_var_color_tokens(tokens_by_name: &mut BTreeMap<String, DesignToken>) {
+    let snapshot: BTreeMap<String, (String, DesignTokenCategory)> = tokens_by_name
+        .iter()
+        .map(|(k, v)| (k.clone(), (v.value.clone(), v.category)))
+        .collect();
+
+    let to_promote: Vec<String> = snapshot
+        .iter()
+        .filter(|(_, (_, cat))| *cat != DesignTokenCategory::Color)
+        .filter_map(|(name, (val, _))| {
+            if val.contains("var(") && resolves_to_color(name, &snapshot, 8, &mut BTreeSet::new()) {
+                Some(name.clone())
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    for name in to_promote {
+        if let Some(tok) = tokens_by_name.get_mut(&name) {
+            tok.category = DesignTokenCategory::Color;
+        }
+    }
+}
+
+fn resolves_to_color(
+    name: &str,
+    snapshot: &BTreeMap<String, (String, DesignTokenCategory)>,
+    remaining_depth: usize,
+    visiting: &mut BTreeSet<String>,
+) -> bool {
+    if remaining_depth == 0 || !visiting.insert(name.to_owned()) {
+        return false;
+    }
+    let found = if let Some((value, cat)) = snapshot.get(name) {
+        if *cat == DesignTokenCategory::Color {
+            true
+        } else {
+            extract_var_refs(value)
+                .into_iter()
+                .any(|r| resolves_to_color(&r, snapshot, remaining_depth - 1, visiting))
+        }
+    } else {
+        false
+    };
+    visiting.remove(name);
+    found
+}
+
+fn extract_var_refs(value: &str) -> Vec<String> {
+    let mut refs = Vec::new();
+    let mut rest = value;
+    while let Some(idx) = rest.find("var(") {
+        let after = &rest[idx + 4..];
+        let trimmed = after.trim_start();
+        if let Some(after_dashes) = trimmed.strip_prefix("--") {
+            let end = after_dashes
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+                .unwrap_or(after_dashes.len());
+            if end > 0 {
+                refs.push(format!("--{}", &after_dashes[..end]));
+            }
+            rest = &after_dashes[end..];
+        } else {
+            rest = after;
+        }
+    }
+    refs
+}
+
+fn is_priority_semantic_color_token(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    if n.contains("-canon-") {
+        return false;
+    }
+    n.starts_with("--action-")
+        || n.starts_with("--surface-")
+        || n.starts_with("--text-")
+        || n == "--text"
+        || n == "--background"
+        || n == "--foreground"
+        || n.starts_with("--primary")
+        || n.starts_with("--secondary")
+        || n.starts_with("--accent")
+        || n.starts_with("--muted")
+        || n.starts_with("--danger")
+        || n.starts_with("--warning")
+        || n.starts_with("--success")
+        || n.starts_with("--info")
+        || n.starts_with("--card")
+}
+
+fn color_quota_rank(
+    name: &str,
+    semantic_deps: &BTreeSet<String>,
+    all_var_targets: &BTreeSet<String>,
+) -> u8 {
+    let n = name.to_ascii_lowercase();
+    if n.contains("-canon-") {
+        return 3;
+    }
+    if is_priority_semantic_color_token(&n) || semantic_deps.contains(name) {
+        return 0;
+    }
+    if all_var_targets.contains(name)
+        || n.starts_with("--ink")
+        || n.ends_with("-foreground")
+        || n.ends_with("-fg")
+        || n.ends_with("-bg")
+        || n.ends_with("-text")
+        || n.ends_with("-dark")
+        || n.ends_with("-pale")
+        || n.ends_with("-tint")
+    {
+        return 1;
+    }
+    2
 }
 
 fn token_priority(cat: DesignTokenCategory) -> u8 {
@@ -488,32 +650,22 @@ fn classify_token(name: &str, value: &str) -> DesignTokenCategory {
     let n = name.to_ascii_lowercase();
     let v = value.to_ascii_lowercase();
 
-    if n.contains("color")
-        || n.contains("bg")
-        || n.contains("background")
-        || n.contains("foreground")
-        || n.contains("primary")
-        || n.contains("secondary")
-        || n.contains("accent")
-        || n.contains("destructive")
-        || n.contains("danger")
-        || n.contains("warning")
-        || n.contains("success")
-        || n.contains("muted")
-        || n.contains("border")
-        || n.contains("ring")
-        || n.contains("outline")
-        || n.contains("surface")
-        || n.contains("text")
-        || n.contains("brand")
-        || v.starts_with('#')
+    let is_explicit_color_value = v.starts_with('#')
         || v.starts_with("rgb(")
         || v.starts_with("rgba(")
         || v.starts_with("hsl(")
         || v.starts_with("hsla(")
         || v.starts_with("oklch(")
-        || v.starts_with("oklab(")
-    {
+        || v.starts_with("oklab(");
+
+    let is_non_color_motion_value = !is_explicit_color_value
+        && (v.starts_with("cubic-bezier(")
+            || v.starts_with("blur(")
+            || v.starts_with("linear(")
+            || v.starts_with("steps(")
+            || is_duration_value(&v));
+
+    if is_explicit_color_value || (!is_non_color_motion_value && has_color_token_name(&n)) {
         DesignTokenCategory::Color
     } else if n.contains("font") || n.contains("leading") || n.contains("tracking") {
         DesignTokenCategory::Font
@@ -533,6 +685,64 @@ fn classify_token(name: &str, value: &str) -> DesignTokenCategory {
     } else {
         DesignTokenCategory::Other
     }
+}
+
+fn is_duration_value(v: &str) -> bool {
+    let num = v.strip_suffix("ms").or_else(|| v.strip_suffix('s'));
+    num.is_some_and(|s| !s.is_empty() && s.trim().parse::<f64>().is_ok())
+}
+
+fn has_color_token_name(n: &str) -> bool {
+    const SUBSTRINGS: &[&str] = &[
+        "color",
+        "-fg",
+        "-bg",
+        "-text",
+        "-ink",
+        "-border",
+        "-tint",
+        "-pale",
+        "-surface",
+        "-accent",
+        "-muted",
+        "-primary",
+        "-secondary",
+        "-danger",
+        "-warning",
+        "-success",
+        "-info",
+        "background",
+        "foreground",
+        "destructive",
+        "outline",
+        "brand",
+    ];
+    if SUBSTRINGS.iter().any(|s| n.contains(s)) {
+        return true;
+    }
+    let body = n.strip_prefix("--").unwrap_or(n);
+    body.split(['-', '_']).any(|seg| {
+        matches!(
+            seg,
+            "bg" | "fg"
+                | "ink"
+                | "text"
+                | "border"
+                | "ring"
+                | "surface"
+                | "accent"
+                | "muted"
+                | "primary"
+                | "secondary"
+                | "danger"
+                | "warning"
+                | "success"
+                | "info"
+                | "white"
+                | "black"
+                | "paper"
+        )
+    })
 }
 
 #[cfg(test)]
@@ -634,5 +844,76 @@ mod tests {
             .any(|t| t.name == "--spacing-section"));
         assert!(contract.theme_summary.ends_with('…'));
         assert!(!contract.theme_summary.ends_with("wor…"));
+    }
+
+    #[test]
+    fn prioritizes_semantic_tokens_and_var_targets_and_skips_motion_false_positives() {
+        use std::fmt::Write as _;
+        let dir = tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("src/app")).unwrap();
+        let mut css = String::from(":root {\n");
+        for i in 0..140 {
+            let _ = writeln!(css, "  --zz-raw-{i:03}: #abcdef;");
+        }
+        css.push_str("  --z-brand-dark: #14294a;\n");
+        css.push_str("  --z-paper: #ffffff;\n");
+        css.push_str("  --action-primary-bg: var(--z-brand-dark);\n");
+        css.push_str("  --action-primary-fg: var(--z-paper);\n");
+        css.push_str("  --action-tertiary-fg: var(--z-brand-dark);\n");
+        css.push_str("  --amber-dark: #8a5a00;\n");
+        css.push_str("  --amber-pale: #fcefd2;\n");
+        css.push_str("  --ink-strong: #14171f;\n");
+        css.push_str("  --aui-spring-bounce-dur: 800ms;\n");
+        css.push_str("  --aui-ease-t-color: cubic-bezier(0.25, 0.1, 0.25, 1);\n");
+        css.push_str("}\n");
+        fs::write(dir.path().join("src/app/globals.css"), css).unwrap();
+
+        let contract = scan_design_contract(dir.path(), &[], &[], 512 * 1024)
+            .unwrap()
+            .expect("expected design contract");
+
+        let by_name: BTreeMap<&str, DesignTokenCategory> = contract
+            .tokens
+            .iter()
+            .map(|t| (t.name.as_str(), t.category))
+            .collect();
+
+        assert_eq!(
+            by_name.get("--action-primary-bg"),
+            Some(&DesignTokenCategory::Color)
+        );
+        assert_eq!(
+            by_name.get("--action-primary-fg"),
+            Some(&DesignTokenCategory::Color)
+        );
+        assert_eq!(
+            by_name.get("--action-tertiary-fg"),
+            Some(&DesignTokenCategory::Color)
+        );
+        assert_eq!(
+            by_name.get("--z-brand-dark"),
+            Some(&DesignTokenCategory::Color)
+        );
+        assert_eq!(by_name.get("--z-paper"), Some(&DesignTokenCategory::Color));
+        assert_eq!(
+            by_name.get("--amber-dark"),
+            Some(&DesignTokenCategory::Color)
+        );
+        assert_eq!(
+            by_name.get("--amber-pale"),
+            Some(&DesignTokenCategory::Color)
+        );
+        assert_eq!(
+            by_name.get("--ink-strong"),
+            Some(&DesignTokenCategory::Color)
+        );
+        assert_ne!(
+            by_name.get("--aui-spring-bounce-dur"),
+            Some(&DesignTokenCategory::Color)
+        );
+        assert_ne!(
+            by_name.get("--aui-ease-t-color"),
+            Some(&DesignTokenCategory::Color)
+        );
     }
 }

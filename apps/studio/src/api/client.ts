@@ -43,6 +43,14 @@ export interface PromoteZoneResponse {
   surface_ids?: string[];
 }
 
+export interface ProbeRunReport {
+  url: string;
+  viewport_mobile_overflow_px: number;
+  viewport_desktop_overflow_px: number;
+  findings: DomProbeFinding[];
+  duration_ms: number;
+}
+
 export type PreviewSimulationMode =
   | "normal"
   | "loading"
@@ -318,6 +326,14 @@ export const api = {
       {
         method: "POST",
         body: JSON.stringify(findings),
+      },
+    ),
+  runLiveDomProbe: (surfaceId: string, url: string) =>
+    requestJson<ProbeRunReport>(
+      `/api/surfaces/${encodeURIComponent(surfaceId)}/probe-run`,
+      {
+        method: "POST",
+        body: JSON.stringify({ url }),
       },
     ),
   addSurfaceSignal: (surfaceId: string, signal: SurfaceSignal) =>

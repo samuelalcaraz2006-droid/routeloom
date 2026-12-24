@@ -2,9 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use routeloom_model::{ContrastCheckResult, DesignContract, DesignTokenCategory};
+use routeloom_model::{ContrastCheckResult, DesignContract};
 
 const MAX_CONTRAST_PAIRS: usize = 40;
+const MAX_VAR_DEPTH: usize = 8;
 
 /// Linearized-ready sRGB color with components normalized to `0.0..=1.0`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,19 +82,23 @@ pub fn parse_css_color(raw: &str) -> Option<Rgb> {
     None
 }
 
-/// Automatically pairs foreground and background color tokens in a [`DesignContract`]
-/// and returns WCAG 2.1 contrast results sorted worst-first (capped at 40 pairs).
+/// Automatically pairs foreground and background color tokens in a [`DesignContract`],
+/// recursively resolving `var(--...)` references (max depth 8, cycle-safe), and returns
+/// WCAG 2.1 contrast results sorted worst-first (capped at 40 pairs).
 #[must_use]
 pub fn compute_design_contrasts(design: &DesignContract) -> Vec<ContrastCheckResult> {
+    let raw_tokens: BTreeMap<&str, &str> = design
+        .tokens
+        .iter()
+        .map(|t| (t.name.as_str(), t.value.as_str()))
+        .collect();
+
     let mut colors: BTreeMap<String, (String, Rgb)> = BTreeMap::new();
     for token in &design.tokens {
-        if token.category != DesignTokenCategory::Color {
-            continue;
-        }
-        if let Some(rgb) = parse_css_color(&token.value) {
+        if let Some((resolved_css, rgb)) = resolve_css_color(&token.value, &raw_tokens) {
             colors
                 .entry(token.name.clone())
-                .or_insert_with(|| (token.value.clone(), rgb));
+                .or_insert((resolved_css, rgb));
         }
     }
     if colors.is_empty() {
@@ -103,49 +108,79 @@ pub fn compute_design_contrasts(design: &DesignContract) -> Vec<ContrastCheckRes
     let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
     let mut results: Vec<ContrastCheckResult> = Vec::new();
 
-    // 1. Explicit `--<prefix>-foreground` / `--<prefix>` pairs (shadcn / Tailwind convention).
-    for (name, (fg_val, fg_rgb)) in &colors {
+    let mut push_pair = |fg_name: &str, bg_name: &str| {
+        if fg_name == bg_name {
+            return;
+        }
+        let Some((fg_val, fg_rgb)) = colors.get(fg_name) else {
+            return;
+        };
+        let Some((bg_val, bg_rgb)) = colors.get(bg_name) else {
+            return;
+        };
+        if seen.insert((fg_name.to_owned(), bg_name.to_owned())) {
+            results.push(build_result(
+                fg_name, bg_name, fg_val, bg_val, *fg_rgb, *bg_rgb,
+            ));
+        }
+    };
+
+    let names: Vec<String> = colors.keys().cloned().collect();
+
+    // 1. `--<prefix>-foreground` / `--<prefix>` pairs (shadcn / Tailwind convention).
+    for name in &names {
         if let Some(prefix) = name.strip_suffix("-foreground") {
             let bg_name = if prefix == "-" || prefix.is_empty() {
-                "--background".to_owned()
+                "--background"
             } else {
-                prefix.to_owned()
+                prefix
             };
-            if let Some((bg_val, bg_rgb)) = colors.get(&bg_name) {
-                if seen.insert((name.clone(), bg_name.clone())) {
-                    results.push(build_result(
-                        name, &bg_name, fg_val, bg_val, *fg_rgb, *bg_rgb,
-                    ));
+            push_pair(name, bg_name);
+        }
+    }
+
+    // 2. `--<prefix>-fg` / `--<prefix>-bg` (and `--<prefix>-pale-fg` / `--<prefix>-pale`).
+    // 3. `--<prefix>-text` / `--<prefix>-bg` | `--<prefix>-tint` | `--<prefix>-surface`.
+    // 4. `--<prefix>-dark` / `--<prefix>-pale` | `--<prefix>-tint`.
+    for name in &names {
+        for (fg_suffix, bg_suffixes) in [
+            ("-fg", ["-bg"].as_slice()),
+            ("-text", ["-bg", "-tint", "-surface"].as_slice()),
+            ("-dark", ["-pale", "-tint"].as_slice()),
+        ] {
+            if let Some(prefix) = name.strip_suffix(fg_suffix) {
+                for bg_suffix in bg_suffixes {
+                    push_pair(name, &format!("{prefix}{bg_suffix}"));
+                }
+                if fg_suffix == "-fg" && (prefix.ends_with("-pale") || prefix.ends_with("-tint")) {
+                    push_pair(name, prefix);
                 }
             }
         }
     }
 
-    // 2. Semantic `--text-*`, `--ink-*`, `--fg-*` tokens evaluated against primary background.
+    // 5. Semantic `--text*`, `--ink*`, `--fg*` tokens evaluated against primary background.
     let primary_bg_candidates = [
         "--background",
         "--bg",
         "--surface-0",
         "--surface-s0",
+        "--paper",
+        "--white",
         "--bg-primary",
     ];
-    let primary_bg = primary_bg_candidates.iter().find_map(|k| {
-        colors
-            .get(*k)
-            .map(|(v, rgb)| ((*k).to_owned(), v.clone(), *rgb))
-    });
-
-    if let Some((bg_name, bg_val, bg_rgb)) = primary_bg {
-        for (name, (fg_val, fg_rgb)) in &colors {
-            if name == &bg_name {
-                continue;
-            }
-            let is_text_token =
-                name.starts_with("--text") || name.starts_with("--ink") || name.starts_with("--fg");
-            if is_text_token && seen.insert((name.clone(), bg_name.clone())) {
-                results.push(build_result(
-                    name, &bg_name, fg_val, &bg_val, *fg_rgb, bg_rgb,
-                ));
+    if let Some(bg_name) = primary_bg_candidates
+        .iter()
+        .copied()
+        .find(|k| colors.contains_key(*k))
+    {
+        for name in &names {
+            if name != bg_name
+                && (name.starts_with("--text")
+                    || name.starts_with("--ink")
+                    || name.starts_with("--fg"))
+            {
+                push_pair(name, bg_name);
             }
         }
     }
@@ -158,6 +193,94 @@ pub fn compute_design_contrasts(design: &DesignContract) -> Vec<ContrastCheckRes
     });
     results.truncate(MAX_CONTRAST_PAIRS);
     results
+}
+
+/// Resolves a CSS color expression, recursively expanding `var(--foo)` and `var(--foo, fallback)`
+/// against `tokens` up to `MAX_VAR_DEPTH` levels with cycle detection.
+/// Returns the concrete resolved CSS color value (never containing `var(`) and parsed [`Rgb`].
+#[must_use]
+pub fn resolve_css_color(raw: &str, tokens: &BTreeMap<&str, &str>) -> Option<(String, Rgb)> {
+    let mut visiting = BTreeSet::new();
+    resolve_css_color_inner(raw, tokens, MAX_VAR_DEPTH, &mut visiting)
+}
+
+fn resolve_css_color_inner(
+    raw: &str,
+    tokens: &BTreeMap<&str, &str>,
+    remaining_depth: usize,
+    visiting: &mut BTreeSet<String>,
+) -> Option<(String, Rgb)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(inner) = strip_func_case_insensitive(trimmed, "var(") {
+        if remaining_depth == 0 {
+            return None;
+        }
+        let (var_name, fallback) = split_var_args(inner);
+        let var_name = var_name.trim();
+        if var_name.starts_with("--") && visiting.insert(var_name.to_owned()) {
+            let resolved = tokens.get(var_name).and_then(|target| {
+                resolve_css_color_inner(target, tokens, remaining_depth - 1, visiting)
+            });
+            visiting.remove(var_name);
+            if resolved.is_some() {
+                return resolved;
+            }
+        }
+        return fallback
+            .and_then(|fb| resolve_css_color_inner(fb, tokens, remaining_depth - 1, visiting));
+    }
+
+    let rgb = parse_css_color(trimmed)?;
+    let concrete = normalize_concrete_css(trimmed, rgb);
+    Some((concrete, rgb))
+}
+
+fn strip_func_case_insensitive<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let trimmed = s.trim();
+    if trimmed.len() <= prefix.len() || !trimmed.ends_with(')') {
+        return None;
+    }
+    let head = trimmed.get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix) {
+        Some(&trimmed[prefix.len()..trimmed.len() - 1])
+    } else {
+        None
+    }
+}
+
+fn split_var_args(inner: &str) -> (&str, Option<&str>) {
+    let mut depth = 0usize;
+    for (idx, ch) in inner.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                return (&inner[..idx], Some(inner[idx + 1..].trim()));
+            }
+            _ => {}
+        }
+    }
+    (inner, None)
+}
+
+fn normalize_concrete_css(trimmed: &str, rgb: Rgb) -> String {
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with('#') || lower.starts_with("rgb(") || lower.starts_with("rgba(") {
+        lower
+    } else {
+        rgb_to_hex(rgb)
+    }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn rgb_to_hex(rgb: Rgb) -> String {
+    let r = (rgb.r.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let g = (rgb.g.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let b = (rgb.b.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 fn build_result(
@@ -336,7 +459,7 @@ fn parse_oklch_fn(inner: &str) -> Option<Rgb> {
 mod tests {
     use super::*;
     use chrono::Utc;
-    use routeloom_model::{DesignToken, RevHash};
+    use routeloom_model::{DesignToken, DesignTokenCategory, RevHash};
 
     #[test]
     fn black_white_contrast_is_21() {
@@ -394,5 +517,93 @@ mod tests {
         assert!(!checks[0].aa_normal);
         assert_eq!(checks[2].fg_token, "--foreground");
         assert!(checks[2].aaa_normal);
+    }
+
+    #[test]
+    fn resolves_chained_var_fallbacks_cycles_and_extended_conventions() {
+        let tok = |name: &str, value: &str, category: DesignTokenCategory| DesignToken {
+            name: name.to_owned(),
+            value: value.to_owned(),
+            category,
+            source_file: "tokens.css".to_owned(),
+        };
+        let design = DesignContract {
+            theme_summary: String::new(),
+            source_files: vec!["tokens.css".to_owned()],
+            canonical_glossary: Vec::new(),
+            anti_patterns: Vec::new(),
+            updated_at: Utc::now(),
+            rev_hash: RevHash::try_from("00000000".to_owned()).expect("hash"),
+            tokens: vec![
+                // Chained var across categories: --a -> --b -> #14294a
+                tok("--b", "#14294a", DesignTokenCategory::Other),
+                tok("--a", "var(--b)", DesignTokenCategory::Other),
+                tok(
+                    "--action-primary-bg",
+                    "var(--a)",
+                    DesignTokenCategory::Color,
+                ),
+                tok(
+                    "--action-primary-fg",
+                    "var(--missing-white, #ffffff)",
+                    DesignTokenCategory::Color,
+                ),
+                // Dark/pale convention
+                tok("--amber-dark", "#8a5a00", DesignTokenCategory::Color),
+                tok("--amber-pale", "#fcefd2", DesignTokenCategory::Color),
+                // Text/tint convention
+                tok("--badge-text", "#1b3563", DesignTokenCategory::Color),
+                tok("--badge-tint", "#edf2fa", DesignTokenCategory::Color),
+                // Cycle must not loop or panic
+                tok("--cycle-a", "var(--cycle-b)", DesignTokenCategory::Color),
+                tok("--cycle-b", "var(--cycle-a)", DesignTokenCategory::Color),
+                // Fallback after cycle/missing
+                tok(
+                    "--ink-body",
+                    "var(--cycle-a, #14171f)",
+                    DesignTokenCategory::Color,
+                ),
+                tok("--paper", "#ffffff", DesignTokenCategory::Other),
+            ],
+            components: Vec::new(),
+            approved_registries: Vec::new(),
+            expressiveness_by_zone: std::collections::BTreeMap::new(),
+            motion_profile: None,
+            art_direction: None,
+        };
+
+        let checks = compute_design_contrasts(&design);
+        assert!(checks
+            .iter()
+            .all(|c| !c.fg_value.contains("var(") && !c.bg_value.contains("var(")));
+
+        let action = checks
+            .iter()
+            .find(|c| c.fg_token == "--action-primary-fg" && c.bg_token == "--action-primary-bg")
+            .expect("expected --action-primary-fg / --action-primary-bg pair");
+        assert_eq!(action.fg_value, "#ffffff");
+        assert_eq!(action.bg_value, "#14294a");
+        assert!(action.aaa_normal);
+
+        let amber = checks
+            .iter()
+            .find(|c| c.fg_token == "--amber-dark" && c.bg_token == "--amber-pale")
+            .expect("expected --amber-dark / --amber-pale pair");
+        assert_eq!(amber.fg_value, "#8a5a00");
+        assert_eq!(amber.bg_value, "#fcefd2");
+        assert!(amber.aa_normal);
+
+        let badge = checks
+            .iter()
+            .find(|c| c.fg_token == "--badge-text" && c.bg_token == "--badge-tint")
+            .expect("expected --badge-text / --badge-tint pair");
+        assert!(badge.aaa_normal);
+
+        let ink = checks
+            .iter()
+            .find(|c| c.fg_token == "--ink-body" && c.bg_token == "--paper")
+            .expect("expected --ink-body / --paper pair");
+        assert_eq!(ink.fg_value, "#14171f");
+        assert_eq!(ink.bg_value, "#ffffff");
     }
 }

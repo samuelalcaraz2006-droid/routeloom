@@ -10,9 +10,9 @@ use crate::commands::{
     format_check_sarif, run_audit, run_check, run_compile, run_compliance_export, run_dev,
     run_diff, run_diff_ratchet, run_init, run_loom_pack_apply, run_loom_pack_list, run_mcp,
     run_pack_entity, run_pack_feature_contract, run_pack_focused, run_pack_ingestion,
-    run_pack_macro, run_pack_page_contract, run_pack_page_ia, run_probe_import, run_proposal_stage,
-    run_scan, run_scan_multistack, run_signals_import, run_slice, run_verify_contract, CliError,
-    CompileFormat,
+    run_pack_macro, run_pack_page_contract, run_pack_page_ia, run_probe_import, run_probe_run,
+    run_proposal_stage, run_scan, run_scan_multistack, run_signals_import, run_slice,
+    run_verify_contract, CliError, CompileFormat,
 };
 
 #[derive(Debug, Parser)]
@@ -215,6 +215,17 @@ enum LoomPackCommand {
 
 #[derive(Debug, Subcommand)]
 enum ProbeCommand {
+    /// Run a real headless Chrome CDP DOM probe against a loopback URL.
+    Run {
+        /// Target loopback URL (`http://127.0.0.1:<port>/...` or `http://localhost:<port>/...`).
+        url: String,
+        /// Optional Surface ID (`surf_*`) to persist findings into `.routeloom/surfaces/`.
+        #[arg(long)]
+        surface: Option<String>,
+        /// Emit structured JSON `ProbeRunReport`.
+        #[arg(long)]
+        json: bool,
+    },
     /// Import DOM probe findings JSON into `.routeloom/surfaces/`.
     Import {
         /// Path to a JSON file containing DOM probe findings.
@@ -665,6 +676,31 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
             Ok(ExitCode::SUCCESS)
         }
         Commands::Probe { command } => match command {
+            ProbeCommand::Run { url, surface, json } => {
+                let report = run_probe_run(&cli.root, &url, surface.as_deref())?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    println!(
+                        "Probed {} in {} ms — mobile overflow: {}px, desktop overflow: {}px, {} finding(s).",
+                        report.url,
+                        report.duration_ms,
+                        report.viewport_mobile_overflow_px,
+                        report.viewport_desktop_overflow_px,
+                        report.findings.len()
+                    );
+                    for f in &report.findings {
+                        println!(
+                            "  [{}][{}][{}] {}: {}",
+                            f.viewport, f.severity, f.kind, f.selector, f.message
+                        );
+                    }
+                    if let Some(sid) = surface {
+                        println!("Persisted findings to surface `{sid}`.");
+                    }
+                }
+                Ok(ExitCode::SUCCESS)
+            }
             ProbeCommand::Import {
                 file,
                 surface,

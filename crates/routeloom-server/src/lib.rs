@@ -9,6 +9,7 @@ pub mod error;
 pub mod ingest;
 pub mod preview_profiles;
 pub mod preview_proxy;
+pub mod probe_runner;
 pub mod routes;
 pub mod security;
 pub mod server;
@@ -38,6 +39,10 @@ pub use preview_profiles::{
     PreviewProfileStore, PreviewSimulationMode, UpsertPreviewProfileInput,
 };
 pub use preview_proxy::{extract_profile_host, preview_proxy_middleware};
+pub use probe_runner::{
+    find_chrome_binary, run_dom_probe, validate_loopback_probe_url, ProbeRunReport,
+    ValidatedProbeUrl,
+};
 pub use security::{constant_time_eq, TOKEN_COOKIE, TOKEN_HEADER};
 pub use server::{
     build_router, serve_until_ctrl_c, spawn_server, RunningServer, ServerConfig, DEFAULT_PORT,

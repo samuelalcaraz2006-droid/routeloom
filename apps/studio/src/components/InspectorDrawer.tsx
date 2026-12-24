@@ -143,6 +143,8 @@ export function InspectorDrawer() {
   const [newSignalSummary, setNewSignalSummary] = useState("");
   const [newSignalCount, setNewSignalCount] = useState(1);
   const [submittingSignal, setSubmittingSignal] = useState(false);
+  const [probeUrl, setProbeUrl] = useState("http://127.0.0.1:3000/");
+  const [runningProbe, setRunningProbe] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [guardDeleteOpen, setGuardDeleteOpen] = useState(false);
 
@@ -150,6 +152,10 @@ export function InspectorDrawer() {
     setDraftTitle(surface?.title ?? "");
     setDraftSummary(surface?.summary ?? "");
     setDraftZone(surface?.zone ?? "");
+    const rawRoute = surface?.code_binding?.route_pattern?.trim() ?? "/";
+    const normalizedRoute = rawRoute.startsWith("/") ? rawRoute : `/${rawRoute}`;
+    setProbeUrl(`http://127.0.0.1:3000${normalizedRoute}`);
+    setRunningProbe(false);
     setNewEdgeTarget("");
     setNewEdgeTrigger("");
     setSignalFormOpen(false);
@@ -157,7 +163,13 @@ export function InspectorDrawer() {
     setNewSignalCount(1);
     setConfirmDelete(false);
     setGuardDeleteOpen(false);
-  }, [surface?.id, surface?.title, surface?.summary, surface?.zone]);
+  }, [
+    surface?.id,
+    surface?.title,
+    surface?.summary,
+    surface?.zone,
+    surface?.code_binding?.route_pattern,
+  ]);
 
   const availableZones = useMemo(() => {
     const set = new Set<string>();
@@ -241,6 +253,26 @@ export function InspectorDrawer() {
       );
     } finally {
       setSubmittingSignal(false);
+    }
+  }
+
+  async function handleRunLiveProbe() {
+    if (!surface || !probeUrl.trim()) {
+      return;
+    }
+    setRunningProbe(true);
+    try {
+      const report = await api.runLiveDomProbe(surface.id, probeUrl.trim());
+      await refreshGraph();
+      setToast(
+        `Sonde DOM terminée : ${report.findings.length} constat(s) (${report.duration_ms} ms).`,
+      );
+    } catch (err) {
+      setToast(
+        err instanceof Error ? err.message : "Échec de la sonde DOM live.",
+      );
+    } finally {
+      setRunningProbe(false);
     }
   }
 
@@ -1302,6 +1334,42 @@ export function InspectorDrawer() {
                   ))}
                 </ul>
               )}
+
+              <div
+                className="space-y-1.5 rounded-[10px] border p-2"
+                style={{
+                  backgroundColor: "var(--surface-s1)",
+                  borderColor: "var(--outline-low)",
+                }}
+              >
+                <label
+                  htmlFor="dom-probe-url"
+                  className="block text-[10px] font-medium"
+                  style={{ color: "var(--text-med)" }}
+                >
+                  URL loopback locale
+                </label>
+                <input
+                  id="dom-probe-url"
+                  type="url"
+                  value={probeUrl}
+                  onChange={(e) => setProbeUrl(e.target.value)}
+                  placeholder="http://127.0.0.1:3000/"
+                  className="at-input font-mono-code w-full px-2 py-1 text-[10px]"
+                />
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  className="w-full"
+                  disabled={runningProbe || !probeUrl.trim()}
+                  onClick={() => void handleRunLiveProbe()}
+                >
+                  <MonitorSmartphone className="h-3 w-3" aria-hidden="true" />
+                  <span>
+                    {runningProbe ? "Sonde DOM en cours…" : "Lancer sonde DOM live"}
+                  </span>
+                </Button>
+              </div>
 
               <p
                 className="rounded-[10px] border px-2.5 py-2 text-[10px] leading-relaxed"

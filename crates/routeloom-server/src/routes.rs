@@ -1021,6 +1021,41 @@ pub async fn post_surface_dom_probe(
 }
 
 #[derive(Debug, Deserialize)]
+pub struct ProbeRunRequest {
+    pub url: String,
+}
+
+pub async fn post_surface_probe_run(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+    Json(req): Json<ProbeRunRequest>,
+) -> Result<Json<crate::probe_runner::ProbeRunReport>, ServerError> {
+    let surface_id: SurfaceId = id_raw.parse()?;
+    let validated = crate::probe_runner::validate_loopback_probe_url(&req.url)?;
+
+    let mut surface = {
+        let guard = read_graph(&state)?;
+        guard
+            .surface(&surface_id)
+            .cloned()
+            .ok_or_else(|| ServerError::NotFound(format!("surface `{surface_id}` not found")))?
+    };
+
+    let target_url = validated.url;
+    let report =
+        tokio::task::spawn_blocking(move || crate::probe_runner::run_dom_probe(&target_url))
+            .await
+            .map_err(|err| ServerError::Conflict(format!("probe task panicked: {err}")))??;
+
+    surface.dom_probe_findings.clone_from(&report.findings);
+    surface.updated_at = Utc::now();
+    state.store.save_surface(&mut surface)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(report))
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(untagged)]
 pub enum SurfaceSignalsRequest {
     Many(Vec<SurfaceSignal>),
