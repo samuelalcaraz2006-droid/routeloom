@@ -154,7 +154,110 @@ export interface TrackerSyncResponse {
   payload: unknown;
   live_executed?: boolean;
   live_refused: boolean;
+  created_links?: TrackerLink[];
   notice?: string;
+}
+
+export interface TrackerPullResponse {
+  provider: TrackerSyncProviderId;
+  updated_count: number;
+  checked_count: number;
+  links: TrackerLink[];
+  live_executed: boolean;
+  live_refused: boolean;
+  notice?: string;
+}
+
+export interface HubLease {
+  lease_id: string;
+  agent_id: string;
+  repo_id: string;
+  scopes: string[];
+  ttl_seconds: number;
+  pr_number?: number | null;
+  contract_hash?: string | null;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface HubCollisionMatrixEntry {
+  lease_a: string;
+  lease_b: string;
+  agent_a: string;
+  agent_b: string;
+  repo_id: string;
+  overlapping_scopes: string[];
+}
+
+export interface HubRecentCollision {
+  timestamp: string;
+  repo_id: string;
+  requesting_agent: string;
+  requested_scopes: string[];
+  conflicting_lease_ids: string[];
+  conflicting_agents: string[];
+  overlapping_scopes: string[];
+  provenance_hash: string;
+}
+
+export interface HubMergeOrderEntry {
+  rank: number;
+  pr_number: number;
+  repo_id: string;
+  agent_ids: string[];
+  lease_ids: string[];
+  scopes: string[];
+  expires_at: string;
+  overlap_count: number;
+  depends_on_prs: number[];
+  rationale: string;
+}
+
+export interface HubProvenanceEvent {
+  seq: number;
+  timestamp: string;
+  event_type: string;
+  agent_id: string;
+  lease_id?: string | null;
+  pr_number?: number | null;
+  scopes: string[];
+  event_hash: string;
+}
+
+export interface HubStatusResponse {
+  connected: boolean;
+  hub_url?: string | null;
+  repo_id?: string | null;
+  active_leases: HubLease[];
+  collision_matrix: HubCollisionMatrixEntry[];
+  recent_collisions: HubRecentCollision[];
+  merge_order: HubMergeOrderEntry[];
+  recent_provenance: HubProvenanceEvent[];
+  chain_valid?: boolean | null;
+  error?: string | null;
+}
+
+export interface HubLeaseAcquireRequest {
+  agent_id: string;
+  repo_id?: string;
+  scopes: string[];
+  ttl_seconds: number;
+  pr_number?: number;
+}
+
+export interface HubLeaseConflictDetail {
+  lease_id: string;
+  agent_id: string;
+  pr_number?: number | null;
+  overlapping_scopes: string[];
+}
+
+export interface HubLeaseAcquireResult {
+  ok: boolean;
+  status: number;
+  lease?: HubLease;
+  conflicts?: HubLeaseConflictDetail[];
+  error?: string;
 }
 
 export interface LoomPackMeta {
@@ -561,6 +664,51 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ provider, dry_run: dryRun }),
     }),
+  pullTrackerStatus: (provider: TrackerSyncProviderId) =>
+    requestJson<TrackerPullResponse>("/api/tracker/pull", {
+      method: "POST",
+      body: JSON.stringify({ provider }),
+    }),
+  fetchHubStatus: (repoId?: string) =>
+    requestJson<HubStatusResponse>(
+      repoId
+        ? `/api/hub/status?repo_id=${encodeURIComponent(repoId)}`
+        : "/api/hub/status",
+    ),
+  saveHubConfig: (hubUrl: string | null) =>
+    requestJson<HubStatusResponse>("/api/hub/config", {
+      method: "PUT",
+      body: JSON.stringify({ hub_url: hubUrl }),
+    }),
+  acquireHubLease: async (
+    req: HubLeaseAcquireRequest,
+  ): Promise<HubLeaseAcquireResult> => {
+    const res = await fetch("/api/hub/leases", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      lease?: HubLease;
+      conflicts?: HubLeaseConflictDetail[];
+    };
+    if (res.ok) {
+      return { ok: true, status: res.status, lease: body.lease };
+    }
+    return {
+      ok: false,
+      status: res.status,
+      conflicts: body.conflicts,
+      error: body.error ?? `HTTP ${res.status}`,
+    };
+  },
+  releaseHubLease: (leaseId: string) =>
+    requestJson<{ deleted: boolean; lease_id: string }>(
+      `/api/hub/leases/${encodeURIComponent(leaseId)}`,
+      { method: "DELETE" },
+    ),
   fetchLoomPacks: () => requestJson<LoomPackMeta[]>("/api/loom-packs"),
   applyLoomPack: (packId: string) =>
     requestJson<LoomPackApplyResult>("/api/loom-packs/apply", {

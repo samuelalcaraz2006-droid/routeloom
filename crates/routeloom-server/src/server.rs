@@ -134,6 +134,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/ai/art-direction",
             post(crate::ai_routes::post_ai_art_direction),
         )
+        .route("/hub/status", get(crate::hub_client::get_hub_status))
+        .route("/hub/config", put(crate::hub_client::put_hub_config))
+        .route("/hub/leases", post(crate::hub_client::post_hub_lease))
+        .route(
+            "/hub/leases/{lease_id}",
+            axum::routing::delete(crate::hub_client::delete_hub_lease),
+        )
         .route("/parity", get(routes::get_parity))
         .route("/audit", get(routes::get_audit))
         .route(
@@ -268,6 +275,10 @@ fn domain_api_routes() -> Router<Arc<AppState>> {
         .route(
             "/tracker/sync",
             post(crate::tracker_sync::post_tracker_sync),
+        )
+        .route(
+            "/tracker/pull",
+            post(crate::tracker_sync::post_tracker_pull),
         )
 }
 

@@ -118,6 +118,7 @@ export function SpecsExportView() {
   const objects = useStudioStore((s) => s.objects);
   const scenarios = useStudioStore((s) => s.scenarios);
   const statuses = useStudioStore((s) => s.statuses);
+  const refreshGraph = useStudioStore((s) => s.refreshGraph);
   const setToast = useStudioStore((s) => s.setToast);
 
   const [subView, setSubView] = useState<SubView>("spec");
@@ -134,8 +135,14 @@ export function SpecsExportView() {
   const [trackerProviders, setTrackerProviders] = useState<TrackerProviderInfo[]>([]);
   const [syncProvider, setSyncProvider] = useState<TrackerSyncProviderId>("linear");
   const [syncLoading, setSyncLoading] = useState(false);
+  const [pullLoading, setPullLoading] = useState(false);
   const [syncResult, setSyncResult] = useState<TrackerSyncResponse | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
+
+  const activeProviderInfo = useMemo(
+    () => trackerProviders.find((p) => p.id === syncProvider) ?? null,
+    [trackerProviders, syncProvider],
+  );
 
   useEffect(() => {
     let active = true;
@@ -172,6 +179,50 @@ export function SpecsExportView() {
       );
     } finally {
       setSyncLoading(false);
+    }
+  }
+
+  async function handleSyncTrackerLive(provider: TrackerSyncProviderId = syncProvider) {
+    setSyncProvider(provider);
+    setSyncLoading(true);
+    setSyncError(null);
+    try {
+      const response = await api.syncTracker(provider, false);
+      setSyncResult(response);
+      if (response.live_executed) {
+        await refreshGraph();
+        const created = response.created_links?.length ?? response.plan.to_create.length;
+        setToast(`Synchronisation live ${provider} effectuée (${created} ticket(s) lié(s)).`);
+      } else {
+        setToast(response.notice ?? `Écriture live ${provider} refusée.`);
+      }
+    } catch (err) {
+      setSyncError(
+        err instanceof Error ? err.message : `Synchronisation live ${provider} indisponible.`,
+      );
+    } finally {
+      setSyncLoading(false);
+    }
+  }
+
+  async function handlePullTracker(provider: TrackerSyncProviderId = syncProvider) {
+    setSyncProvider(provider);
+    setPullLoading(true);
+    setSyncError(null);
+    try {
+      const response = await api.pullTrackerStatus(provider);
+      if (response.live_executed) {
+        await refreshGraph();
+        setToast(
+          `Statuts ${provider} tirés (${response.updated_count} mis à jour sur ${response.checked_count}).`,
+        );
+      } else {
+        setToast(response.notice ?? `Pull live ${provider} refusé.`);
+      }
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : `Pull statuts ${provider} indisponible.`);
+    } finally {
+      setPullLoading(false);
     }
   }
 
@@ -554,10 +605,29 @@ export function SpecsExportView() {
                     </p>
                   </div>
                 </div>
-                <Chip tone="neutral" dot className="px-2 py-0 text-[10px]">
-                  Local-first · 0 écriture live
-                </Chip>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {activeProviderInfo && (
+                    <Chip tone="neutral" mono className="px-2 py-0 text-[10px]">
+                      {activeProviderInfo.token_env_var}
+                    </Chip>
+                  )}
+                  <Chip
+                    tone={activeProviderInfo?.live_write_available ? "success" : "neutral"}
+                    dot
+                    className="px-2 py-0 text-[10px]"
+                  >
+                    {activeProviderInfo?.live_write_available
+                      ? "Live prêt"
+                      : "Local-first · 0 écriture live"}
+                  </Chip>
+                </div>
               </div>
+
+              {activeProviderInfo?.notice && (
+                <p className="text-[11px]" style={{ color: "var(--text-med)" }}>
+                  {activeProviderInfo.notice}
+                </p>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="at-switcher" role="group" aria-label="Choisir le tracker">
@@ -577,20 +647,38 @@ export function SpecsExportView() {
                   ))}
                 </div>
 
-                <Button
-                  variant="primary"
-                  size="xs"
-                  disabled={syncLoading}
-                  onClick={() => void handleSyncTrackerDryRun(syncProvider)}
-                >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${syncLoading ? "animate-spin" : ""}`}
-                    aria-hidden="true"
-                  />
-                  <span>
-                    {syncLoading ? "Simulation..." : "Prévisualiser la sync (dry-run)"}
-                  </span>
-                </Button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    disabled={syncLoading || pullLoading}
+                    onClick={() => void handleSyncTrackerDryRun(syncProvider)}
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${syncLoading ? "animate-spin" : ""}`}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {syncLoading ? "Simulation..." : "Prévisualiser la sync (dry-run)"}
+                    </span>
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    disabled={!activeProviderInfo?.live_write_available || syncLoading || pullLoading}
+                    onClick={() => void handleSyncTrackerLive(syncProvider)}
+                  >
+                    <span>Synchroniser en live</span>
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    disabled={!activeProviderInfo?.live_write_available || syncLoading || pullLoading}
+                    onClick={() => void handlePullTracker(syncProvider)}
+                  >
+                    <span>{pullLoading ? "Pull..." : "Tirer les statuts (Pull)"}</span>
+                  </Button>
+                </div>
               </div>
 
               {syncError && (

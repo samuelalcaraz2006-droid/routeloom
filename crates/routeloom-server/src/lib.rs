@@ -7,6 +7,7 @@ pub mod compliance_signals;
 pub mod daemon_info;
 pub mod design_registries;
 pub mod error;
+pub mod hub_client;
 pub mod ingest;
 pub mod preview_profiles;
 pub mod preview_proxy;
@@ -47,6 +48,10 @@ pub use design_registries::{
     DEFAULT_SHADCN_REGISTRY_INDEX_URL, REGISTRY_CACHE_FILENAME, REGISTRY_CACHE_TTL_SECS,
 };
 pub use error::ServerError;
+pub use hub_client::{
+    probe_hub_status, validate_hub_url, HubClientStore, HubConfigRequest, HubStatusQuery,
+    HubStatusResponse, StoredHubConfig, HUB_CONFIG_FILENAME, HUB_HTTP_TIMEOUT, HUB_URL_ENV,
+};
 pub use ingest::{hydrate_objects_for_persona, run_full_ingestion, IngestionApplySummary};
 pub use preview_profiles::{
     default_data_dir, validate_loopback_upstream, validate_profile_id, PreviewProfile,

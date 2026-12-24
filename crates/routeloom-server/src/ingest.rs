@@ -2,15 +2,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use routeloom_model::{
-    ApiEndpointAudit, CanvasLayout, CanvasNodeLayout, CodeBinding, Decision, DecisionId,
-    DomainObject, EdgeKind, EntityId, Fidelity, ObjectId, Persona, Proposal, ProposalId,
-    ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef, RevHash, Scenario,
-    ScenarioId, ScenarioStep, SqlPolicySummary, StateCoverage, Surface, SurfaceEdge, SurfaceId,
-    SurfaceSignal, SurfaceStateKey, SurfaceStates, SurfaceStatus,
+    ApiEndpointAudit, BindingConfidence, BindingOrigin, CanvasLayout, CanvasNodeLayout,
+    CodeBinding, Decision, DecisionId, DomainObject, EdgeKind, EntityId, Fidelity, ObjectField,
+    ObjectId, Persona, Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch,
+    ProposalState, ProposalTargetRef, RelativePath, RevHash, Scenario, ScenarioId, ScenarioStep,
+    SqlPolicySummary, StateCoverage, Surface, SurfaceEdge, SurfaceId, SurfaceKind, SurfaceSignal,
+    SurfaceStateKey, SurfaceStates, SurfaceStatus,
 };
 use routeloom_ports::{
     compute_scan_diff, DiscoveredEdge, DiscoveredRlsPolicy, DomainScannerPort, ScanDiff,
     ScanOptions, ScanResult, ScannerPort, SqlScanOptions, SqlScanResult,
+};
+use routeloom_scanner_multistack::{
+    scan_multistack, MultistackEntity, MultistackKind, MultistackRoute,
 };
 use routeloom_scanner_nextjs::backend::audit_source_files_security;
 use routeloom_scanner_nextjs::{
@@ -100,6 +104,8 @@ pub fn run_full_ingestion(
         None
     };
 
+    let multistack_scan = scan_multistack(repo_root).ok();
+
     if !apply {
         return Ok((scan, diff, sql_scan, None));
     }
@@ -108,7 +114,7 @@ pub fn run_full_ingestion(
     let placeholder_hash: RevHash = "00000000".parse()?;
     let mut summary = IngestionApplySummary::default();
 
-    let (object_lookup, objects_created, objects_updated) = upsert_domain_objects(
+    let (mut object_lookup, objects_created, objects_updated) = upsert_domain_objects(
         store,
         existing,
         sql_scan.as_ref(),
@@ -119,7 +125,19 @@ pub fn run_full_ingestion(
     summary.objects_created = objects_created;
     summary.objects_updated = objects_updated;
 
-    let surface_outcome = upsert_surfaces(
+    if let Some(ref ms) = multistack_scan {
+        let ms_objects_created = materialize_multistack_objects(
+            store,
+            existing,
+            &ms.entities,
+            &mut object_lookup,
+            now,
+            &placeholder_hash,
+        )?;
+        summary.objects_created += ms_objects_created;
+    }
+
+    let mut surface_outcome = upsert_surfaces(
         store,
         &existing.surfaces,
         &scan,
@@ -134,6 +152,20 @@ pub fn run_full_ingestion(
     summary.edges_wired = surface_outcome.edges_wired;
     summary.server_actions_audited = server_actions_audited;
     summary.overlay_routes_attached = surface_outcome.overlay_routes_attached;
+
+    if scan.surfaces.is_empty() {
+        if let Some(ref ms) = multistack_scan {
+            let ms_surfaces_created = materialize_multistack_surfaces(
+                store,
+                &existing.surfaces,
+                &ms.routes,
+                &mut surface_outcome.saved,
+                now,
+                &placeholder_hash,
+            )?;
+            summary.surfaces_created += ms_surfaces_created;
+        }
+    }
 
     summary.layout_placed = auto_layout_new_surfaces(
         store,
@@ -975,6 +1007,210 @@ fn quarantine_persona_drafts(
     }
 
     Ok(proposed)
+}
+
+fn materialize_multistack_objects(
+    store: &RepoStore,
+    existing: &RepoSnapshot,
+    entities: &[MultistackEntity],
+    object_lookup: &mut BTreeMap<String, ObjectId>,
+    now: DateTime<Utc>,
+    placeholder_hash: &RevHash,
+) -> Result<usize, ServerError> {
+    let mut created = 0_usize;
+
+    for entity in entities {
+        if !matches!(
+            entity.stack,
+            MultistackKind::Prisma | MultistackKind::Drizzle
+        ) {
+            continue;
+        }
+        let name_key = normalize_table_key(&entity.name);
+        let table_key = entity
+            .table_name
+            .as_deref()
+            .map(normalize_table_key)
+            .filter(|k| !k.is_empty());
+
+        let already_exists = (!name_key.is_empty() && object_lookup.contains_key(&name_key))
+            || table_key
+                .as_ref()
+                .is_some_and(|tk| object_lookup.contains_key(tk))
+            || existing.objects.values().any(|obj| {
+                normalize_table_key(&obj.name) == name_key
+                    || obj.table_name.as_deref().is_some_and(|t| {
+                        let existing_tk = normalize_table_key(t);
+                        existing_tk == name_key
+                            || table_key.as_deref() == Some(existing_tk.as_str())
+                    })
+            });
+        if already_exists {
+            continue;
+        }
+
+        let stack_label = match entity.stack {
+            MultistackKind::Prisma => "Prisma",
+            MultistackKind::Drizzle => "Drizzle",
+            _ => "schema",
+        };
+        let fields: Vec<ObjectField> = entity
+            .fields
+            .iter()
+            .filter(|f| !f.trim().is_empty())
+            .map(|f| ObjectField {
+                name: f.trim().to_owned(),
+                field_type: "unknown".to_owned(),
+                required: false,
+                notes: format!(
+                    "Discovered via {stack_label} schema ({})",
+                    entity.source_file
+                ),
+            })
+            .collect();
+
+        let mut obj = DomainObject {
+            id: ObjectId::generate(),
+            name: entity.name.clone(),
+            description: format!(
+                "Discovered {stack_label} model `{}` ({})",
+                entity.name, entity.source_file
+            ),
+            table_name: entity.table_name.clone(),
+            rls_enabled: None,
+            created_at: now,
+            updated_at: now,
+            rev_hash: placeholder_hash.clone(),
+            endpoints: Vec::new(),
+            fields,
+            raw_policies: Vec::new(),
+            endpoint_audits: Vec::new(),
+            rls_matrix: BTreeMap::new(),
+            validated_refs: BTreeMap::new(),
+            lifecycle: None,
+        };
+        store.save_object(&mut obj)?;
+        register_object_lookup(object_lookup, &obj);
+        created += 1;
+    }
+
+    Ok(created)
+}
+
+fn materialize_multistack_surfaces(
+    store: &RepoStore,
+    existing: &BTreeMap<SurfaceId, Surface>,
+    routes: &[MultistackRoute],
+    saved: &mut BTreeMap<SurfaceId, Surface>,
+    now: DateTime<Utc>,
+    placeholder_hash: &RevHash,
+) -> Result<usize, ServerError> {
+    let mut known_routes: BTreeSet<String> = existing
+        .values()
+        .chain(saved.values())
+        .filter_map(|s| s.code_binding.as_ref().map(|b| b.route_pattern.clone()))
+        .collect();
+    let mut created = 0_usize;
+
+    for route in routes {
+        if !matches!(
+            route.stack,
+            MultistackKind::ViteReactRouter | MultistackKind::SvelteKit | MultistackKind::Nuxt
+        ) {
+            continue;
+        }
+        let pattern = if route.path.trim().is_empty() {
+            "/".to_owned()
+        } else {
+            route.path.trim().to_owned()
+        };
+        if !known_routes.insert(pattern.clone()) {
+            continue;
+        }
+        let Ok(entry_file) = RelativePath::try_from(route.source_file.clone()) else {
+            continue;
+        };
+        let stack_label = match route.stack {
+            MultistackKind::ViteReactRouter => "vite-react-router",
+            MultistackKind::SvelteKit => "sveltekit",
+            MultistackKind::Nuxt => "nuxt",
+            _ => "multistack",
+        };
+        let mut surface = Surface {
+            id: SurfaceId::generate(),
+            title: title_from_route_pattern(&pattern),
+            summary: format!("Discovered {stack_label} route `{pattern}`"),
+            kind: SurfaceKind::Page,
+            channel: None,
+            fidelity: Fidelity::LiveMockup,
+            status: SurfaceStatus::Existing,
+            archetype: None,
+            zone: zone_from_route_pattern(&pattern),
+            external_entry: pattern == "/",
+            object_refs: Vec::new(),
+            direct_object_refs: Vec::new(),
+            replaces_surface_id: None,
+            code_binding: Some(CodeBinding {
+                route_pattern: pattern.clone(),
+                entry_file,
+                fingerprint: format!("{stack_label}:{pattern}"),
+                origin: BindingOrigin::Manual,
+                confidence: BindingConfidence::Heuristic,
+            }),
+            states: SurfaceStates::default(),
+            edges: Vec::new(),
+            signals: vec![SurfaceSignal {
+                id: format!("multistack:{stack_label}"),
+                source: "scanner-multistack".to_owned(),
+                severity: "info".to_owned(),
+                summary: format!("Discovered via {stack_label} scanner"),
+                count: 1,
+            }],
+            dom_probe_findings: Vec::new(),
+            wireframe: None,
+            validated_refs: BTreeMap::new(),
+            created_at: now,
+            updated_at: now,
+            rev_hash: placeholder_hash.clone(),
+        };
+        store.save_surface(&mut surface)?;
+        saved.insert(surface.id.clone(), surface);
+        created += 1;
+    }
+
+    Ok(created)
+}
+
+fn title_from_route_pattern(route: &str) -> String {
+    let trimmed = route.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        return "Home".to_owned();
+    }
+    trimmed
+        .split('/')
+        .filter(|seg| !seg.is_empty())
+        .map(|seg| {
+            let mut chars = seg.chars();
+            match chars.next() {
+                None => String::new(),
+                Some(first) => {
+                    let mut word = first.to_uppercase().to_string();
+                    word.push_str(&chars.as_str().replace(['-', '_'], " "));
+                    word
+                }
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn zone_from_route_pattern(route: &str) -> Option<String> {
+    let first = route
+        .trim()
+        .trim_matches('/')
+        .split('/')
+        .find(|seg| !seg.is_empty() && !seg.starts_with(':') && !seg.starts_with('['))?;
+    Some(first.to_ascii_lowercase())
 }
 
 fn normalize_table_key(raw: &str) -> String {

@@ -11,6 +11,7 @@ use tokio::sync::broadcast;
 use crate::agent_ops::AgentOpsStore;
 use crate::ai_providers::AiConfigStore;
 use crate::error::ServerError;
+use crate::hub_client::HubClientStore;
 use crate::preview_profiles::PreviewProfileStore;
 use crate::preview_proxy::{build_proxy_client, ProxyHttpClient};
 use crate::user_prefs::UserPreferencesStore;
@@ -24,8 +25,10 @@ pub struct AppState {
     pub events_tx: broadcast::Sender<DaemonEvent>,
     pub preview_profiles: PreviewProfileStore,
     pub ai_config: AiConfigStore,
+    pub hub_client: HubClientStore,
     pub user_prefs: UserPreferencesStore,
     pub agent_ops: AgentOpsStore,
+    pub project_id: String,
     pub proxy_client: ProxyHttpClient,
     history: RwLock<VecDeque<DaemonEvent>>,
     seq: AtomicU64,
@@ -63,6 +66,7 @@ impl AppState {
             None => PreviewProfileStore::for_project(&project_id)?,
         };
         let ai_config = AiConfigStore::new_at(preview_profiles.repo_dir());
+        let hub_client = HubClientStore::new_at(preview_profiles.repo_dir());
         let user_prefs = UserPreferencesStore::new_at(preview_profiles.repo_dir());
         let agent_ops = AgentOpsStore::new_at(preview_profiles.repo_dir());
         let graph = ProductGraph::from_snapshot(snapshot);
@@ -74,8 +78,10 @@ impl AppState {
             events_tx,
             preview_profiles,
             ai_config,
+            hub_client,
             user_prefs,
             agent_ops,
+            project_id,
             proxy_client: build_proxy_client(),
             history: RwLock::new(VecDeque::new()),
             seq: AtomicU64::new(0),

@@ -37,10 +37,12 @@ import type {
   SurfaceKind,
   SurfaceStateKey,
 } from "../generated";
+import { api, type HubStatusResponse } from "../api/client";
 import { generateUlidId, useStudioStore } from "../store/useStudioStore";
 import { CanvasEdgePopover } from "./CanvasEdgePopover";
 import { CanvasNoteNode, type CanvasNoteColor } from "./CanvasNoteNode";
 import { CanvasZoneFrame } from "./CanvasZoneFrame";
+import { HubRadarDrawer } from "./HubRadarDrawer";
 import { SURFACE_STATES, SurfaceNode } from "./SurfaceNode";
 import { Button, Chip, InfoNote, InlineMarkdown } from "./ui";
 
@@ -283,7 +285,31 @@ export function CanvasView() {
   const [jumpQuery, setJumpQuery] = useState("");
   const [jumpOpen, setJumpOpen] = useState(false);
   const [zoneOverviewOpen, setZoneOverviewOpen] = useState(false);
+  const [hubDrawerOpen, setHubDrawerOpen] = useState(false);
+  const [hubStatus, setHubStatus] = useState<HubStatusResponse | null>(null);
   const [fitRequest, setFitRequest] = useState<FitRequest | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const poll = () => {
+      void api
+        .fetchHubStatus()
+        .then((next) => {
+          if (active && next && typeof next.connected === "boolean") {
+            setHubStatus(next);
+          }
+        })
+        .catch(() => {
+          // Graceful silent fallback when offline or in unit tests.
+        });
+    };
+    poll();
+    const timer = window.setInterval(poll, 15000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
   const [history, setHistory] = useState<{
     past: CanvasHistoryEntry[];
     future: CanvasHistoryEntry[];
@@ -1183,14 +1209,35 @@ export function CanvasView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <span
-            title="Mode local-first actif — compatible avec routeloom-hub optionnel (leases sémantiques, ordre de fusion et provenance sans stockage de code)."
-            className="inline-flex shrink-0 items-center"
-          >
-            <Chip tone="neutral" dot className="px-2 py-0.5 text-[10px]">
-              Hub: mode local-first
-            </Chip>
-          </span>
+          {(() => {
+            const hubConnected = Boolean(hubStatus?.connected);
+            const leaseCount = hubStatus?.active_leases?.length ?? 0;
+            const collisionCount =
+              (hubStatus?.collision_matrix?.length ?? 0) +
+              (hubStatus?.recent_collisions?.length ?? 0);
+            const hubTone = !hubConnected
+              ? "neutral"
+              : collisionCount > 0
+                ? "warning"
+                : "success";
+            const hubLabel = !hubConnected
+              ? "Hub: mode local-first"
+              : collisionCount > 0
+                ? `Hub Live · ${leaseCount} lease${leaseCount > 1 ? "s" : ""} · ${collisionCount} collision${collisionCount > 1 ? "s" : ""}`
+                : `Hub Live · ${leaseCount} lease${leaseCount > 1 ? "s" : ""}`;
+            return (
+              <button
+                type="button"
+                onClick={() => setHubDrawerOpen(true)}
+                title="Ouvrir le radar live routeloom-hub (leases sémantiques, collisions et ordre de merge)."
+                className="inline-flex shrink-0 cursor-pointer items-center rounded-full focus:outline-none focus-visible:ring-2"
+              >
+                <Chip tone={hubTone} dot className="px-2 py-0.5 text-[10px]">
+                  {hubLabel}
+                </Chip>
+              </button>
+            );
+          })()}
 
           <Button
             variant={zoneOverviewOpen ? "primary" : "secondary"}
@@ -1919,6 +1966,13 @@ export function CanvasView() {
           </div>
         </form>
       </dialog>
+
+      <HubRadarDrawer
+        open={hubDrawerOpen}
+        status={hubStatus}
+        onStatusChange={setHubStatus}
+        onClose={() => setHubDrawerOpen(false)}
+      />
     </div>
   );
 }
