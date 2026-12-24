@@ -77,6 +77,8 @@ pub struct DiscoveredSurface {
     pub external_entry: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub object_hints: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub direct_object_hints: Vec<String>,
     pub route_pattern: String,
     pub entry_file: RelativePath,
     pub fingerprint: String,
@@ -86,6 +88,10 @@ pub struct DiscoveredSurface {
     pub has_not_found: bool,
     pub overlays: Vec<String>,
     pub edges: Vec<DiscoveredEdge>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub complexity_warnings: Vec<String>,
+    #[serde(skip)]
+    pub ui_texts: Vec<String>,
 }
 
 /// Non-fatal warning emitted during scanning (e.g. denied path, oversized file, parse issue).

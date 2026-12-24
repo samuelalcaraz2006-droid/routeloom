@@ -73,6 +73,7 @@ impl RunningServer {
 }
 
 /// Builds the hardened `/api/*` router with security middleware and a `1 MiB` body limit.
+#[allow(clippy::too_many_lines)]
 pub fn build_router(state: Arc<AppState>) -> Router {
     let api = Router::new()
         .route("/health", get(routes::health))
@@ -83,7 +84,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/decisions",
             get(routes::list_decisions).post(routes::create_decision),
         )
-        .route("/decisions/{id}", put(routes::update_decision))
+        .route(
+            "/decisions/{id}",
+            put(routes::update_decision).delete(routes::delete_decision),
+        )
         .route(
             "/decisions/{id}/blast-radius",
             post(routes::post_blast_radius),
@@ -96,8 +100,107 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/surfaces",
             get(routes::list_surfaces).post(routes::create_surface),
         )
-        .route("/surfaces/{id}", put(routes::update_surface))
+        .route(
+            "/surfaces/{id}",
+            put(routes::update_surface).delete(routes::delete_surface),
+        )
         .route("/surfaces/{id}/page-ia", get(routes::get_surface_page_ia))
+        .route(
+            "/surfaces/{id}/page-contract",
+            get(routes::get_surface_page_contract),
+        )
+        .route(
+            "/surfaces/{id}/dom-probe",
+            post(routes::post_surface_dom_probe),
+        )
+        .route(
+            "/surfaces/{id}/probe-run",
+            post(routes::post_surface_probe_run),
+        )
+        .route("/surfaces/{id}/signals", post(routes::post_surface_signals))
+        .route("/design", get(routes::get_design).put(routes::put_design))
+        .route("/design/registries", get(routes::get_design_registries))
+        .route(
+            "/design/registries/live",
+            get(crate::design_registries::get_design_registries_live),
+        )
+        .route(
+            "/ai/config",
+            get(crate::ai_routes::get_ai_config).put(crate::ai_routes::put_ai_config),
+        )
+        .route("/ai/test", post(crate::ai_routes::post_ai_test))
+        .route("/ai/grill", post(crate::ai_routes::post_ai_grill))
+        .route(
+            "/ai/art-direction",
+            post(crate::ai_routes::post_ai_art_direction),
+        )
+        .route("/hub/status", get(crate::hub_client::get_hub_status))
+        .route("/hub/config", put(crate::hub_client::put_hub_config))
+        .route("/hub/leases", post(crate::hub_client::post_hub_lease))
+        .route(
+            "/hub/leases/{lease_id}",
+            axum::routing::delete(crate::hub_client::delete_hub_lease),
+        )
+        .route("/parity", get(routes::get_parity))
+        .route("/audit", get(routes::get_audit))
+        .route("/tools", get(crate::external_tools::get_tools))
+        .route(
+            "/audit/import",
+            post(crate::external_tools::post_audit_import),
+        )
+        .route(
+            "/audit/run-tools",
+            post(crate::external_tools::post_audit_run_tools),
+        )
+        .route(
+            "/audit/external",
+            axum::routing::delete(crate::external_tools::delete_audit_external),
+        )
+        .route(
+            "/compliance",
+            get(crate::compliance_signals::get_compliance),
+        )
+        .route(
+            "/signals/ingest",
+            post(crate::compliance_signals::post_signals_ingest),
+        )
+        .route(
+            "/signals/playwright",
+            post(crate::ci_connectors::post_signals_playwright),
+        )
+        .route(
+            "/signals/sentry-pull",
+            post(crate::ci_connectors::post_signals_sentry_pull),
+        )
+        .route("/ci/preview", get(crate::ci_connectors::get_ci_preview))
+        .route("/ci/apply", post(crate::ci_connectors::post_ci_apply))
+        .route(
+            "/integrations/overview",
+            get(crate::ci_connectors::get_integrations_overview),
+        )
+        .route(
+            "/loom-packs",
+            get(crate::compliance_signals::get_loom_packs),
+        )
+        .route(
+            "/loom-packs/apply",
+            post(crate::compliance_signals::post_apply_loom_pack),
+        )
+        .route("/diff", get(routes::get_diff))
+        .route("/ratchet", get(routes::get_ratchet))
+        .route("/slice", get(routes::get_slice))
+        .route("/contracts/verify", get(routes::get_verify_contract))
+        .route("/agent-ops", get(routes::get_agent_ops))
+        .route("/agent-ops/runs", post(routes::post_agent_ops_run))
+        .route("/readiness", get(routes::get_readiness))
+        .route("/wave-digests", get(routes::get_wave_digests))
+        .route("/zones/promote", post(routes::post_promote_zone))
+        .route(
+            "/preferences",
+            get(routes::get_preferences).put(routes::put_preferences),
+        )
+        .route("/feature-contract", get(routes::get_feature_contract))
+        .route("/layout/flow", post(routes::post_flow_layout))
         .route(
             "/surfaces/{id}/reconcile",
             post(routes::post_reconcile_surface),
@@ -124,6 +227,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/proposals",
             get(routes::list_proposals).post(routes::create_proposal),
         )
+        .route("/proposals/duel", post(routes::post_proposal_duel))
         .route("/proposals/{id}/accept", post(routes::post_accept_proposal))
         .route("/proposals/{id}/reject", post(routes::post_reject_proposal))
         .route("/proposals/{id}/stage", post(routes::post_stage_proposal))
@@ -191,6 +295,18 @@ fn domain_api_routes() -> Router<Arc<AppState>> {
         )
         .route("/compile", get(routes::get_compile))
         .route("/export/linear", post(routes::post_export_linear))
+        .route(
+            "/tracker/providers",
+            get(crate::tracker_sync::list_tracker_providers),
+        )
+        .route(
+            "/tracker/sync",
+            post(crate::tracker_sync::post_tracker_sync),
+        )
+        .route(
+            "/tracker/pull",
+            post(crate::tracker_sync::post_tracker_pull),
+        )
 }
 
 /// Binds strictly on `127.0.0.1`, writes `daemon.json` (`0600`), starts the debounced watcher,

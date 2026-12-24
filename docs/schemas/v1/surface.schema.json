@@ -46,6 +46,18 @@
       "type": "string",
       "format": "date-time"
     },
+    "direct_object_refs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ObjectId"
+      }
+    },
+    "dom_probe_findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/DomProbeFinding"
+      }
+    },
     "edges": {
       "default": [],
       "type": "array",
@@ -76,8 +88,24 @@
         "$ref": "#/definitions/ObjectId"
       }
     },
+    "replaces_surface_id": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/SurfaceId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "rev_hash": {
       "$ref": "#/definitions/RevHash"
+    },
+    "signals": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/SurfaceSignal"
+      }
     },
     "states": {
       "default": {
@@ -179,6 +207,34 @@
           "$ref": "#/definitions/BindingOrigin"
         },
         "route_pattern": {
+          "type": "string"
+        }
+      }
+    },
+    "DomProbeFinding": {
+      "description": "Automated DOM/viewport probe finding attached to a Surface.",
+      "type": "object",
+      "required": [
+        "kind",
+        "message",
+        "selector",
+        "severity",
+        "viewport"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "selector": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        },
+        "viewport": {
           "type": "string"
         }
       }
@@ -326,6 +382,36 @@
         "off_app"
       ]
     },
+    "SurfaceSignal": {
+      "description": "Real-world field signal attached to a Surface (support ticket, analytics, error telemetry).",
+      "type": "object",
+      "required": [
+        "count",
+        "id",
+        "severity",
+        "source",
+        "summary"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "id": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      }
+    },
     "SurfaceStateKey": {
       "description": "Named sub-states owned by a Surface card.",
       "type": "string",
@@ -388,6 +474,7 @@
       "type": "string",
       "enum": [
         "ghost",
+        "sandbox",
         "existing",
         "deprecated"
       ]

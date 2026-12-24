@@ -37,6 +37,7 @@ const SAMPLE_SURFACE: Surface = {
   status: "existing",
   external_entry: false,
   object_refs: [],
+  direct_object_refs: [],
   code_binding: {
     route_pattern: "/quotes",
     entry_file: "src/app/(app)/quotes/page.tsx",
@@ -52,6 +53,8 @@ const SAMPLE_SURFACE: Surface = {
     unauthorized: "missing",
   },
   edges: [],
+  signals: [],
+  dom_probe_findings: [],
   validated_refs: {},
   created_at: "2026-12-23T12:00:00Z",
   updated_at: "2026-12-23T12:00:00Z",
@@ -623,6 +626,7 @@ describe("RouteLoom Studio components", () => {
       updated_at: "2026-12-23T12:00:00Z",
       rev_hash: "bbbb2222",
       endpoints: ["GET /api/quotes"],
+      endpoint_audits: [],
       fields: [
         { name: "total_cents", field_type: "integer", required: true, notes: "Montant HT" },
       ],
@@ -884,7 +888,7 @@ describe("RouteLoom Studio components", () => {
 
     useStudioStore.setState({
       surfaces: [appSurface, siteSurface, unclassifiedSurface],
-      layout: { nodes: {} },
+      layout: { nodes: {}, notes: [] },
     });
 
     render(<CanvasView />);
@@ -915,6 +919,7 @@ describe("RouteLoom Studio components", () => {
       updated_at: "2026-12-23T12:00:00Z",
       rev_hash: "12345678",
       endpoints: ["GET /api/orders"],
+      endpoint_audits: [],
       fields: [],
       raw_policies: [
         {
@@ -1106,6 +1111,7 @@ describe("RouteLoom Studio components", () => {
       endpoints: [],
       fields: [],
       raw_policies: [],
+      endpoint_audits: [],
       rls_matrix: {},
       validated_refs: {},
     };
@@ -1153,6 +1159,7 @@ describe("RouteLoom Studio components", () => {
       updated_at: "2026-12-23T12:00:00Z",
       rev_hash: "abcd1234",
       endpoints: [],
+      endpoint_audits: [],
       fields: [],
       raw_policies: [],
       rls_matrix: {},
@@ -1195,6 +1202,7 @@ describe("RouteLoom Studio components", () => {
       updated_at: "2026-12-23T12:00:00Z",
       rev_hash: "abcd1234",
       endpoints: [],
+      endpoint_audits: [],
       fields: [],
       raw_policies: [],
       rls_matrix: {},
@@ -1242,6 +1250,7 @@ describe("RouteLoom Studio components", () => {
       updated_at: "2026-12-23T12:00:00Z",
       rev_hash: "abcd1234",
       endpoints: [],
+      endpoint_audits: [],
       fields: [],
       raw_policies: [],
       rls_matrix: {},
@@ -1349,6 +1358,7 @@ describe("RouteLoom Studio components", () => {
       updated_at: "2026-12-23T12:00:00Z",
       rev_hash: "bbbb0001",
       endpoints: [],
+      endpoint_audits: [],
       fields: [],
       raw_policies: [],
       rls_matrix: {
@@ -1394,6 +1404,7 @@ describe("RouteLoom Studio components", () => {
         role: i === 0 ? "pivot" : i === 1 ? "technical" : "satellite",
         field_count: 5,
         rls_enabled: true,
+        is_direct: true,
         score: i === 0 ? 180 : i === 1 ? -50 : 20,
         reason: i === 0 ? "Lié à RM-090" : i === 1 ? "Table technique" : "Objet satellite",
       })),

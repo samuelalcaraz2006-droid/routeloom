@@ -1,10 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  ArrowDown,
-  ArrowUp,
-  ChevronDown,
-  ChevronRight,
   ClipboardCheck,
   Copy,
   ExternalLink,
@@ -17,7 +13,6 @@ import {
   Save,
   ShieldCheck,
   Sparkles,
-  Trash2,
   X,
 } from "lucide-react";
 import type { PreviewSimulationMode } from "../api/client";
@@ -27,107 +22,32 @@ import {
   FIDELITY_OPTIONS,
   WIREFRAME_BLOCK_CATALOG,
   archetypeLabel,
-  blockTypeLabel,
   createBlockFromTemplate,
   resolvePreviewRoute,
   validateLoopbackPreviewOrigin,
 } from "../data/wireframeCatalog";
 import type {
-  BusinessRule,
-  Decision,
-  DomainObject,
   Fidelity,
   PageIaBlueprint,
-  PageObjectRole,
-  Persona,
   ReadingPriority,
-  Surface,
   SurfaceArchetype,
   WireframeBlock,
 } from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
 import { Button, Chip, InfoNote, type Tone } from "./ui";
+import { BlockInspectorPanel } from "./wireframe/BlockInspectorPanel";
+import { InteractiveGrillPanel } from "./wireframe/InteractiveGrillPanel";
+import { WireframeVisualCanvas } from "./wireframe/WireframeVisualCanvas";
 
 type ViewMode = "wireframe" | "split" | "preview";
 
 const PREVIEW_ORIGIN_KEY = "routeloom-preview-origin";
-const RANKED_OBJECTS_LIMIT = 15;
-
-const PRIORITY_GROUPS: readonly { key: ReadingPriority; title: string; tone: Tone }[] = [
-  { key: "P1", title: "P1 — Décision immédiate", tone: "brand" },
-  { key: "P2", title: "P2 — Corps & Onglets", tone: "neutral" },
-  { key: "P3", title: "P3 — Drawer & Secondaire", tone: "warning" },
-];
 
 const COGNITIVE_LEVEL_META: Record<string, { label: string; tone: Tone }> = {
   calm: { label: "Calme", tone: "success" },
   dense: { label: "Dense", tone: "warning" },
   overloaded: { label: "Surchargé", tone: "danger" },
 };
-
-const OBJECT_ROLE_META: Record<PageObjectRole, { label: string; tone: Tone }> = {
-  pivot: { label: "Pivot", tone: "brand" },
-  satellite: { label: "Satellite", tone: "neutral" },
-  technical: { label: "Technique", tone: "warning" },
-};
-
-function getBlockPersonaVisibility(
-  block: WireframeBlock,
-  persona: Persona | null,
-  objectsById: Map<string, DomainObject>,
-): { hidden: boolean; readOnly: boolean } {
-  if (!persona) {
-    return { hidden: false, readOnly: false };
-  }
-  let hidden = block.hidden_for_personas.includes(persona.id);
-  let readOnly = false;
-  for (const ref of block.graph_refs) {
-    if (!ref.startsWith("obj_")) {
-      continue;
-    }
-    const obj = objectsById.get(ref);
-    if (!obj) {
-      continue;
-    }
-    const matrixEntries = Object.keys(obj.rls_matrix);
-    if (matrixEntries.length === 0) {
-      continue;
-    }
-    const perms = obj.rls_matrix[persona.id];
-    if (!perms || (!perms.read && !perms.create && !perms.update && !perms.delete)) {
-      hidden = true;
-    } else if (perms.read && !perms.create && !perms.update && !perms.delete) {
-      readOnly = true;
-    }
-  }
-  return { hidden, readOnly: !hidden && readOnly };
-}
-
-function resolveGraphRefLabel(
-  ref: string,
-  rulesById: Map<string, BusinessRule>,
-  objectsById: Map<string, DomainObject>,
-  decisionsById: Map<string, Decision>,
-  surfacesById: Map<string, Surface>,
-): { label: string; tone: Tone } {
-  if (ref.startsWith("rm_")) {
-    const rule = rulesById.get(ref);
-    return { label: rule ? rule.code : ref, tone: rule?.severity === "must" ? "danger" : "warning" };
-  }
-  if (ref.startsWith("obj_")) {
-    const obj = objectsById.get(ref);
-    return { label: obj ? obj.name : ref, tone: "brand" };
-  }
-  if (ref.startsWith("dec_")) {
-    const dec = decisionsById.get(ref);
-    return { label: dec ? dec.code : ref, tone: "info" };
-  }
-  if (ref.startsWith("surf_")) {
-    const surf = surfacesById.get(ref);
-    return { label: surf ? surf.code_binding?.route_pattern || surf.title : ref, tone: "neutral" };
-  }
-  return { label: ref, tone: "neutral" };
-}
 
 function cloneWireframeBlock(block: WireframeBlock): WireframeBlock {
   return {
@@ -166,88 +86,6 @@ function storePreviewOrigin(value: string) {
   }
 }
 
-function BlockSilhouette({ blockType }: { blockType: string }) {
-  const barStyle = { backgroundColor: "var(--surface-s3)" };
-  const accentStyle = { backgroundColor: "var(--brand-border)" };
-  const warnStyle = { backgroundColor: "var(--warning-border)" };
-
-  return (
-    <div
-      aria-hidden="true"
-      className="flex h-12 w-24 shrink-0 flex-col justify-center gap-1 rounded-[8px] border p-2"
-      style={{
-        backgroundColor: "var(--surface-s1)",
-        borderColor: "var(--outline-low)",
-      }}
-    >
-      {blockType === "header" && (
-        <>
-          <div className="h-2 w-14 rounded-full" style={accentStyle} />
-          <div className="h-1.5 w-10 rounded-full" style={barStyle} />
-        </>
-      )}
-      {blockType === "toolbar" && (
-        <div className="flex items-center gap-1">
-          <div className="h-3 flex-1 rounded-[4px]" style={barStyle} />
-          <div className="h-3 w-4 rounded-[4px]" style={accentStyle} />
-        </div>
-      )}
-      {blockType === "primary_action" && (
-        <div className="flex justify-end">
-          <div className="h-4 w-12 rounded-[5px]" style={accentStyle} />
-        </div>
-      )}
-      {blockType === "kpi_strip" && (
-        <div className="grid grid-cols-3 gap-1">
-          <div className="h-6 rounded-[4px]" style={barStyle} />
-          <div className="h-6 rounded-[4px]" style={accentStyle} />
-          <div className="h-6 rounded-[4px]" style={barStyle} />
-        </div>
-      )}
-      {blockType === "data_table" && (
-        <>
-          <div className="h-1.5 w-full rounded-full" style={accentStyle} />
-          <div className="h-1.5 w-full rounded-full" style={barStyle} />
-          <div className="h-1.5 w-4/5 rounded-full" style={barStyle} />
-        </>
-      )}
-      {blockType === "form_section" && (
-        <>
-          <div className="h-2.5 w-full rounded-[4px]" style={barStyle} />
-          <div className="h-2.5 w-3/4 rounded-[4px]" style={barStyle} />
-        </>
-      )}
-      {blockType === "detail_panel" && (
-        <div className="grid h-full grid-cols-[1fr_2fr] gap-1">
-          <div className="rounded-[4px]" style={barStyle} />
-          <div className="rounded-[4px]" style={accentStyle} />
-        </div>
-      )}
-      {blockType === "drawer" && (
-        <div className="flex h-full justify-end gap-1">
-          <div className="flex-1 rounded-[4px] opacity-40" style={barStyle} />
-          <div className="w-7 rounded-[4px]" style={accentStyle} />
-        </div>
-      )}
-      {blockType === "empty_state" && (
-        <div className="flex flex-col items-center gap-1">
-          <div className="h-3 w-3 rounded-full" style={barStyle} />
-          <div className="h-1.5 w-10 rounded-full" style={accentStyle} />
-        </div>
-      )}
-      {blockType === "alert_banner" && (
-        <div className="flex h-5 items-center gap-1 rounded-[4px] px-1.5" style={warnStyle}>
-          <div className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: "var(--warning-dot)" }} />
-          <div className="h-1.5 flex-1 rounded-full" style={{ backgroundColor: "var(--surface-s0)" }} />
-        </div>
-      )}
-      {!WIREFRAME_BLOCK_CATALOG.some((t) => t.type === blockType) && (
-        <div className="h-3 w-full rounded-[4px]" style={barStyle} />
-      )}
-    </div>
-  );
-}
-
 export function WireframeStudioView() {
   const surfaces = useStudioStore((s) => s.surfaces);
   const personas = useStudioStore((s) => s.personas);
@@ -265,6 +103,7 @@ export function WireframeStudioView() {
   const updateSurface = useStudioStore((s) => s.updateSurface);
   const fetchPageIa = useStudioStore((s) => s.fetchPageIa);
   const fetchPageIaPack = useStudioStore((s) => s.fetchPageIaPack);
+  const copyPageContract = useStudioStore((s) => s.copyPageContract);
   const setToast = useStudioStore((s) => s.setToast);
 
   const surface = useMemo(
@@ -287,6 +126,7 @@ export function WireframeStudioView() {
     () => surface?.wireframe?.blocks ?? [],
   );
   const [draftArchetype, setDraftArchetype] = useState<SurfaceArchetype | undefined>(undefined);
+  const [selectedBlockIndex, setSelectedBlockIndex] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -294,8 +134,9 @@ export function WireframeStudioView() {
   const [lensPersonaId, setLensPersonaId] = useState<string>("");
   const [packCopied, setPackCopied] = useState(false);
   const [copyingPack, setCopyingPack] = useState(false);
+  const [contractCopied, setContractCopied] = useState(false);
+  const [copyingContract, setCopyingContract] = useState(false);
   const [iaPanelOpen, setIaPanelOpen] = useState(false);
-  const [showAllRankedObjects, setShowAllRankedObjects] = useState(false);
 
   const activeLensPersona = useMemo(
     () => personas.find((p) => p.id === lensPersonaId) ?? null,
@@ -322,9 +163,9 @@ export function WireframeStudioView() {
   useEffect(() => {
     setDraftBlocks(surface?.wireframe?.blocks ?? []);
     setDraftArchetype(undefined);
+    setSelectedBlockIndex(null);
     setDirty(false);
     setPackCopied(false);
-    setShowAllRankedObjects(false);
   }, [surface?.id]);
 
   useEffect(() => {
@@ -386,13 +227,22 @@ export function WireframeStudioView() {
   }
 
   function handleAddBlock(blockType: string) {
+    const nextIdx = draftBlocks.length;
     mutateBlocks((prev) => [...prev, createBlockFromTemplate(blockType)]);
+    setSelectedBlockIndex(nextIdx);
+  }
+
+  function handleAddP2Block(block: WireframeBlock) {
+    const nextIdx = draftBlocks.length;
+    mutateBlocks((prev) => [...prev, block]);
+    setSelectedBlockIndex(nextIdx);
   }
 
   function handlePrefillArchetype() {
     const key: SurfaceArchetype = activeSurface.archetype ?? draftArchetype ?? "bulk_list";
     const preset = ARCHETYPE_WIREFRAME_PRESETS[key].map(cloneWireframeBlock);
     setDraftBlocks(preset);
+    setSelectedBlockIndex(null);
     setDirty(true);
   }
 
@@ -404,7 +254,19 @@ export function WireframeStudioView() {
     if (!activeSurface.archetype && blueprint.inferred_archetype) {
       setDraftArchetype(blueprint.inferred_archetype);
     }
+    setSelectedBlockIndex(null);
     setDirty(true);
+  }
+
+  async function handleCopyPageContract() {
+    setCopyingContract(true);
+    try {
+      await copyPageContract(activeSurface.id);
+      setContractCopied(true);
+      window.setTimeout(() => setContractCopied(false), 2000);
+    } finally {
+      setCopyingContract(false);
+    }
   }
 
   async function handleCopyPageIaPack() {
@@ -429,16 +291,45 @@ export function WireframeStudioView() {
   }
 
   function handleMove(index: number, delta: -1 | 1) {
+    const nextIdx = index + delta;
+    if (nextIdx < 0 || nextIdx >= draftBlocks.length) {
+      return;
+    }
     mutateBlocks((prev) => {
-      const nextIdx = index + delta;
-      if (nextIdx < 0 || nextIdx >= prev.length) {
-        return prev;
-      }
       const copy = [...prev];
       const [moved] = copy.splice(index, 1);
       copy.splice(nextIdx, 0, moved);
       return copy;
     });
+    if (selectedBlockIndex === index) {
+      setSelectedBlockIndex(nextIdx);
+    } else if (selectedBlockIndex === nextIdx) {
+      setSelectedBlockIndex(index);
+    }
+  }
+
+  function handleReorderBlocks(
+    fromIndex: number,
+    toIndex: number,
+    nextPriority?: ReadingPriority,
+  ) {
+    if (fromIndex < 0 || fromIndex >= draftBlocks.length) {
+      return;
+    }
+    const clampedTo = Math.max(0, Math.min(draftBlocks.length - 1, toIndex));
+    if (fromIndex === clampedTo && !nextPriority) {
+      return;
+    }
+    mutateBlocks((prev) => {
+      const copy = [...prev];
+      const [moved] = copy.splice(fromIndex, 1);
+      const updated = nextPriority ? { ...moved, priority: nextPriority } : moved;
+      copy.splice(clampedTo, 0, updated);
+      return copy;
+    });
+    if (selectedBlockIndex === fromIndex) {
+      setSelectedBlockIndex(clampedTo);
+    }
   }
 
   function handleUpdateBlock(index: number, patch: Partial<WireframeBlock>) {
@@ -449,6 +340,11 @@ export function WireframeStudioView() {
 
   function handleRemoveBlock(index: number) {
     mutateBlocks((prev) => prev.filter((_, idx) => idx !== index));
+    if (selectedBlockIndex === index) {
+      setSelectedBlockIndex(null);
+    } else if (selectedBlockIndex !== null && selectedBlockIndex > index) {
+      setSelectedBlockIndex(selectedBlockIndex - 1);
+    }
   }
 
   async function handleSaveWireframe() {
@@ -663,7 +559,7 @@ export function WireframeStudioView() {
         {viewMode !== "preview" && (
           <section
             aria-label="Wireframe sémantique"
-            className={`flex min-h-0 flex-col gap-4 overflow-y-auto p-5 ${
+            className={`min-h-0 min-w-0 space-y-4 overflow-y-auto p-5 ${
               viewMode === "split" ? "lg:border-r" : ""
             }`}
             style={{ borderColor: "var(--outline-med)" }}
@@ -796,6 +692,20 @@ export function WireframeStudioView() {
                           )}
                           <span>{packCopied ? "Copié !" : "Copier Pack Page IA"}</span>
                         </Button>
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          disabled={copyingContract}
+                          onClick={() => void handleCopyPageContract()}
+                          title="Copier un prompt Markdown complet (architecture, RLS, règles, tokens) prêt pour un agent codeur"
+                        >
+                          {contractCopied ? (
+                            <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          <span>{contractCopied ? "Copié !" : "Copier Contrat de Page"}</span>
+                        </Button>
                       </>
                     )}
                   </div>
@@ -835,389 +745,66 @@ export function WireframeStudioView() {
               ))}
             </div>
 
-            {draftBlocks.length === 0 ? (
-              <InfoNote
-                tone="brand"
-                icon={<Sparkles className="h-4 w-4" />}
-                title="Aucun bloc structurel défini"
-                action={
-                  <Button
-                    variant="primary"
-                    size="xs"
-                    onClick={handlePrefillArchetype}
-                  >
-                    Pré-remplir
-                  </Button>
-                }
-              >
-                <p className="text-xs leading-relaxed" style={{ color: "var(--text-med)" }}>
-                  Ajoutez un bloc depuis la palette ci-dessus ou pré-remplissez un squelette
-                  cohérent selon l&apos;archétype sélectionné avant de coder l&apos;interface.
-                </p>
-              </InfoNote>
-            ) : (
-              <div className="space-y-4">
-                {PRIORITY_GROUPS.map((group) => {
-                  const entries = draftBlocks
-                    .map((block, index) => ({ block, index }))
-                    .filter((entry) => entry.block.priority === group.key);
-                  if (entries.length === 0) {
-                    return null;
+            {/* Visual Low-Fi Wireframe Canvas + Selected Block Inspector */}
+            {(() => {
+              const selectedBlock =
+                selectedBlockIndex !== null ? draftBlocks[selectedBlockIndex] ?? null : null;
+              const sideBySideInspector = viewMode === "wireframe" && selectedBlock !== null;
+
+              return (
+                <div
+                  className={
+                    sideBySideInspector
+                      ? "grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_320px]"
+                      : "space-y-4"
                   }
-                  return (
-                    <div key={group.key} className="space-y-2.5">
-                      <div className="flex items-center gap-2">
-                        <Chip tone={group.tone} mono className="px-2 py-0.5 text-[10px] font-semibold">
-                          {group.title}
-                        </Chip>
-                        <span className="tabular-nums text-[11px]" style={{ color: "var(--text-low)" }}>
-                          {entries.length} bloc{entries.length > 1 ? "s" : ""}
-                        </span>
-                      </div>
-                      <ol className="space-y-3">
-                        {entries.map(({ block, index }) => {
-                          const vis = getBlockPersonaVisibility(
-                            block,
-                            activeLensPersona,
-                            objectsById,
-                          );
-                          const targetSurface = block.target_surface_id
-                            ? surfacesById.get(block.target_surface_id)
-                            : undefined;
-                          const hasProvenance =
-                            Boolean(block.placement) ||
-                            block.graph_refs.length > 0 ||
-                            Boolean(block.target_surface_id);
-                          return (
-                            <li
-                              key={`${block.block_type}-${index}`}
-                              data-persona-hidden={vis.hidden ? "true" : undefined}
-                              className={`at-card p-3.5 transition-opacity ${
-                                vis.hidden ? "border-dashed opacity-55" : ""
-                              }`}
-                            >
-                              <div className="flex items-start gap-3">
-                                <BlockSilhouette blockType={block.block_type} />
-
-                                <div className="min-w-0 flex-1 space-y-2">
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      <Chip tone="brand" mono className="px-1.5 py-0 text-[10px]">
-                                        {index + 1} · {blockTypeLabel(block.block_type)}
-                                      </Chip>
-                                      {block.placement && (
-                                        <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
-                                          {block.placement}
-                                        </Chip>
-                                      )}
-                                      {vis.hidden && activeLensPersona && (
-                                        <Chip tone="danger" className="px-1.5 py-0 text-[10px]">
-                                          Masqué pour {activeLensPersona.name}
-                                        </Chip>
-                                      )}
-                                      {vis.readOnly && (
-                                        <Chip tone="info" className="px-1.5 py-0 text-[10px]">
-                                          Lecture seule
-                                        </Chip>
-                                      )}
-                                    </div>
-
-                                    <div className="flex items-center gap-1">
-                                      <select
-                                        aria-label={`Priorité du bloc ${index + 1}`}
-                                        value={block.priority}
-                                        onChange={(e) =>
-                                          handleUpdateBlock(index, {
-                                            priority: e.target.value as ReadingPriority,
-                                          })
-                                        }
-                                        className="at-input font-mono-code px-1.5 py-0.5 text-[10px]"
-                                      >
-                                        <option value="P1">P1</option>
-                                        <option value="P2">P2</option>
-                                        <option value="P3">P3</option>
-                                      </select>
-                                      <Button
-                                        variant="ghost"
-                                        size="xs"
-                                        disabled={index === 0}
-                                        aria-label={`Monter le bloc ${index + 1}`}
-                                        onClick={() => handleMove(index, -1)}
-                                        className="h-6 w-6 p-0"
-                                      >
-                                        <ArrowUp className="h-3 w-3" aria-hidden="true" />
-                                      </Button>
-                                      <Button
-                                        variant="ghost"
-                                        size="xs"
-                                        disabled={index === draftBlocks.length - 1}
-                                        aria-label={`Descendre le bloc ${index + 1}`}
-                                        onClick={() => handleMove(index, 1)}
-                                        className="h-6 w-6 p-0"
-                                      >
-                                        <ArrowDown className="h-3 w-3" aria-hidden="true" />
-                                      </Button>
-                                      <Button
-                                        variant="ghost"
-                                        size="xs"
-                                        aria-label={`Supprimer le bloc ${index + 1}`}
-                                        onClick={() => handleRemoveBlock(index)}
-                                        className="h-6 w-6 p-0"
-                                      >
-                                        <Trash2 className="h-3 w-3" aria-hidden="true" />
-                                      </Button>
-                                    </div>
-                                  </div>
-
-                                  <input
-                                    type="text"
-                                    aria-label={`Libellé du bloc ${index + 1}`}
-                                    value={block.label}
-                                    onChange={(e) => handleUpdateBlock(index, { label: e.target.value })}
-                                    placeholder="Nom du bloc"
-                                    className={`at-input w-full px-2.5 py-1.5 text-xs font-medium ${
-                                      vis.hidden ? "line-through" : ""
-                                    }`}
-                                  />
-
-                                  <textarea
-                                    rows={2}
-                                    aria-label={`Intention du bloc ${index + 1}`}
-                                    value={block.intent}
-                                    onChange={(e) => handleUpdateBlock(index, { intent: e.target.value })}
-                                    placeholder="Quelle intention utilisateur sert ce bloc ?"
-                                    className="at-input w-full px-2.5 py-1.5 text-xs"
-                                  />
-
-                                  <input
-                                    type="text"
-                                    aria-label={`Contrainte du bloc ${index + 1}`}
-                                    value={block.constraint ?? ""}
-                                    onChange={(e) =>
-                                      handleUpdateBlock(index, {
-                                        constraint: e.target.value.trim() ? e.target.value : undefined,
-                                      })
-                                    }
-                                    placeholder="Contrainte optionnelle (ex. max 4 colonnes, sticky header)"
-                                    className="at-input w-full px-2.5 py-1 text-[11px]"
-                                  />
-
-                                  {hasProvenance && (
-                                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                                      {block.graph_refs.map((ref) => {
-                                        const resolved = resolveGraphRefLabel(
-                                          ref,
-                                          rulesById,
-                                          objectsById,
-                                          decisionsById,
-                                          surfacesById,
-                                        );
-                                        return (
-                                          <Chip
-                                            key={ref}
-                                            tone={resolved.tone}
-                                            mono={ref.startsWith("rm_") || ref.startsWith("dec_")}
-                                            className="px-1.5 py-0 text-[10px]"
-                                          >
-                                            {resolved.label}
-                                          </Chip>
-                                        );
-                                      })}
-                                      {block.target_surface_id && (
-                                        <Chip tone="info" mono className="px-1.5 py-0 text-[10px]">
-                                          → {targetSurface?.code_binding?.route_pattern || targetSurface?.title || block.target_surface_id}
-                                        </Chip>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ol>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Panneau pliable « Objets classés & Grill-me de cette page » */}
-            {blueprint && (
-              <div className="at-card overflow-hidden rounded-[12px]">
-                <button
-                  type="button"
-                  aria-expanded={iaPanelOpen}
-                  onClick={() => setIaPanelOpen((prev) => !prev)}
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-semibold hover:bg-[var(--surface-s1)]"
-                  style={{ color: "var(--text-high)" }}
                 >
-                  <span className="flex items-center gap-2">
-                    {iaPanelOpen ? (
-                      <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                    <span>Objets classés &amp; Grill-me de cette page</span>
-                  </span>
-                  <span className="flex items-center gap-1.5 tabular-nums">
-                    <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
-                      {blueprint.ranked_objects.length} obj.
-                    </Chip>
-                    {(blueprint.unrepresented_rules.length > 0 ||
-                      blueprint.unrepresented_outgoing.length > 0) && (
-                      <Chip tone="warning" mono className="px-1.5 py-0 text-[10px]">
-                        {blueprint.unrepresented_rules.length +
-                          blueprint.unrepresented_outgoing.length}{" "}
-                        oubli{blueprint.unrepresented_rules.length + blueprint.unrepresented_outgoing.length > 1 ? "s" : ""}
-                      </Chip>
-                    )}
-                    <Chip tone="info" mono className="px-1.5 py-0 text-[10px]">
-                      {blueprint.grill_questions.length} Q
-                    </Chip>
-                  </span>
-                </button>
+                  <WireframeVisualCanvas
+                    surface={activeSurface}
+                    archetype={activeSurface.archetype ?? draftArchetype}
+                    blocks={draftBlocks}
+                    selectedIndex={selectedBlockIndex}
+                    compact={viewMode === "split"}
+                    activeLensPersona={activeLensPersona}
+                    rulesById={rulesById}
+                    objectsById={objectsById}
+                    decisionsById={decisionsById}
+                    surfacesById={surfacesById}
+                    onSelectBlock={setSelectedBlockIndex}
+                    onReorderBlocks={handleReorderBlocks}
+                    onPrefillArchetype={handlePrefillArchetype}
+                  />
 
-                {iaPanelOpen && (
-                  <div
-                    className="space-y-4 border-t p-3.5 text-xs"
-                    style={{ borderColor: "var(--outline-low)" }}
-                  >
-                    {/* Unrepresented warnings */}
-                    {(blueprint.unrepresented_rules.length > 0 ||
-                      blueprint.unrepresented_outgoing.length > 0) && (
-                      <InfoNote
-                        tone="warning"
-                        icon={<AlertTriangle className="h-4 w-4" />}
-                        title="Éléments du graphe non représentés"
-                      >
-                        <div className="space-y-2 text-[11px]">
-                          {blueprint.unrepresented_rules.length > 0 && (
-                            <div>
-                              <span className="font-semibold">Règles non couvertes : </span>
-                              <span>{blueprint.unrepresented_rules.join(", ")}</span>
-                            </div>
-                          )}
-                          {blueprint.unrepresented_outgoing.length > 0 && (
-                            <div>
-                              <span className="font-semibold">Transitions sortantes absentes : </span>
-                              <span>{blueprint.unrepresented_outgoing.join(", ")}</span>
-                            </div>
-                          )}
-                        </div>
-                      </InfoNote>
-                    )}
+                  {selectedBlock && selectedBlockIndex !== null && (
+                    <BlockInspectorPanel
+                      block={selectedBlock}
+                      index={selectedBlockIndex}
+                      totalBlocks={draftBlocks.length}
+                      surfaces={surfaces}
+                      activeLensPersona={activeLensPersona}
+                      rulesById={rulesById}
+                      objectsById={objectsById}
+                      decisionsById={decisionsById}
+                      surfacesById={surfacesById}
+                      onUpdate={handleUpdateBlock}
+                      onMove={handleMove}
+                      onRemove={handleRemoveBlock}
+                      onClose={() => setSelectedBlockIndex(null)}
+                    />
+                  )}
+                </div>
+              );
+            })()}
 
-                    {/* Ranked Objects */}
-                    <div className="space-y-2">
-                      <h2 className="font-display text-xs font-semibold">
-                        Objets classés ({blueprint.ranked_objects.length})
-                      </h2>
-                      {blueprint.ranked_objects.length === 0 ? (
-                        <p className="text-[11px]" style={{ color: "var(--text-med)" }}>
-                          Aucun objet métier lié à cette Surface.
-                        </p>
-                      ) : (
-                        <>
-                          <ul className="space-y-1.5">
-                            {(showAllRankedObjects
-                              ? blueprint.ranked_objects
-                              : blueprint.ranked_objects.slice(0, RANKED_OBJECTS_LIMIT)
-                            ).map((item) => {
-                              const roleMeta = OBJECT_ROLE_META[item.role];
-                              return (
-                                <li
-                                  key={item.object_id}
-                                  className="flex flex-wrap items-start justify-between gap-2 rounded-[8px] border px-2.5 py-2"
-                                  style={{
-                                    backgroundColor: "var(--surface-s1)",
-                                    borderColor: "var(--outline-low)",
-                                  }}
-                                >
-                                  <div className="min-w-0 space-y-0.5">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      <Chip tone={roleMeta.tone} className="px-1.5 py-0 text-[10px]">
-                                        {roleMeta.label}
-                                      </Chip>
-                                      <span className="font-semibold" style={{ color: "var(--text-high)" }}>
-                                        {item.name}
-                                      </span>
-                                      {item.table_name && (
-                                        <code
-                                          className="font-mono-code text-[10px]"
-                                          style={{ color: "var(--text-low)" }}
-                                        >
-                                          {item.table_name}
-                                        </code>
-                                      )}
-                                    </div>
-                                    <p className="text-[11px]" style={{ color: "var(--text-med)" }}>
-                                      {item.reason}
-                                    </p>
-                                  </div>
-                                  <Chip tone="neutral" mono className="tabular-nums px-1.5 py-0 text-[10px]">
-                                    score {item.score}
-                                  </Chip>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                          {blueprint.ranked_objects.length > RANKED_OBJECTS_LIMIT && (
-                            <Button
-                              variant="secondary"
-                              size="xs"
-                              onClick={() => setShowAllRankedObjects((prev) => !prev)}
-                            >
-                              {showAllRankedObjects
-                                ? `Réduire (${RANKED_OBJECTS_LIMIT})`
-                                : `Afficher tout (${blueprint.ranked_objects.length})`}
-                            </Button>
-                          )}
-                        </>
-                      )}
-                    </div>
-
-                    {/* Grill-me questions */}
-                    <div className="space-y-2">
-                      <h2 className="font-display text-xs font-semibold">
-                        Grill-me de cette page ({blueprint.grill_questions.length})
-                      </h2>
-                      {blueprint.grill_questions.length === 0 ? (
-                        <p className="text-[11px]" style={{ color: "var(--text-med)" }}>
-                          Aucune question ouverte sur cette Surface.
-                        </p>
-                      ) : (
-                        <ul className="space-y-1.5">
-                          {blueprint.grill_questions.map((q) => (
-                            <li
-                              key={q.id}
-                              className="space-y-1 rounded-[8px] border px-2.5 py-2"
-                              style={{
-                                backgroundColor: "var(--surface-s1)",
-                                borderColor: "var(--outline-low)",
-                              }}
-                            >
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <Chip tone="info" mono className="px-1.5 py-0 text-[10px]">
-                                  {q.category}
-                                </Chip>
-                                <span className="font-medium" style={{ color: "var(--text-high)" }}>
-                                  {q.question}
-                                </span>
-                              </div>
-                              {q.context && (
-                                <p className="text-[11px]" style={{ color: "var(--text-med)" }}>
-                                  {q.context}
-                                </p>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
+            {/* Panneau pliable interactif « Objets classés & Grill-me de cette page » */}
+            {blueprint && (
+              <InteractiveGrillPanel
+                surface={activeSurface}
+                blueprint={blueprint}
+                open={iaPanelOpen}
+                onToggleOpen={() => setIaPanelOpen((prev) => !prev)}
+                onAddP2Block={handleAddP2Block}
+              />
             )}
           </section>
         )}

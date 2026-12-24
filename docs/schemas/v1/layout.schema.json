@@ -10,6 +10,12 @@
       "additionalProperties": {
         "$ref": "#/definitions/CanvasNodeLayout"
       }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/CanvasNote"
+      }
     }
   },
   "definitions": {
@@ -38,6 +44,46 @@
         "y": {
           "type": "number",
           "format": "double"
+        }
+      }
+    },
+    "CanvasNote": {
+      "description": "Free-form sticky note persisted in `.routeloom/canvas/layout.toml` (excluded from `rev_hash`).",
+      "type": "object",
+      "required": [
+        "color",
+        "created_at",
+        "id",
+        "text",
+        "x",
+        "y"
+      ],
+      "properties": {
+        "color": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "x": {
+          "type": "number",
+          "format": "double"
+        },
+        "y": {
+          "type": "number",
+          "format": "double"
+        },
+        "zone": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     }

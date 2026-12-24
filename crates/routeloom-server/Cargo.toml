@@ -21,10 +21,12 @@ hyper.workspace = true
 hyper-util = { workspace = true, features = ["client-legacy", "http1"] }
 mime_guess.workspace = true
 rand.workspace = true
+reqwest.workspace = true
 rust-embed.workspace = true
 routeloom-graph.workspace = true
 routeloom-model.workspace = true
 routeloom-ports.workspace = true
+routeloom-scanner-multistack.workspace = true
 routeloom-scanner-nextjs.workspace = true
 routeloom-scanner-sql.workspace = true
 routeloom-store.workspace = true
@@ -36,4 +38,5 @@ tokio.workspace = true
 tokio-stream.workspace = true
 
 [dev-dependencies]
+routeloom-hub = { path = "../routeloom-hub" }
 tower.workspace = true

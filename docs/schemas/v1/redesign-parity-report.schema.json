@@ -1,0 +1,105 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "RedesignParityReport",
+  "description": "Redesign parity comparison between a replacement Surface (e.g. V2) and its target (e.g. V1).",
+  "type": "object",
+  "required": [
+    "is_suggested",
+    "missing_objects_vs_target",
+    "missing_outgoing_vs_target",
+    "missing_rules_vs_target",
+    "missing_states_vs_target",
+    "parity_score",
+    "replacement_id",
+    "replacement_title",
+    "states_covered",
+    "states_target_total",
+    "target_id",
+    "target_title"
+  ],
+  "properties": {
+    "is_suggested": {
+      "type": "boolean"
+    },
+    "missing_objects_vs_target": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "missing_outgoing_vs_target": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "missing_rules_vs_target": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "missing_states_vs_target": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/SurfaceStateKey"
+      }
+    },
+    "parity_score": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "replacement_id": {
+      "$ref": "#/definitions/SurfaceId"
+    },
+    "replacement_route": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "replacement_title": {
+      "type": "string"
+    },
+    "states_covered": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "states_target_total": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "target_id": {
+      "$ref": "#/definitions/SurfaceId"
+    },
+    "target_route": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "target_title": {
+      "type": "string"
+    }
+  },
+  "definitions": {
+    "SurfaceId": {
+      "description": "Immutable identifier for a Surface (`surf_<ulid>`).",
+      "type": "string"
+    },
+    "SurfaceStateKey": {
+      "description": "Named sub-states owned by a Surface card.",
+      "type": "string",
+      "enum": [
+        "normal",
+        "empty",
+        "loading",
+        "error",
+        "unauthorized"
+      ]
+    }
+  }
+}

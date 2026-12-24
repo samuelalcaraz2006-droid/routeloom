@@ -61,9 +61,13 @@ fn make_surface(id: &str, title: &str) -> Surface {
         zone: None,
         external_entry: false,
         object_refs: Vec::new(),
+        direct_object_refs: Vec::new(),
+        replaces_surface_id: None,
         code_binding: None,
         states: SurfaceStates::default(),
         edges: Vec::new(),
+        signals: Vec::new(),
+        dom_probe_findings: Vec::new(),
         wireframe: None,
         validated_refs: BTreeMap::new(),
         created_at: ts(),
@@ -399,6 +403,7 @@ fn build_guest_and_scenarios(
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::from([(s3.id.clone(), PersonaAccessLevel::Blocked)]),
         validated_refs: BTreeMap::from([(EntityId::from(dec.id.clone()), dec.rev_hash.clone())]),
+        field_constraints: None,
     };
     store.save_persona(&mut guest).expect("save guest");
 
@@ -654,6 +659,7 @@ fn build_security_fixture(store: &RepoStore) -> (Decision, Surface, DomainObject
         // Allowed by default on quotes_surf, but has ZERO RLS rights below -> asymmetry (a)
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     store.save_persona(&mut guest).expect("save guest");
 
@@ -674,6 +680,7 @@ fn build_security_fixture(store: &RepoStore) -> (Decision, Surface, DomainObject
         // Blocked in UI, yet holds update=true in RLS below -> asymmetry (b)
         surface_access: BTreeMap::from([(quotes_surf.id.clone(), PersonaAccessLevel::Blocked)]),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     store
         .save_persona(&mut blocked_editor)
@@ -695,6 +702,7 @@ fn build_security_fixture(store: &RepoStore) -> (Decision, Surface, DomainObject
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::from([(quotes_surf.id.clone(), PersonaAccessLevel::Allowed)]),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     store.save_persona(&mut admin).expect("save admin");
 
@@ -720,6 +728,7 @@ fn build_security_fixture(store: &RepoStore) -> (Decision, Surface, DomainObject
             notes: "Positif".to_owned(),
         }],
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::from([
             (
                 guest.id.clone(),
@@ -750,6 +759,7 @@ fn build_security_fixture(store: &RepoStore) -> (Decision, Surface, DomainObject
             ),
         ]),
         validated_refs: BTreeMap::from([(EntityId::from(dec.id.clone()), dec.rev_hash.clone())]),
+        lifecycle: None,
     };
     store.save_object(&mut quote_obj).expect("save quote_obj");
 
@@ -767,8 +777,10 @@ fn build_security_fixture(store: &RepoStore) -> (Decision, Surface, DomainObject
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     store
         .save_object(&mut empty_rls_obj)
@@ -1089,8 +1101,10 @@ fn direct_object_refs_trigger_rls_ui_asymmetry_and_disabled_rls_warns_without_pe
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     store.save_object(&mut disabled_obj).expect("save disabled");
     let g_no_personas = ProductGraph::from_snapshot(store.load_snapshot().expect("snapshot"));
@@ -1118,6 +1132,7 @@ fn direct_object_refs_trigger_rls_ui_asymmetry_and_disabled_rls_warns_without_pe
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     let mut blocked_mgr = guest.clone();
     blocked_mgr.id = "pers_01j9prs0000000000000000102"
@@ -1140,6 +1155,7 @@ fn direct_object_refs_trigger_rls_ui_asymmetry_and_disabled_rls_warns_without_pe
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::from([
             (guest.id.clone(), RlsPermissions::default()),
             (
@@ -1153,6 +1169,7 @@ fn direct_object_refs_trigger_rls_ui_asymmetry_and_disabled_rls_warns_without_pe
             ),
         ]),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     store.save_object(&mut protected_obj).expect("save order");
 
@@ -1258,8 +1275,10 @@ fn ingestion_pack_shape_and_token_budget_hold_for_large_graphs() {
             endpoints: Vec::new(),
             fields: Vec::new(),
             raw_policies: Vec::new(),
+            endpoint_audits: Vec::new(),
             rls_matrix: BTreeMap::new(),
             validated_refs: BTreeMap::new(),
+            lifecycle: None,
         };
         store.save_object(&mut obj).expect("save obj");
     }
@@ -1334,6 +1353,7 @@ fn compile_only_gaps_filters_completed_entities_and_groups_milestone_2_by_zone()
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     store.save_persona(&mut admin).expect("save admin");
 
@@ -1351,6 +1371,7 @@ fn compile_only_gaps_filters_completed_entities_and_groups_milestone_2_by_zone()
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::from([(
             admin.id.clone(),
             RlsPermissions {
@@ -1361,6 +1382,7 @@ fn compile_only_gaps_filters_completed_entities_and_groups_milestone_2_by_zone()
             },
         )]),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     let mut gap_obj = DomainObject {
         id: "obj_01j90bj0000000000000000302"
@@ -1376,8 +1398,10 @@ fn compile_only_gaps_filters_completed_entities_and_groups_milestone_2_by_zone()
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     store.save_object(&mut done_obj).expect("save done_obj");
     store.save_object(&mut gap_obj).expect("save gap_obj");
@@ -1491,6 +1515,7 @@ fn rls_ui_asymmetry_silences_unconfigured_direct_refs_and_groups_tickets_by_surf
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
 
     let mut admin = mk_persona("pers_01j9prs0000000000000000401", "Admin", "admin");
@@ -1511,6 +1536,7 @@ fn rls_ui_asymmetry_silences_unconfigured_direct_refs_and_groups_tickets_by_surf
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         // `unconfigured` is deliberately absent from rls_matrix and surface_access.
         rls_matrix: BTreeMap::from([
             (admin.id.clone(), RlsPermissions::default()),
@@ -1525,6 +1551,7 @@ fn rls_ui_asymmetry_silences_unconfigured_direct_refs_and_groups_tickets_by_surf
             ),
         ]),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     let mut invoices = DomainObject {
         id: "obj_01j90bj0000000000000000402"
@@ -1540,8 +1567,10 @@ fn rls_ui_asymmetry_silences_unconfigured_direct_refs_and_groups_tickets_by_surf
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::from([(admin.id.clone(), RlsPermissions::default())]),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     store.save_object(&mut orders).expect("save orders");
     store.save_object(&mut invoices).expect("save invoices");
@@ -1615,6 +1644,7 @@ fn analyze_page_ia_ranks_objects_budgets_p1_simulates_personas_and_fits_pack_bud
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     let mut viewer = Persona {
         id: "pers_01j9prs0000000000000000502"
@@ -1632,6 +1662,7 @@ fn analyze_page_ia_ranks_objects_budgets_p1_simulates_personas_and_fits_pack_bud
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
 
     let full_crud = RlsPermissions {
@@ -1668,11 +1699,13 @@ fn analyze_page_ia_ranks_objects_budgets_p1_simulates_personas_and_fits_pack_bud
             })
             .collect(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::from([
             (admin.id.clone(), full_crud),
             (viewer.id.clone(), read_only),
         ]),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     let mut invoices = DomainObject {
         id: "obj_01j90bj0000000000000000502"
@@ -1688,11 +1721,13 @@ fn analyze_page_ia_ranks_objects_budgets_p1_simulates_personas_and_fits_pack_bud
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::from([
             (admin.id.clone(), full_crud),
             (viewer.id.clone(), RlsPermissions::default()),
         ]),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     let mut audit_logs = DomainObject {
         id: "obj_01j90bj0000000000000000503"
@@ -1708,11 +1743,13 @@ fn analyze_page_ia_ranks_objects_budgets_p1_simulates_personas_and_fits_pack_bud
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::from([
             (admin.id.clone(), read_only),
             (viewer.id.clone(), RlsPermissions::default()),
         ]),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     for obj in [&mut orders, &mut invoices, &mut audit_logs] {
         store.save_object(obj).expect("save object");
@@ -1846,8 +1883,10 @@ fn intra_page_wireframe_diagnostics_flag_overload_unrepresented_rule_and_orphan_
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     store.save_object(&mut orders).expect("save orders");
 
@@ -1961,4 +2000,98 @@ fn intra_page_wireframe_diagnostics_flag_overload_unrepresented_rule_and_orphan_
     assert_eq!(bp.unrepresented_rules.len(), 1);
     assert!(bp.unrepresented_rules[0].contains("RM-601"));
     assert_eq!(bp.cognitive_budget.level, "overloaded");
+}
+
+#[test]
+fn off_app_skips_missing_states_and_dead_end_and_e2e_direct_nav_is_info() {
+    let dir = TempDir::new().unwrap();
+    let store = RepoStore::new(dir.path());
+    store.init("demo", "Test").unwrap();
+    let mut s1 = make_surface("surf_01j9srf0000000000000000901", "Page A");
+    let mut s2 = make_surface("surf_01j9srf0000000000000000902", "Page B");
+    let mut email = make_surface("surf_01j9srf0000000000000000903", "Email Welcome");
+    email.kind = SurfaceKind::OffApp;
+    email.channel = Some(OffAppChannel::Email);
+    email.states = SurfaceStates::default();
+    s1.edges.push(SurfaceEdge {
+        target_id: email.id.clone(),
+        kind: EdgeKind::Navigation,
+        trigger: Some("send".to_owned()),
+        from_state: None,
+        to_state: None,
+        preserves_context: None,
+    });
+    let s1_id = s1.id.clone();
+    let s2_id = s2.id.clone();
+    let email_id = email.id.clone();
+    for s in [&mut s1, &mut s2, &mut email] {
+        store.save_surface(s).unwrap();
+    }
+
+    let now = ts();
+    let rev: RevHash = "00000000".parse().unwrap();
+    let make_sc = |id: &str, code: &str| Scenario {
+        id: id.parse::<ScenarioId>().unwrap(),
+        code: code.to_owned(),
+        title: code.to_owned(),
+        goal: String::new(),
+        persona_id: None,
+        steps: vec![
+            ScenarioStep {
+                surface_id: s1_id.clone(),
+                state: SurfaceStateKey::Normal,
+                action: "open A".to_owned(),
+                expected_outcome: "A shown".to_owned(),
+                friction_note: None,
+            },
+            ScenarioStep {
+                surface_id: s2_id.clone(),
+                state: SurfaceStateKey::Normal,
+                action: "goto B".to_owned(),
+                expected_outcome: "B shown".to_owned(),
+                friction_note: None,
+            },
+        ],
+        validated_refs: BTreeMap::new(),
+        created_at: now,
+        updated_at: now,
+        rev_hash: rev.clone(),
+    };
+    let mut e2e_sc = make_sc("scen_01j9scn0000000000000000901", "E2E-001");
+    let mut manual_sc = make_sc("scen_01j9scn0000000000000000902", "SC-001");
+    let e2e_eid = EntityId::from(e2e_sc.id.clone());
+    let manual_eid = EntityId::from(manual_sc.id.clone());
+    store.save_scenario(&mut e2e_sc).unwrap();
+    store.save_scenario(&mut manual_sc).unwrap();
+
+    let graph = ProductGraph::from_snapshot(store.load_snapshot().unwrap());
+    let report = graph.run_diagnostics(DiagnosticScope::All);
+    assert_eq!(
+        routeloom_graph::missing_states_for(graph.surface(&email_id).unwrap()),
+        Vec::<SurfaceStateKey>::new()
+    );
+    assert!(!report.items.iter().any(|i| {
+        i.code == DiagnosticCode::DeadEndSurface
+            && i.entity_id.as_ref() == Some(&EntityId::from(email_id.clone()))
+    }));
+    let e2e_broken = report
+        .items
+        .iter()
+        .find(|i| {
+            i.code == DiagnosticCode::ScenarioBrokenTransition
+                && i.entity_id.as_ref() == Some(&e2e_eid)
+        })
+        .expect("e2e broken transition");
+    assert_eq!(e2e_broken.severity, DiagnosticSeverity::Info);
+    assert!(e2e_broken.message.contains("navigation directe E2E"));
+
+    let manual_broken = report
+        .items
+        .iter()
+        .find(|i| {
+            i.code == DiagnosticCode::ScenarioBrokenTransition
+                && i.entity_id.as_ref() == Some(&manual_eid)
+        })
+        .expect("manual broken transition");
+    assert_eq!(manual_broken.severity, DiagnosticSeverity::Warning);
 }

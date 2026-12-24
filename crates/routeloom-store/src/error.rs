@@ -18,11 +18,17 @@ pub enum StoreError {
     #[error("invalid or escaping path `{path}`: {reason}")]
     InvalidPath { path: String, reason: &'static str },
 
+    #[error("{0}")]
+    InvalidRef(String),
+
     #[error("proposal `{0}` not found in `.routeloom/local/proposals/`")]
     ProposalNotFound(String),
 
     #[error("proposal `{0}` is not pending and cannot be staged (state: `{1}`)")]
     ProposalNotPending(String, &'static str),
+
+    #[error("unknown loom pack `{0}` (expected one of: saas-b2b, ecommerce, design-agency, rgpd)")]
+    UnknownLoomPack(String),
 
     #[error(
         "failed to parse TOML `{relative_path}` (line {line:?}, column {column:?}): {message}"

@@ -82,9 +82,13 @@ fn make_surface(id: &str, title: &str, dec_ref: Option<&Decision>) -> Surface {
         zone: None,
         external_entry: false,
         object_refs: Vec::new(),
+        direct_object_refs: Vec::new(),
+        replaces_surface_id: None,
         code_binding: None,
         states: SurfaceStates::default(),
         edges: Vec::new(),
+        signals: Vec::new(),
+        dom_probe_findings: Vec::new(),
         wireframe: None,
         validated_refs,
         created_at: ts(),
@@ -624,6 +628,7 @@ fn sample_guest_and_scenario(s1: &Surface, s2: &Surface) -> (Persona, Scenario) 
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::from([(s2.id.clone(), PersonaAccessLevel::Blocked)]),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     let scenario = Scenario {
         id: "scen_01j9scn0000000000000000091"
@@ -803,8 +808,10 @@ fn make_object(
             notes: "cents".to_owned(),
         }],
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix,
         validated_refs: BTreeMap::new(),
+        lifecycle: None,
     };
     obj.refresh_rev_hash().expect("refresh");
     obj
@@ -1178,6 +1185,7 @@ async fn security_check_compile_and_linear_export_roundtrip() {
         rev_hash: "00000000".parse().expect("hash"),
         surface_access: BTreeMap::from([(s1.id.clone(), PersonaAccessLevel::Allowed)]),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     let obj = make_object(
         "obj_01j90bj0000000000000000201",
@@ -1723,6 +1731,7 @@ async fn proposal_patches_create_persona_rule_scenario_and_hydrate_rls() {
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     assert_eq!(
         send(
@@ -1780,6 +1789,7 @@ async fn page_ia_endpoints_and_update_wireframe_proposal_roundtrip() {
         rev_hash: "00000000".parse().unwrap(),
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
 
     s1.object_refs.push(obj.id.clone());
@@ -1981,4 +1991,896 @@ async fn assert_wireframe_proposal_accept(
     assert_eq!(block["target_surface_id"], s2.id.as_str());
     assert_eq!(block["graph_refs"], json!([obj.id.as_str()]));
     assert_eq!(block["hidden_for_personas"], json!([persona.id.as_str()]));
+}
+
+#[tokio::test]
+async fn delete_surface_and_decision_remove_entities_and_layout() {
+    let (_dir, state, router) = setup_repo();
+    let dec = make_decision("dec_01j9d100000000000000000001", "DEC-900", "Temp");
+    let surf = make_surface("surf_01j9d100000000000000000001", "Temp Page", Some(&dec));
+    let mut d = dec.clone();
+    let mut s = surf.clone();
+    state.store.save_decision(&mut d).expect("save dec");
+    state.store.save_surface(&mut s).expect("save surf");
+    state.reload_graph().expect("reload");
+    let router = &router;
+
+    let (st_surf, _, _) = send(
+        router,
+        authed_req(Method::DELETE, &format!("/api/surfaces/{}", surf.id), None),
+    )
+    .await;
+    assert_eq!(st_surf, StatusCode::OK);
+
+    let (st_dec, _, _) = send(
+        router,
+        authed_req(Method::DELETE, &format!("/api/decisions/{}", dec.id), None),
+    )
+    .await;
+    assert_eq!(st_dec, StatusCode::OK);
+
+    let (_, _, graph) = send(router, authed_req(Method::GET, "/api/graph", None)).await;
+    assert_eq!(graph["surfaces"].as_array().expect("surfaces").len(), 0);
+    assert_eq!(graph["decisions"].as_array().expect("decisions").len(), 0);
+}
+
+#[tokio::test]
+async fn readiness_feature_contract_and_canvas_notes_roundtrip() {
+    let (_dir, state, router) = setup_repo();
+
+    let mut v1 = make_surface("surf_01j9fc00000000000000000101", "Billing", None);
+    v1.zone = Some("app".to_owned());
+    v1.summary = "Manage billing subscriptions".to_owned();
+    v1.code_binding = Some(routeloom_model::CodeBinding {
+        route_pattern: "/app/billing".to_owned(),
+        entry_file: "app/billing/page.tsx".parse().expect("entry"),
+        fingerprint: "11111111".to_owned(),
+        origin: routeloom_model::BindingOrigin::ScannerNextjs,
+        confidence: routeloom_model::BindingConfidence::Exact,
+    });
+
+    let mut v2 = make_surface("surf_01j9fc00000000000000000102", "Billing V2", None);
+    v2.zone = Some("app/v2".to_owned());
+    v2.summary = "Discovered route /app/v2/billing".to_owned();
+    v2.replaces_surface_id = Some(v1.id.clone());
+    v2.code_binding = Some(routeloom_model::CodeBinding {
+        route_pattern: "/app/v2/billing".to_owned(),
+        entry_file: "app/v2/billing/page.tsx".parse().expect("entry"),
+        fingerprint: "22222222".to_owned(),
+        origin: routeloom_model::BindingOrigin::ScannerNextjs,
+        confidence: routeloom_model::BindingConfidence::Exact,
+    });
+
+    state.store.save_surface(&mut v1).expect("save v1");
+    state.store.save_surface(&mut v2).expect("save v2");
+    state.reload_graph().expect("reload");
+
+    // GET /api/readiness returns both zones with scores and parity avg.
+    let (status, _, readiness) =
+        send(&router, authed_req(Method::GET, "/api/readiness", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let zones = readiness.as_array().expect("zones array");
+    assert_eq!(zones.len(), 2);
+    let app_zone = zones.iter().find(|z| z["zone"] == "app").expect("app");
+    assert_eq!(app_zone["intent_covered"], 1);
+    assert!(app_zone["parity_avg"].is_number());
+    let v2_zone = zones
+        .iter()
+        .find(|z| z["zone"] == "app/v2")
+        .expect("app/v2");
+    assert_eq!(v2_zone["intent_covered"], 0);
+
+    // GET /api/feature-contract?zone=app/v2 handles slash in zone cleanly.
+    let (status, _, contract) = send(
+        &router,
+        authed_req(Method::GET, "/api/feature-contract?zone=app%2Fv2", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(contract["zone"], "app/v2");
+    assert_eq!(contract["surface_count"], 1);
+    assert!(contract["markdown"]
+        .as_str()
+        .expect("md")
+        .contains("Billing V2"));
+
+    // Unknown zone returns 404.
+    let (status, _, _) = send(
+        &router,
+        authed_req(Method::GET, "/api/feature-contract?zone=missing", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // PUT /api/layout persists CanvasNote sticky notes cleanly.
+    let mut layout = CanvasLayout::default();
+    layout.notes.push(routeloom_model::CanvasNote {
+        id: "note_1".to_owned(),
+        x: 50.0,
+        y: 80.0,
+        text: "Check empty state".to_owned(),
+        color: "#fef08a".to_owned(),
+        zone: Some("app/v2".to_owned()),
+        created_at: "2026-12-24T08:30:00Z".to_owned(),
+    });
+    let (status, _, saved) = send(
+        &router,
+        authed_req(Method::PUT, "/api/layout", Some(json!(layout))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["notes"][0]["id"], "note_1");
+
+    let (_, _, graph) = send(&router, authed_req(Method::GET, "/api/graph", None)).await;
+    assert_eq!(graph["layout"]["notes"][0]["text"], "Check empty state");
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn v05_preferences_wave_digests_zone_promote_sandbox_and_audit_lints() {
+    let (dir, state, router) = setup_repo();
+
+    // 1. GET/PUT /api/preferences persists off-repo without writing to .routeloom/.
+    let (status, _, initial_prefs) =
+        send(&router, authed_req(Method::GET, "/api/preferences", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(initial_prefs["guidance_profile"], "standard");
+
+    let (status, _, updated_prefs) = send(
+        &router,
+        authed_req(
+            Method::PUT,
+            "/api/preferences",
+            Some(json!({ "guidance_profile": "guided" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated_prefs["guidance_profile"], "guided");
+    assert!(!dir.path().join(".routeloom/preferences.json").exists());
+
+    // 2. Seed a Sandbox zone + an Existing surface + an object with an invalid lifecycle transition.
+    let mut sandbox_surf = make_surface(
+        "surf_01j9srf0000000000000000501",
+        "Sandbox Experiment",
+        None,
+    );
+    sandbox_surf.zone = Some("sandbox/lab".to_owned());
+    sandbox_surf.status = SurfaceStatus::Sandbox;
+    let mut active_surf = make_surface("surf_01j9srf0000000000000000502", "Active Billing", None);
+    active_surf.zone = Some("billing".to_owned());
+    active_surf.status = SurfaceStatus::Existing;
+    let mut bad_obj = make_object("obj_01j90bj0000000000000000501", "Invoice", BTreeMap::new());
+    bad_obj.table_name = Some("invoices".to_owned());
+    bad_obj.lifecycle = Some(routeloom_model::ObjectLifecycle {
+        initial_state: "draft".to_owned(),
+        states: vec!["draft".to_owned(), "paid".to_owned()],
+        terminal_states: vec!["paid".to_owned()],
+        transitions: vec![routeloom_model::LifecycleTransition {
+            from: "draft".to_owned(),
+            to: "ghost_state".to_owned(),
+            trigger: "Jump".to_owned(),
+            allowed_roles: Vec::new(),
+            rule_codes: Vec::new(),
+            side_effects: Vec::new(),
+        }],
+    });
+    active_surf.object_refs.push(bad_obj.id.clone());
+
+    state
+        .store
+        .save_surface(&mut sandbox_surf)
+        .expect("save sandbox");
+    state
+        .store
+        .save_surface(&mut active_surf)
+        .expect("save active");
+    state.store.save_object(&mut bad_obj).expect("save object");
+    state.reload_graph().expect("reload");
+
+    // 3. Sandbox surface produces zero Warning/Error diagnostics; invalid lifecycle is flagged.
+    let (status, _, check) = send(&router, authed_req(Method::GET, "/api/check", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let items = check["items"].as_array().expect("items");
+    assert!(
+        items
+            .iter()
+            .filter(|i| i["entity_id"] == sandbox_surf.id.as_str())
+            .all(|i| i["severity"] == "info"),
+        "expected only info diagnostics for sandbox surface, got: {items:?}"
+    );
+    assert!(items
+        .iter()
+        .any(|i| i["code"] == "lifecycle_invalid_transition"));
+
+    // 4. GET /api/wave-digests returns risk-ranked zones including sandbox flag.
+    let (status, _, digests) =
+        send(&router, authed_req(Method::GET, "/api/wave-digests", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let digests_arr = digests.as_array().expect("digests array");
+    let lab = digests_arr
+        .iter()
+        .find(|d| d["zone"] == "sandbox/lab")
+        .expect("sandbox/lab digest");
+    assert_eq!(lab["sandbox_count"], 1);
+    assert_eq!(lab["risk_tier"], "sandbox");
+
+    // 5. POST /api/zones/promote validates empty zone and promotes sandbox surfaces to existing.
+    let (status, _, _) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/zones/promote",
+            Some(json!({ "zone": "  " })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _, promoted) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/zones/promote",
+            Some(json!({ "zone": "sandbox/lab" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(promoted["promoted_count"], 1);
+    assert_eq!(promoted["surface_ids"][0], sandbox_surf.id.as_str());
+
+    let (_, _, surfaces_after) =
+        send(&router, authed_req(Method::GET, "/api/surfaces", None)).await;
+    let promoted_surf = surfaces_after
+        .as_array()
+        .expect("surfaces")
+        .iter()
+        .find(|s| s["surface"]["id"] == sandbox_surf.id.as_str())
+        .expect("promoted surface");
+    assert_eq!(promoted_surf["surface"]["status"], "existing");
+
+    // 6. GET /api/audit runs SQL Expand/Contract migration linter and cross-references impacted surfaces.
+    let mig_dir = dir.path().join("supabase/migrations");
+    std::fs::create_dir_all(&mig_dir).expect("mkdir migrations");
+    std::fs::write(
+        mig_dir.join("0001_drop.sql"),
+        "ALTER TABLE public.invoices DROP COLUMN legacy_code;\n",
+    )
+    .expect("write migration");
+
+    let (status, _, audit) = send(&router, authed_req(Method::GET, "/api/audit", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let lints = audit["migration_lints"]
+        .as_array()
+        .expect("migration_lints array");
+    assert_eq!(lints.len(), 1);
+    assert_eq!(lints[0]["kind"], "drop_column");
+    assert_eq!(lints[0]["impacted_surface_ids"][0], active_surf.id.as_str());
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn v06_registries_dom_probe_signals_and_contract_injection() {
+    let (_dir, state, router) = setup_repo();
+
+    // 1. GET /api/design/registries returns 30+ curated registries including all 10 originals.
+    let (status, _, registries) = send(
+        &router,
+        authed_req(Method::GET, "/api/design/registries", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let reg_arr = registries.as_array().expect("registries array");
+    assert!(
+        reg_arr.len() >= 30,
+        "expected >= 30 registries, got {}",
+        reg_arr.len()
+    );
+    assert!(
+        reg_arr[0].get("installed").is_some(),
+        "expected enriched `installed` boolean field"
+    );
+    for expected in [
+        "shadcn/ui",
+        "Magic UI",
+        "Aceternity UI",
+        "Motion Primitives",
+        "Cult UI",
+        "Motion (Framer Motion)",
+        "GSAP",
+        "Lenis",
+        "React Three Fiber",
+        "Spline",
+    ] {
+        assert!(
+            reg_arr.iter().any(|r| r["name"] == expected),
+            "missing registry `{expected}`"
+        );
+    }
+    let first_reg: routeloom_model::ApprovedRegistryEntry =
+        serde_json::from_value(reg_arr[0].clone()).expect("deserialize registry");
+    assert_ne!(first_reg.install_cmd, "");
+    assert_ne!(first_reg.js_weight_note, "");
+
+    // 2. Seed surface (zone = field), persona with field_constraints, and living DesignContract.
+    let mut surf = make_surface("surf_01j9srf0000000000000000601", "Tournee Mobile", None);
+    surf.zone = Some("field".to_owned());
+    let blocked_surf = make_surface("surf_01j9srf0000000000000000602", "Admin Panel", None);
+    let mut blocked_surf = blocked_surf;
+    blocked_surf.zone = Some("admin".to_owned());
+    state.store.save_surface(&mut surf).expect("save surf");
+    state
+        .store
+        .save_surface(&mut blocked_surf)
+        .expect("save blocked surf");
+
+    let mut tech = Persona {
+        id: "pers_01j9prs0000000000000000601".parse().unwrap(),
+        name: "Technicien terrain".to_owned(),
+        role: "field_tech".to_owned(),
+        plan: "pro".to_owned(),
+        context: "Intervention chantier".to_owned(),
+        frequency: UsageFrequency::Daily,
+        tech_comfort: TechComfort::Low,
+        error_cost: ErrorCost::High,
+        created_at: ts(),
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        surface_access: BTreeMap::from([(
+            blocked_surf.id.clone(),
+            routeloom_model::PersonaAccessLevel::Blocked,
+        )]),
+        validated_refs: BTreeMap::new(),
+        field_constraints: Some(routeloom_model::FieldConstraints {
+            device: "smartphone-5.8in".to_owned(),
+            environment: "extérieur plein soleil".to_owned(),
+            network: "3G instable".to_owned(),
+            time_pressure: "high".to_owned(),
+            min_touch_target_px: 48,
+            require_aaa_contrast: true,
+            offline_retry_required: true,
+        }),
+    };
+    state.store.save_persona(&mut tech).expect("save persona");
+
+    let mut design = routeloom_model::DesignContract {
+        theme_summary: "Contraste élevé terrain".to_owned(),
+        source_files: Vec::new(),
+        canonical_glossary: vec!["Tournée".to_owned(), "Bon d'intervention".to_owned()],
+        anti_patterns: vec!["Carrousel auto".to_owned(), "Icône sans label".to_owned()],
+        updated_at: ts(),
+        rev_hash: "00000000".parse().unwrap(),
+        tokens: Vec::new(),
+        components: Vec::new(),
+        approved_registries: vec![first_reg.clone()],
+        expressiveness_by_zone: BTreeMap::from([(
+            "field".to_owned(),
+            routeloom_model::ExpressivenessLevel::Surgical,
+        )]),
+        motion_profile: Some(routeloom_model::MotionProfile {
+            style: "crisp_tactile".to_owned(),
+            duration_ms_min: 100,
+            duration_ms_max: 220,
+            prefers_reduced_motion_fallback: true,
+            allow_3d_depth: false,
+        }),
+        art_direction: Some(routeloom_model::ArtDirectionBrief {
+            door: "guided".to_owned(),
+            selected_direction: "Atelier Industriel Lisible".to_owned(),
+            rejected_directions: vec!["Glassmorphism sombre".to_owned()],
+            calm_to_spectacular: 2,
+            warm_to_surgical: 8,
+            editorial_to_app: 9,
+            reference_urls: vec!["https://example.org/ref".to_owned()],
+            layer_layout: "stack_cards".to_owned(),
+            layer_palette: "high_contrast_light".to_owned(),
+            layer_motion: "reduced_crisp".to_owned(),
+        }),
+    };
+    state.store.save_design(&mut design).expect("save design");
+    state.reload_graph().expect("reload");
+
+    // 3. POST /api/surfaces/{id}/dom-probe (default replace, then append via query and wrapper).
+    let f1 = json!({
+        "viewport": "390x844",
+        "kind": "touch_target_small",
+        "selector": ".btn-save",
+        "severity": "error",
+        "message": "32px < 48px"
+    });
+    let f2 = json!({
+        "viewport": "390x844",
+        "kind": "overflow_x",
+        "selector": ".summary-table",
+        "severity": "warning",
+        "message": "Horizontal scroll detected"
+    });
+    let (status, _, updated) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            &format!("/api/surfaces/{}/dom-probe", surf.id),
+            Some(json!([f1])),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["dom_probe_findings"].as_array().unwrap().len(), 1);
+
+    let (status, _, appended) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            &format!("/api/surfaces/{}/dom-probe?replace=false", surf.id),
+            Some(json!([f2])),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(appended["dom_probe_findings"].as_array().unwrap().len(), 2);
+
+    // Wrapper object with replace: true replaces cleanly.
+    let (status, _, replaced) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            &format!("/api/surfaces/{}/dom-probe", surf.id),
+            Some(json!({ "findings": [f1, f2], "replace": true })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(replaced["dom_probe_findings"].as_array().unwrap().len(), 2);
+
+    // 4. POST /api/surfaces/{id}/signals accepts single signal and array (upsert by id).
+    let (status, _, sig_surf) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            &format!("/api/surfaces/{}/signals", surf.id),
+            Some(json!({
+                "id": "sig_01",
+                "source": "support",
+                "severity": "high",
+                "summary": "Bouton Enregistrer difficile à cliquer avec des gants",
+                "count": 7
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sig_surf["signals"].as_array().unwrap().len(), 1);
+
+    let (status, _, sig_surf2) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            &format!("/api/surfaces/{}/signals", surf.id),
+            Some(json!([
+                {
+                    "id": "sig_01",
+                    "source": "support",
+                    "severity": "high",
+                    "summary": "Bouton Enregistrer difficile à cliquer avec des gants",
+                    "count": 12
+                },
+                {
+                    "id": "sig_02",
+                    "source": "analytics",
+                    "severity": "medium",
+                    "summary": "Timeout 3G lors de la soumission",
+                    "count": 4
+                }
+            ])),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sig_surf2["signals"].as_array().unwrap().len(), 2);
+    assert_eq!(sig_surf2["signals"][0]["count"], 12);
+
+    // 5. Verify page-contract injects FieldConstraints, signals, probes, and Living DA.
+    let (status, _, page_contract) = send(
+        &router,
+        authed_req(
+            Method::GET,
+            &format!("/api/surfaces/{}/page-contract", surf.id),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let md = page_contract["markdown"].as_str().expect("page md");
+    assert!(md.contains(">= 48 px"));
+    assert!(md.contains("AAA"));
+    assert!(md.contains("offline / 3G"));
+    assert!(md.contains("Plafond P1"));
+    assert!(md.contains("sig_01"));
+    assert!(md.contains("touch_target_small"));
+    assert!(md.contains("surgical"));
+    assert!(md.contains("crisp_tactile"));
+    assert!(md.contains(&first_reg.install_cmd));
+    assert!(md.contains(&first_reg.js_weight_note));
+    assert!(md.contains("Bon d'intervention"));
+    assert!(md.contains("Carrousel auto"));
+    assert!(md.contains("Atelier Industriel Lisible"));
+
+    // 6. Verify feature-contract injects aggregated signals/probes, FieldConstraints, and DA.
+    let (status, _, feat_contract) = send(
+        &router,
+        authed_req(Method::GET, "/api/feature-contract?zone=field", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let fmd = feat_contract["markdown"].as_str().expect("feature md");
+    assert!(fmd.contains(">= 48 px"));
+    assert!(fmd.contains("16")); // 12 + 4 signal occurrences
+    assert!(fmd.contains("`2` anomalie(s)"));
+    assert!(fmd.contains("surgical"));
+    assert!(fmd.contains("Atelier Industriel Lisible"));
+
+    // Blocked zone does NOT receive FieldConstraints from blocked persona.
+    let (status, _, admin_contract) = send(
+        &router,
+        authed_req(Method::GET, "/api/feature-contract?zone=admin", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let amd = admin_contract["markdown"].as_str().expect("admin md");
+    assert!(!amd.contains(">= 48 px"));
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn phase4_agent_ops_duel_slice_ratchet_and_contract_verify() {
+    let (dir, state, router) = setup_repo();
+
+    // 1. AgentOps starts empty and records runs off-repo.
+    let (status, _, initial_ops) =
+        send(&router, authed_req(Method::GET, "/api/agent-ops", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(initial_ops["total_runs"], 0);
+    assert_eq!(initial_ops["one_shot_rate_pct"], 0);
+
+    let (status, _, after_first) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/agent-ops/runs",
+            Some(json!({
+                "task_tier": "tier1_scoped",
+                "target": "billing",
+                "one_shot": true,
+                "iterations": 1
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(after_first["total_runs"], 1);
+    assert_eq!(after_first["one_shot_count"], 1);
+    assert_eq!(after_first["one_shot_rate_pct"], 100);
+    assert!(state.agent_ops.path().ends_with("agent-ops.json"));
+    assert!(
+        !state.agent_ops.path().starts_with(dir.path()),
+        "agent-ops.json must be persisted strictly off-repo"
+    );
+
+    let (status, _, after_second) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/agent-ops/runs",
+            Some(json!({
+                "task_tier": "tier2_multi_layer",
+                "target": "billing",
+                "one_shot": false,
+                "iterations": 3,
+                "failure_reason": "rls_missing"
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(after_second["total_runs"], 2);
+    assert_eq!(after_second["one_shot_rate_pct"], 50);
+    assert_eq!(after_second["top_failure_reasons"][0], "rls_missing");
+    assert_eq!(after_second["by_tier"]["tier1_scoped"], 1);
+    assert_eq!(after_second["by_tier"]["tier2_multi_layer"], 1);
+
+    // 2. Proposal Duel creates an active Decision with losing option in alternatives_rejected.
+    let (status, _, bad_duel) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/proposals/duel",
+            Some(json!({
+                "title": "Cache strategy",
+                "code": "ADR-099",
+                "option_a_title": "In-memory",
+                "option_a_statement": "Keep graph in RwLock",
+                "option_b_title": "External Redis",
+                "option_b_statement": "Sync via Redis",
+                "winner": "c",
+                "rationale": "invalid winner"
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(bad_duel["error"].as_str().is_some());
+
+    let mut events_rx = state.events_tx.subscribe();
+    let (status, _, duel_dec) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/proposals/duel",
+            Some(json!({
+                "title": "Cache strategy",
+                "code": "ADR-099",
+                "option_a_title": "In-memory",
+                "option_a_statement": "Keep graph in RwLock",
+                "option_b_title": "External Redis",
+                "option_b_statement": "Sync via Redis",
+                "winner": "a",
+                "rationale": "Local-first zero-infra constraint"
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(duel_dec["status"], "active");
+    assert_eq!(duel_dec["code"], "ADR-099");
+    assert_eq!(duel_dec["statement"], "Keep graph in RwLock");
+    assert_eq!(
+        duel_dec["alternatives_rejected"][0],
+        "External Redis: Sync via Redis"
+    );
+    let emitted = events_rx.try_recv().expect("GraphUpdated event emitted");
+    assert_eq!(routeloom_server::event_name(&emitted), "graph.updated");
+
+    // 3. Seed two surfaces in zone `billing` sharing an object, then verify /api/slice.
+    let mut obj = make_object("obj_01j90000000000000000000701", "Invoice", BTreeMap::new());
+    state.store.save_object(&mut obj).expect("save obj");
+
+    let mut s1 = make_surface("surf_01j9srf0000000000000000701", "Invoices List", None);
+    s1.zone = Some("billing".to_owned());
+    s1.direct_object_refs = vec![obj.id.clone()];
+    let mut s2 = make_surface("surf_01j9srf0000000000000000702", "Invoice Detail", None);
+    s2.zone = Some("billing".to_owned());
+    s2.direct_object_refs = vec![obj.id.clone()];
+    state.store.save_surface(&mut s1).expect("save s1");
+    state.store.save_surface(&mut s2).expect("save s2");
+    state.reload_graph().expect("reload");
+
+    let (status, _, slice_plan) = send(
+        &router,
+        authed_req(Method::GET, "/api/slice?zone=billing", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(slice_plan["zone"], "billing");
+    assert_eq!(slice_plan["total_surfaces"], 2);
+    assert_ne!(slice_plan["waves"].as_array().unwrap().len(), 0);
+
+    // 4. Verify /api/ratchet?base=HEAD works cleanly even without a Git snapshot.
+    let (status, _, ratchet) = send(
+        &router,
+        authed_req(Method::GET, "/api/ratchet?base=HEAD", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ratchet["base_ref"], "HEAD");
+    assert!(ratchet["passed"].is_boolean());
+    assert!(ratchet["markdown"].as_str().is_some());
+
+    // 5. Verify /api/contracts/verify for both surface ID and zone name.
+    let (status, _, page_contract) = send(
+        &router,
+        authed_req(
+            Method::GET,
+            &format!("/api/surfaces/{}/page-contract", s1.id),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let current_hash = page_contract["contract_hash"]
+        .as_str()
+        .expect("contract_hash");
+    assert_ne!(current_hash, "");
+
+    let (status, _, verify_ok) = send(
+        &router,
+        authed_req(
+            Method::GET,
+            &format!(
+                "/api/contracts/verify?target={}&base_hash={current_hash}",
+                s1.id
+            ),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(verify_ok["up_to_date"], true);
+
+    let (status, _, verify_stale) = send(
+        &router,
+        authed_req(
+            Method::GET,
+            "/api/contracts/verify?target=billing&base_hash=deadbeef00000000",
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(verify_stale["up_to_date"], false);
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn phase5_tracker_providers_and_multi_tracker_sync() {
+    let (dir, state, router) = setup_repo();
+
+    // Seed a rule + surface + one existing Linear link so sync plans split to_create / to_update.
+    let s1 = make_surface("surf_01j9srf0000000000000000801", "Checkout", None);
+    send(
+        &router,
+        authed_req(Method::POST, "/api/surfaces", Some(json!(s1))),
+    )
+    .await;
+    let obj = make_object("obj_01j90000000000000000000801", "Order", BTreeMap::new());
+    send(
+        &router,
+        authed_req(Method::POST, "/api/objects", Some(json!(obj))),
+    )
+    .await;
+    let rule = make_rule(
+        "rm_01j9rm00000000000000000801",
+        "RM-801",
+        Some(obj.id.clone()),
+        vec![s1.id.clone()],
+    );
+    send(
+        &router,
+        authed_req(Method::POST, "/api/rules", Some(json!(rule))),
+    )
+    .await;
+    send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/tracker-links",
+            Some(json!({
+                "entity_id": rule.id,
+                "provider": TrackerProvider::Linear,
+                "ticket_key": "LIN-801",
+                "title": "Existing rule ticket",
+                "layer": "back",
+                "status": TrackerTicketStatus::InProgress
+            })),
+        ),
+    )
+    .await;
+
+    // 1. GET /api/tracker/providers lists Linear, GitHub Issues, and Jira cleanly.
+    let (status, _, providers) = send(
+        &router,
+        authed_req(Method::GET, "/api/tracker/providers", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let list = providers.as_array().expect("providers array");
+    assert_eq!(list.len(), 3);
+    let ids: Vec<&str> = list.iter().filter_map(|p| p["id"].as_str()).collect();
+    assert_eq!(ids, vec!["linear", "github", "jira"]);
+    assert!(list.iter().all(|p| p["supports_dry_run"] == true));
+    assert!(list.iter().all(|p| p["live_write_available"] == false));
+
+    // 2. POST /api/tracker/sync defaults to dry_run: true and splits to_create / to_update.
+    let (status, _, linear_sync) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/tracker/sync",
+            Some(json!({ "provider": "linear" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(linear_sync["plan"]["provider"], "linear");
+    assert_eq!(linear_sync["plan"]["dry_run"], true);
+    assert_eq!(linear_sync["live_executed"], false);
+    assert_eq!(linear_sync["live_refused"], false);
+    assert_eq!(linear_sync["payload"]["provider"], "linear");
+    let to_update = linear_sync["plan"]["to_update"]
+        .as_array()
+        .expect("to_update");
+    assert_ne!(to_update.len(), 0);
+    assert!(to_update.iter().any(|l| l["ticket_key"] == "LIN-801"));
+
+    // 3. GitHub Issues dry-run payload.
+    let (status, _, gh_sync) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/tracker/sync",
+            Some(json!({ "provider": "github", "dry_run": true })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(gh_sync["plan"]["provider"], "github");
+    assert_eq!(gh_sync["plan"]["dry_run"], true);
+    assert_eq!(gh_sync["payload"]["provider"], "github");
+    assert_ne!(gh_sync["payload"]["issues"].as_array().unwrap().len(), 0);
+
+    // 4. Jira with dry_run: false safely refuses live HTTP write on offline daemon.
+    let (status, _, jira_sync) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/tracker/sync",
+            Some(json!({ "provider": "jira", "dry_run": false })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(jira_sync["plan"]["provider"], "jira");
+    assert_eq!(jira_sync["plan"]["dry_run"], true);
+    assert_eq!(jira_sync["live_executed"], false);
+    assert_eq!(jira_sync["live_refused"], true);
+    assert!(jira_sync["notice"]
+        .as_str()
+        .expect("notice")
+        .contains("--offline"));
+    assert_eq!(jira_sync["payload"]["provider"], "jira");
+
+    // 5. Invalid provider returns 400.
+    let (status, _, _) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/tracker/sync",
+            Some(json!({ "provider": "unknown-tracker" })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // 6. --no-ai daemon (with offline=false) also refuses live write with explicit notice.
+    let no_ai_data_dir = TempDir::new().expect("no-ai data dir");
+    let no_ai_state = Arc::new(
+        AppState::new_with_data_dir(
+            state.store.clone(),
+            4747,
+            "deadbeef-token".to_owned(),
+            false,
+            true,
+            Some(no_ai_data_dir.path().to_path_buf()),
+        )
+        .expect("no-ai state"),
+    );
+    let no_ai_router = build_router(no_ai_state);
+    let (status, _, no_ai_resp) = send(
+        &no_ai_router,
+        authed_req(
+            Method::POST,
+            "/api/tracker/sync",
+            Some(json!({ "provider": "linear", "dry_run": false })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(no_ai_resp["live_executed"], false);
+    assert_eq!(no_ai_resp["live_refused"], true);
+    assert!(no_ai_resp["notice"]
+        .as_str()
+        .expect("notice")
+        .contains("--no-ai"));
+
+    let _ = dir;
 }

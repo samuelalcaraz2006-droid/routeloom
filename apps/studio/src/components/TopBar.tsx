@@ -1,51 +1,44 @@
-import { ClipboardCopy, Inbox, Search } from "lucide-react";
+import { ClipboardCopy, Inbox, ScanSearch, Search } from "lucide-react";
+import type { GuidanceProfile } from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
+import { ACTIVE_TAB_LABELS } from "./SidebarNav";
 import { Button, Chip, Kbd, ThemeToggle } from "./ui";
+
+const GUIDANCE_OPTIONS: Array<{ value: GuidanceProfile; label: string; title: string }> = [
+  {
+    value: "guided",
+    label: "Guidé",
+    title: "Explications complètes et garde-fous socratiques avant actions sensibles",
+  },
+  {
+    value: "standard",
+    label: "Standard",
+    title: "Aides contextuelles repliées et confirmations rapides",
+  },
+  {
+    value: "expert",
+    label: "Expert",
+    title: "Mode silencieux sans friction ni cartes pédagogiques",
+  },
+];
 
 export function TopBar() {
   const activeTab = useStudioStore((s) => s.activeTab);
-  const setActiveTab = useStudioStore((s) => s.setActiveTab);
-  const surfaces = useStudioStore((s) => s.surfaces);
-  const decisions = useStudioStore((s) => s.decisions);
-  const scenarios = useStudioStore((s) => s.scenarios);
-  const rules = useStudioStore((s) => s.rules);
-  const objects = useStudioStore((s) => s.objects);
-  const diagnostics = useStudioStore((s) => s.diagnostics);
   const proposals = useStudioStore((s) => s.proposals);
   const proposalsOpen = useStudioStore((s) => s.proposalsOpen);
+  const guidanceProfile = useStudioStore((s) => s.guidanceProfile);
+  const setGuidanceProfile = useStudioStore((s) => s.setGuidanceProfile);
   const setProposalsOpen = useStudioStore((s) => s.setProposalsOpen);
   const setCommandPaletteOpen = useStudioStore((s) => s.setCommandPaletteOpen);
+  const setScanModalOpen = useStudioStore((s) => s.setScanModalOpen);
   const copyContextPack = useStudioStore((s) => s.copyContextPack);
   const selectedId = useStudioStore((s) => s.selectedId);
 
   const pendingCount = proposals.filter((p) => p.state === "pending").length;
-  const scenarioWarningCount =
-    diagnostics?.items.filter((i) => i.code.startsWith("scenario_") && i.severity === "warning")
-      .length ?? 0;
-  const securityWarningCount =
-    diagnostics?.items.filter(
-      (i) =>
-        i.code === "rls_ui_asymmetry" ||
-        i.code === "object_missing_rls" ||
-        i.code === "rule_unbound",
-    ).length ?? 0;
-  const staleTicketCount =
-    diagnostics?.items.filter((i) => i.code === "stale_tracker_ticket").length ?? 0;
-  const missingCount = surfaces.reduce((acc, s) => {
-    const states = s.states;
-    return (
-      acc +
-      (states.normal === "missing" ? 1 : 0) +
-      (states.empty === "missing" ? 1 : 0) +
-      (states.loading === "missing" ? 1 : 0) +
-      (states.error === "missing" ? 1 : 0) +
-      (states.unauthorized === "missing" ? 1 : 0)
-    );
-  }, 0);
 
   return (
     <header
-      className="flex h-13 shrink-0 items-center justify-between gap-2.5 border-b px-3"
+      className="flex h-13 shrink-0 items-center justify-between gap-3 border-b px-3"
       style={{
         backgroundColor: "var(--surface-s0)",
         borderColor: "var(--outline-med)",
@@ -74,139 +67,51 @@ export function TopBar() {
           </span>
         </div>
 
-        <nav aria-label="Vues principales" className="at-switcher min-w-0 shrink overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <button
-            type="button"
-            onClick={() => setActiveTab("decisions")}
-            aria-pressed={activeTab === "decisions"}
-            className="at-switcher-item"
-          >
-            <span>Décisions</span>
-            <span
-              className="tabular-nums font-mono-code rounded-[5px] px-1.5 py-0.5 text-[10px] leading-none"
-              style={{
-                backgroundColor:
-                  activeTab === "decisions" ? "var(--surface-s2)" : "transparent",
-                color: "var(--text-med)",
-              }}
-            >
-              {decisions.length}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("canvas")}
-            aria-pressed={activeTab === "canvas"}
-            className="at-switcher-item"
-          >
-            <span>Canvas</span>
-            <span
-              className="tabular-nums font-mono-code rounded-[5px] px-1.5 py-0.5 text-[10px] leading-none"
-              style={{
-                backgroundColor:
-                  activeTab === "canvas" ? "var(--surface-s2)" : "transparent",
-                color: "var(--text-med)",
-              }}
-            >
-              {surfaces.length}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("matrix")}
-            aria-pressed={activeTab === "matrix"}
-            className="at-switcher-item"
-          >
-            <span>Matrice</span>
-            {missingCount > 0 && (
-              <span
-                className="tabular-nums font-mono-code rounded-[5px] px-1.5 py-0.5 text-[10px] leading-none"
-                style={{
-                  backgroundColor: "var(--warning-tint)",
-                  color: "var(--warning-text)",
-                }}
-              >
-                {missingCount}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("wireframe")}
-            aria-pressed={activeTab === "wireframe"}
-            className="at-switcher-item"
-          >
-            <span>Wireframe</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("scenarios")}
-            aria-pressed={activeTab === "scenarios"}
-            className="at-switcher-item"
-          >
-            <span>Parcours</span>
-            <span
-              className="tabular-nums font-mono-code rounded-[5px] px-1.5 py-0.5 text-[10px] leading-none"
-              style={{
-                backgroundColor:
-                  scenarioWarningCount > 0
-                    ? "var(--warning-tint)"
-                    : activeTab === "scenarios"
-                      ? "var(--surface-s2)"
-                      : "transparent",
-                color: scenarioWarningCount > 0 ? "var(--warning-text)" : "var(--text-med)",
-              }}
-            >
-              {scenarios.length}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("rules")}
-            aria-pressed={activeTab === "rules"}
-            className="at-switcher-item whitespace-nowrap"
-            title="Règles métier & RLS"
-          >
-            <span>Règles</span>
-            <span
-              className="tabular-nums font-mono-code rounded-[5px] px-1.5 py-0.5 text-[10px] leading-none"
-              style={{
-                backgroundColor:
-                  securityWarningCount > 0
-                    ? "var(--warning-tint)"
-                    : activeTab === "rules"
-                      ? "var(--surface-s2)"
-                      : "transparent",
-                color: securityWarningCount > 0 ? "var(--warning-text)" : "var(--text-med)",
-              }}
-            >
-              {rules.length + objects.length}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("specs")}
-            aria-pressed={activeTab === "specs"}
-            className="at-switcher-item whitespace-nowrap"
-            title="Specs, Roadmap & Linear"
-          >
-            <span>Specs</span>
-            {staleTicketCount > 0 && (
-              <span
-                className="tabular-nums font-mono-code rounded-[5px] px-1.5 py-0.5 text-[10px] leading-none"
-                style={{
-                  backgroundColor: "var(--warning-tint)",
-                  color: "var(--warning-text)",
-                }}
-              >
-                {staleTicketCount}
-              </span>
-            )}
-          </button>
-        </nav>
+        <span
+          className="h-4 w-px shrink-0"
+          style={{ backgroundColor: "var(--outline-med)" }}
+          aria-hidden="true"
+        />
+
+        <h1 className="m-0 truncate text-xs font-medium" style={{ color: "var(--text-med)" }}>
+          {ACTIVE_TAB_LABELS[activeTab]}
+        </h1>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <div
+          role="group"
+          aria-label="Profil d'accompagnement"
+          className="at-switcher shrink-0 p-[2px]"
+        >
+          {GUIDANCE_OPTIONS.map((opt) => {
+            const active = guidanceProfile === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={active}
+                title={opt.title}
+                onClick={() => void setGuidanceProfile(opt.value)}
+                className="at-switcher-item min-h-[1.5rem] px-2 text-[11px] leading-none max-sm:min-h-[44px] max-sm:min-w-[44px]"
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <Button
+          variant="secondary"
+          size="xs"
+          onClick={() => setScanModalOpen(true)}
+          aria-label="Scanner le code"
+          title="Prévisualiser et appliquer le scan du dépôt"
+        >
+          <ScanSearch className="h-3.5 w-3.5" style={{ color: "var(--text-med)" }} aria-hidden="true" />
+          <span className="hidden md:inline">Scanner</span>
+        </Button>
+
         <Button
           variant="secondary"
           size="xs"
@@ -226,7 +131,7 @@ export function TopBar() {
             style={{ color: pendingCount > 0 ? "var(--brand-text)" : "var(--text-med)" }}
             aria-hidden="true"
           />
-          <span className="hidden xl:inline">Propositions</span>
+          <span className="hidden lg:inline">Propositions</span>
           <Chip
             tone={pendingCount > 0 ? "brand" : "neutral"}
             mono
@@ -251,11 +156,12 @@ export function TopBar() {
           variant="secondary"
           size="xs"
           onClick={() => setCommandPaletteOpen(true)}
-          aria-label="Ouvrir la palette de commandes"
+          aria-label="Ouvrir la palette de commandes ⌘ K"
+          title="Ouvrir la palette de commandes (⌘K)"
           className="gap-1.5"
         >
           <Search className="h-3.5 w-3.5" style={{ color: "var(--text-med)" }} aria-hidden="true" />
-          <span className="hidden items-center gap-0.5 sm:inline-flex">
+          <span className="hidden items-center gap-0.5 sm:inline-flex" aria-hidden="true">
             <Kbd>⌘</Kbd>
             <Kbd>K</Kbd>
           </span>

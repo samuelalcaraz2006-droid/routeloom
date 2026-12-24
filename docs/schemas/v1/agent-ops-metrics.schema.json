@@ -1,0 +1,103 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AgentOpsMetrics",
+  "description": "Aggregated `AgentOps` effectiveness metrics across recorded implementation runs.",
+  "type": "object",
+  "required": [
+    "by_tier",
+    "one_shot_count",
+    "one_shot_rate_pct",
+    "recent_runs",
+    "top_failure_reasons",
+    "total_runs"
+  ],
+  "properties": {
+    "by_tier": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "format": "uint",
+        "minimum": 0.0
+      }
+    },
+    "one_shot_count": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "one_shot_rate_pct": {
+      "type": "integer",
+      "format": "uint8",
+      "minimum": 0.0
+    },
+    "recent_runs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/AgentOpsRun"
+      }
+    },
+    "top_failure_reasons": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "total_runs": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    }
+  },
+  "definitions": {
+    "AgentOpsRun": {
+      "description": "Single recorded `AgentOps` execution telemetry entry.",
+      "type": "object",
+      "required": [
+        "id",
+        "iterations",
+        "one_shot",
+        "target",
+        "task_tier",
+        "timestamp"
+      ],
+      "properties": {
+        "failure_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "iterations": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "one_shot": {
+          "type": "boolean"
+        },
+        "target": {
+          "type": "string"
+        },
+        "task_tier": {
+          "$ref": "#/definitions/TaskTier"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "TaskTier": {
+      "description": "Implementation complexity tier controlling governance and verification strictness.",
+      "type": "string",
+      "enum": [
+        "tier1_scoped",
+        "tier2_multi_layer",
+        "tier3_architecture"
+      ]
+    }
+  }
+}

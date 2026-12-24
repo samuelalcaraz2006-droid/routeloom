@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "FeatureImplementationContract",
+  "description": "Self-contained multi-surface Markdown implementation contract for an entire product zone.",
+  "type": "object",
+  "required": [
+    "estimated_tokens",
+    "markdown",
+    "surface_count",
+    "zone"
+  ],
+  "properties": {
+    "contract_hash": {
+      "default": "",
+      "type": "string"
+    },
+    "estimated_tokens": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "markdown": {
+      "type": "string"
+    },
+    "surface_count": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "task_tier": {
+      "default": "tier2_multi_layer",
+      "allOf": [
+        {
+          "$ref": "#/definitions/TaskTier"
+        }
+      ]
+    },
+    "zone": {
+      "type": "string"
+    }
+  },
+  "definitions": {
+    "TaskTier": {
+      "description": "Implementation complexity tier controlling governance and verification strictness.",
+      "type": "string",
+      "enum": [
+        "tier1_scoped",
+        "tier2_multi_layer",
+        "tier3_architecture"
+      ]
+    }
+  }
+}

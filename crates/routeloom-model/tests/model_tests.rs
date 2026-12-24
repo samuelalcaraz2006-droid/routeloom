@@ -2,16 +2,21 @@ use std::collections::BTreeMap;
 
 use chrono::{TimeZone, Utc};
 use routeloom_model::{
-    all_json_schemas, BindingConfidence, BindingOrigin, BusinessRule, CanvasLayout,
-    CanvasNodeLayout, CodeBinding, CompiledBundle, Decision, DecisionId, DecisionStatus,
-    DiagnosticReport, DomainObject, EdgeKind, EntityId, ErrorCost, Fidelity, GeneratedTicket,
-    Manifest, ObjectField, ObjectId, OffAppChannel, Persona, PersonaAccessLevel, PersonaId,
-    Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState,
-    ProposalTargetRef, ReadingPriority, RelativePath, RevHash, RlsPermissions, RuleId,
-    RuleSeverity, Scenario, ScenarioId, ScenarioStep, SqlPolicySummary, StateCoverage, Surface,
-    SurfaceArchetype, SurfaceEdge, SurfaceId, SurfaceKind, SurfaceStateKey, SurfaceStates,
-    SurfaceStatus, TechComfort, TrackerLink, TrackerLinksFile, TrackerProvider,
-    TrackerTicketStatus, UsageFrequency, WireframeBlock, WireframeSpec,
+    all_json_schemas, AgentOpsMetrics, AgentOpsRun, ApprovedRegistryEntry, ArtDirectionBrief,
+    BindingConfidence, BindingOrigin, BusinessRule, CanvasLayout, CanvasNodeLayout, CanvasNote,
+    CodeBinding, CompiledBundle, ContractVerifyReport, Decision, DecisionId, DecisionStatus,
+    DesignComponentRef, DesignContract, DesignToken, DesignTokenCategory, DiagnosticReport,
+    DiagnosticSeverity, DomProbeFinding, DomainObject, EdgeKind, EntityId, ErrorCost,
+    ExpressivenessLevel, FeatureSlicePlan, Fidelity, FieldConstraints, GeneratedTicket,
+    LifecycleTransition, Manifest, MotionProfile, ObjectField, ObjectId, ObjectLifecycle,
+    OffAppChannel, Persona, PersonaAccessLevel, PersonaId, Proposal, ProposalDuelRequest,
+    ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
+    RatchetReport, RatchetViolation, ReadingPriority, RelativePath, RevHash, RlsPermissions,
+    RuleId, RuleSeverity, Scenario, ScenarioId, ScenarioStep, SliceWave, SqlPolicySummary,
+    StateCoverage, Surface, SurfaceArchetype, SurfaceEdge, SurfaceId, SurfaceKind, SurfaceSignal,
+    SurfaceStateKey, SurfaceStates, SurfaceStatus, TaskTier, TechComfort, TrackerLink,
+    TrackerLinksFile, TrackerProvider, TrackerTicketStatus, UsageFrequency, WireframeBlock,
+    WireframeSpec,
 };
 
 fn sample_decision() -> Decision {
@@ -51,6 +56,8 @@ fn sample_surface(target_id: SurfaceId) -> Surface {
         zone: Some("quotes".to_owned()),
         external_entry: true,
         object_refs: vec![ObjectId::try_from("obj_01j90bj0000000000000000001".to_owned()).unwrap()],
+        direct_object_refs: Vec::new(),
+        replaces_surface_id: None,
         code_binding: Some(CodeBinding {
             route_pattern: "/quotes".to_owned(),
             entry_file: RelativePath::try_from("src/app/(app)/quotes/page.tsx".to_owned()).unwrap(),
@@ -73,6 +80,8 @@ fn sample_surface(target_id: SurfaceId) -> Surface {
             to_state: Some(SurfaceStateKey::Normal),
             preserves_context: Some(true),
         }],
+        signals: Vec::new(),
+        dom_probe_findings: Vec::new(),
         wireframe: None,
         validated_refs: BTreeMap::new(),
         created_at: ts,
@@ -178,6 +187,68 @@ fn validates_off_app_channel_and_finite_layout_coordinates() {
         },
     );
     assert!(layout.validate().is_err());
+
+    let mut note_layout = CanvasLayout::default();
+    note_layout.notes.push(CanvasNote {
+        id: "   ".to_owned(),
+        x: 10.0,
+        y: 20.0,
+        text: "Empty id note".to_owned(),
+        color: "#fef08a".to_owned(),
+        zone: Some("quotes".to_owned()),
+        created_at: "2026-12-24T08:00:00Z".to_owned(),
+    });
+    assert!(note_layout.validate().is_err());
+
+    note_layout.notes[0].id = "note_1".to_owned();
+    note_layout.notes[0].y = f64::INFINITY;
+    assert!(note_layout.validate().is_err());
+}
+
+#[test]
+fn canvas_layout_with_nodes_and_notes_roundtrips_toml_cleanly() {
+    let surf_id = SurfaceId::try_from("surf_01j9srf0000000000000000099".to_owned()).unwrap();
+    let mut layout = CanvasLayout::default();
+    layout.nodes.insert(
+        EntityId::from(surf_id),
+        CanvasNodeLayout {
+            x: 120.5,
+            y: 240.0,
+            collapsed: false,
+            group: Some("billing".to_owned()),
+        },
+    );
+    layout.notes.push(CanvasNote {
+        id: "note_01".to_owned(),
+        x: 40.0,
+        y: -15.5,
+        text: "Verify empty state copy".to_owned(),
+        color: "#fef08a".to_owned(),
+        zone: Some("billing".to_owned()),
+        created_at: "2026-12-24T08:30:00Z".to_owned(),
+    });
+    layout.notes.push(CanvasNote {
+        id: "note_02".to_owned(),
+        x: 320.0,
+        y: 64.0,
+        text: "Unscoped sticky note".to_owned(),
+        color: "#bfdbfe".to_owned(),
+        zone: None,
+        created_at: "2026-12-24T08:31:00Z".to_owned(),
+    });
+
+    layout.validate().unwrap();
+    let serialized =
+        toml::to_string_pretty(&layout).expect("TOML serialize without ValueAfterTable");
+    let parsed: CanvasLayout = toml::from_str(&serialized).expect("TOML parse");
+    assert_eq!(layout, parsed);
+
+    // Empty notes field is skipped on serialization and defaults cleanly when absent.
+    let empty_notes = CanvasLayout::default();
+    let empty_toml = toml::to_string_pretty(&empty_notes).unwrap();
+    assert!(!empty_toml.contains("notes"));
+    let parsed_empty: CanvasLayout = toml::from_str("").unwrap();
+    assert_eq!(parsed_empty.notes, []);
 }
 
 #[test]
@@ -326,7 +397,7 @@ fn v06_proposal_patches_roundtrip_toml_without_value_after_table() {
 #[test]
 fn generates_all_json_schemas() {
     let schemas = all_json_schemas();
-    assert_eq!(schemas.len(), 17);
+    assert_eq!(schemas.len(), 34);
     for (name, schema) in schemas {
         let json = serde_json::to_string(&schema).unwrap();
         assert!(!json.is_empty(), "empty schema for {name}");
@@ -365,6 +436,7 @@ fn persona_and_scenario_ids_validate_hash_and_toml_roundtrip() {
             PersonaAccessLevel::Blocked,
         )]),
         validated_refs: std::collections::BTreeMap::new(),
+        field_constraints: None,
     };
     persona.normalize();
     assert_eq!(persona.name, "Invité");
@@ -429,6 +501,7 @@ fn persona_and_scenario_ids_validate_hash_and_toml_roundtrip() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn rule_object_tracker_and_bundle_validate_hash_and_roundtrip() {
     let ts = Utc.with_ymd_and_hms(2026, 12, 23, 12, 0, 0).unwrap();
     let rule_id = RuleId::generate();
@@ -512,6 +585,7 @@ fn rule_object_tracker_and_bundle_validate_hash_and_roundtrip() {
                 delete: false,
             },
         }],
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::from([(
             pers_id,
             RlsPermissions {
@@ -522,6 +596,7 @@ fn rule_object_tracker_and_bundle_validate_hash_and_roundtrip() {
             },
         )]),
         validated_refs: BTreeMap::from([(EntityId::from(rule_id.clone()), rule.rev_hash.clone())]),
+        lifecycle: None,
     };
     obj.normalize();
     assert_eq!(obj.name, "Quote");
@@ -540,6 +615,71 @@ fn rule_object_tracker_and_bundle_validate_hash_and_roundtrip() {
     let mut invalid_obj = obj.clone();
     invalid_obj.name = "  ".to_owned();
     assert!(invalid_obj.validate().is_err());
+}
+
+#[test]
+fn domain_object_with_lifecycle_roundtrips_toml_without_value_after_table() {
+    let ts = Utc.with_ymd_and_hms(2026, 12, 24, 10, 0, 0).unwrap();
+    let mut obj = DomainObject {
+        id: ObjectId::generate(),
+        name: "Invoice".to_owned(),
+        description: "Customer invoice".to_owned(),
+        table_name: Some("invoices".to_owned()),
+        rls_enabled: Some(true),
+        created_at: ts,
+        updated_at: ts,
+        rev_hash: RevHash::try_from("00000000".to_owned()).unwrap(),
+        endpoints: vec!["POST /api/invoices".to_owned()],
+        fields: vec![ObjectField {
+            name: "status".to_owned(),
+            field_type: "text".to_owned(),
+            required: true,
+            notes: "Lifecycle state".to_owned(),
+        }],
+        raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
+        rls_matrix: BTreeMap::from([(
+            PersonaId::generate(),
+            RlsPermissions {
+                read: true,
+                create: true,
+                update: true,
+                delete: false,
+            },
+        )]),
+        validated_refs: BTreeMap::new(),
+        lifecycle: Some(ObjectLifecycle {
+            initial_state: "draft".to_owned(),
+            states: vec!["draft".to_owned(), "sent".to_owned(), "paid".to_owned()],
+            terminal_states: vec!["paid".to_owned()],
+            transitions: vec![
+                LifecycleTransition {
+                    from: "draft".to_owned(),
+                    to: "sent".to_owned(),
+                    trigger: "Send invoice".to_owned(),
+                    allowed_roles: vec!["member".to_owned()],
+                    rule_codes: vec!["RM-001".to_owned()],
+                    side_effects: vec!["email:invoice_sent".to_owned()],
+                },
+                LifecycleTransition {
+                    from: "sent".to_owned(),
+                    to: "paid".to_owned(),
+                    trigger: "Record payment".to_owned(),
+                    allowed_roles: vec!["admin".to_owned()],
+                    rule_codes: Vec::new(),
+                    side_effects: vec!["audit:payment_recorded".to_owned()],
+                },
+            ],
+        }),
+    };
+    obj.normalize();
+    obj.refresh_rev_hash().unwrap();
+    obj.validate().unwrap();
+
+    let serialized = toml::to_string_pretty(&obj).expect("TOML serialize without ValueAfterTable");
+    let parsed: DomainObject = toml::from_str(&serialized).expect("TOML parse");
+    assert_eq!(obj, parsed);
+    assert_eq!(parsed.lifecycle.as_ref().unwrap().transitions.len(), 2);
 }
 
 #[test]
@@ -585,4 +725,265 @@ fn tracker_links_and_compiled_bundle_roundtrip() {
     let bundle_json = serde_json::to_string(&bundle).unwrap();
     let bundle_parsed: CompiledBundle = serde_json::from_str(&bundle_json).unwrap();
     assert_eq!(bundle, bundle_parsed);
+}
+
+#[test]
+fn v06_design_contract_roundtrips_toml() {
+    let ts = Utc.with_ymd_and_hms(2026, 12, 24, 11, 0, 0).unwrap();
+
+    let mut design = DesignContract {
+        theme_summary: "Warm editorial workspace".to_owned(),
+        source_files: vec!["globals.css".to_owned(), "theme.css".to_owned()],
+        canonical_glossary: vec!["Devis".to_owned(), "Client".to_owned(), "Devis".to_owned()],
+        anti_patterns: vec![
+            "Neon gradients".to_owned(),
+            "Tiny 10px labels".to_owned(),
+            "Neon gradients".to_owned(),
+        ],
+        updated_at: ts,
+        rev_hash: RevHash::try_from("00000000".to_owned()).unwrap(),
+        tokens: vec![DesignToken {
+            name: "--bg".to_owned(),
+            value: "#fafaf9".to_owned(),
+            category: DesignTokenCategory::Color,
+            source_file: "globals.css".to_owned(),
+        }],
+        components: vec![DesignComponentRef {
+            name: "Button".to_owned(),
+            source_file: "components/ui/button.tsx".to_owned(),
+            kind: "primitive".to_owned(),
+        }],
+        approved_registries: vec![ApprovedRegistryEntry {
+            name: "shadcn-ui".to_owned(),
+            url: "https://ui.shadcn.com".to_owned(),
+            category: "primitives".to_owned(),
+            install_cmd: "npx shadcn@latest add button".to_owned(),
+            js_weight_note: "Zero runtime overhead beyond Radix primitive".to_owned(),
+            when_to_use: "Standard interactive controls".to_owned(),
+            when_to_avoid: "Heavy decorative marketing blocks".to_owned(),
+        }],
+        expressiveness_by_zone: BTreeMap::from([
+            ("marketing".to_owned(), ExpressivenessLevel::Expressive),
+            ("quotes".to_owned(), ExpressivenessLevel::TactileFast),
+            ("audit".to_owned(), ExpressivenessLevel::Surgical),
+        ]),
+        motion_profile: Some(MotionProfile {
+            style: "crisp-spring".to_owned(),
+            duration_ms_min: 120,
+            duration_ms_max: 240,
+            prefers_reduced_motion_fallback: true,
+            allow_3d_depth: false,
+        }),
+        art_direction: Some(ArtDirectionBrief {
+            door: "guided".to_owned(),
+            selected_direction: "Calm Atelier".to_owned(),
+            rejected_directions: vec!["Dark Cockpit".to_owned()],
+            calm_to_spectacular: 30,
+            warm_to_surgical: 55,
+            editorial_to_app: 70,
+            reference_urls: vec!["https://example.com/ref".to_owned()],
+            layer_layout: "Airy two-column split".to_owned(),
+            layer_palette: "Warm stone neutral with single cobalt accent".to_owned(),
+            layer_motion: "Subtle fade and height transitions".to_owned(),
+        }),
+    };
+    design.normalize();
+    assert_eq!(
+        design.canonical_glossary,
+        vec!["Client".to_owned(), "Devis".to_owned()]
+    );
+    assert_eq!(
+        design.anti_patterns,
+        vec!["Neon gradients".to_owned(), "Tiny 10px labels".to_owned()]
+    );
+    design.refresh_rev_hash().unwrap();
+
+    let design_toml =
+        toml::to_string_pretty(&design).expect("DesignContract TOML without ValueAfterTable");
+    let design_parsed: DesignContract = toml::from_str(&design_toml).expect("DesignContract parse");
+    assert_eq!(design, design_parsed);
+
+    // Changing art direction or motion profile changes semantic hash.
+    let mut altered_design = design.clone();
+    altered_design
+        .motion_profile
+        .as_mut()
+        .unwrap()
+        .allow_3d_depth = true;
+    assert_ne!(
+        design.rev_hash,
+        altered_design.compute_semantic_hash().unwrap()
+    );
+
+    // Backwards compatibility: minimal pre-v0.6 DesignContract TOML parses with defaults.
+    let minimal_design_toml = format!(
+        "updated_at = \"{}\"\nrev_hash = \"00000000\"\n",
+        ts.to_rfc3339()
+    );
+    let minimal_design: DesignContract = toml::from_str(&minimal_design_toml).unwrap();
+    assert_eq!(minimal_design.canonical_glossary, Vec::<String>::new());
+    assert_eq!(minimal_design.anti_patterns, Vec::<String>::new());
+    assert_eq!(
+        minimal_design.approved_registries,
+        Vec::<ApprovedRegistryEntry>::new()
+    );
+    assert!(minimal_design.expressiveness_by_zone.is_empty());
+    assert!(minimal_design.motion_profile.is_none());
+    assert!(minimal_design.art_direction.is_none());
+    assert_eq!(
+        ExpressivenessLevel::default(),
+        ExpressivenessLevel::TactileFast
+    );
+}
+
+#[test]
+fn v06_persona_field_constraints_roundtrips_toml() {
+    let ts = Utc.with_ymd_and_hms(2026, 12, 24, 11, 0, 0).unwrap();
+    let mut persona = Persona {
+        id: PersonaId::generate(),
+        name: "Technicien terrain".to_owned(),
+        role: "field_tech".to_owned(),
+        plan: "team".to_owned(),
+        context: "Interventions sur site".to_owned(),
+        frequency: UsageFrequency::Daily,
+        tech_comfort: TechComfort::Medium,
+        error_cost: ErrorCost::High,
+        created_at: ts,
+        updated_at: ts,
+        rev_hash: RevHash::try_from("00000000".to_owned()).unwrap(),
+        surface_access: BTreeMap::from([(SurfaceId::generate(), PersonaAccessLevel::Allowed)]),
+        validated_refs: BTreeMap::from([(
+            EntityId::from(DecisionId::generate()),
+            RevHash::try_from("abcdef12".to_owned()).unwrap(),
+        )]),
+        field_constraints: Some(FieldConstraints {
+            device: "mobile_gloves".to_owned(),
+            environment: "outdoor_sunlight".to_owned(),
+            network: "flaky_3g".to_owned(),
+            time_pressure: "high".to_owned(),
+            min_touch_target_px: 48,
+            require_aaa_contrast: true,
+            offline_retry_required: true,
+        }),
+    };
+    persona.refresh_rev_hash().unwrap();
+    let persona_toml =
+        toml::to_string_pretty(&persona).expect("Persona TOML without ValueAfterTable");
+    let persona_parsed: Persona = toml::from_str(&persona_toml).expect("Persona parse");
+    assert_eq!(persona, persona_parsed);
+}
+
+#[test]
+fn v06_surface_signals_and_dom_probes_roundtrip_toml() {
+    let mut surface = sample_surface(SurfaceId::generate());
+    let base_surface_hash = surface.compute_semantic_hash().unwrap();
+    surface.signals.push(SurfaceSignal {
+        id: "sig_01".to_owned(),
+        source: "support".to_owned(),
+        severity: "high".to_owned(),
+        summary: "Users lose draft on reconnect".to_owned(),
+        count: 14,
+    });
+    surface.dom_probe_findings.push(DomProbeFinding {
+        viewport: "390x844".to_owned(),
+        kind: "touch_target_too_small".to_owned(),
+        selector: "button.save-inline".to_owned(),
+        severity: "warning".to_owned(),
+        message: "Target is 28x28px (< 48px required)".to_owned(),
+    });
+    // Runtime signals and DOM probe findings do not churn semantic rev_hash.
+    assert_eq!(base_surface_hash, surface.compute_semantic_hash().unwrap());
+
+    let surface_toml =
+        toml::to_string_pretty(&surface).expect("Surface TOML without ValueAfterTable");
+    let surface_parsed: Surface = toml::from_str(&surface_toml).expect("Surface parse");
+    assert_eq!(surface, surface_parsed);
+}
+
+#[test]
+fn phase4_governance_contracts_roundtrip_json() {
+    let ts = Utc.with_ymd_and_hms(2026, 12, 24, 11, 0, 0).unwrap();
+
+    let ratchet = RatchetReport {
+        base_ref: "origin/main".to_owned(),
+        passed: false,
+        base_score: 84,
+        current_score: 81,
+        violations: vec![RatchetViolation {
+            kind: "score_drop".to_owned(),
+            severity: DiagnosticSeverity::Error,
+            message: "Score dropped from 84 to 81".to_owned(),
+            file: Some("src/app/quotes/page.tsx".to_owned()),
+        }],
+        markdown: "# Ratchet\n".to_owned(),
+    };
+    let ratchet_json = serde_json::to_string(&ratchet).unwrap();
+    let ratchet_parsed: RatchetReport = serde_json::from_str(&ratchet_json).unwrap();
+    assert_eq!(ratchet, ratchet_parsed);
+
+    let slice_plan = FeatureSlicePlan {
+        zone: "quotes".to_owned(),
+        total_surfaces: 2,
+        waves: vec![SliceWave {
+            wave_index: 0,
+            parallel_safe: true,
+            surface_ids: vec![SurfaceId::generate(), SurfaceId::generate()],
+            titles: vec!["Quotes list".to_owned(), "Quote settings".to_owned()],
+            shared_objects: vec!["Quote".to_owned()],
+            rationale: "Disjoint UI bindings".to_owned(),
+        }],
+        markdown: "# Slice Plan\n".to_owned(),
+    };
+    let slice_json = serde_json::to_string(&slice_plan).unwrap();
+    let slice_parsed: FeatureSlicePlan = serde_json::from_str(&slice_json).unwrap();
+    assert_eq!(slice_plan, slice_parsed);
+
+    let metrics = AgentOpsMetrics {
+        total_runs: 4,
+        one_shot_count: 3,
+        one_shot_rate_pct: 75,
+        by_tier: BTreeMap::from([
+            ("tier1_scoped".to_owned(), 2),
+            ("tier2_multi_layer".to_owned(), 2),
+        ]),
+        top_failure_reasons: vec!["missing_state".to_owned()],
+        recent_runs: vec![AgentOpsRun {
+            id: "run_01".to_owned(),
+            task_tier: TaskTier::Tier1Scoped,
+            target: "quotes".to_owned(),
+            one_shot: true,
+            iterations: 1,
+            failure_reason: None,
+            timestamp: ts,
+        }],
+    };
+    let metrics_json = serde_json::to_string(&metrics).unwrap();
+    let metrics_parsed: AgentOpsMetrics = serde_json::from_str(&metrics_json).unwrap();
+    assert_eq!(metrics, metrics_parsed);
+
+    let verify = ContractVerifyReport {
+        target: "quotes".to_owned(),
+        base_hash: "aaaa1111".to_owned(),
+        current_hash: "bbbb2222".to_owned(),
+        up_to_date: false,
+        delta_summary: vec!["+1 missing state".to_owned()],
+        delta_markdown: "## Delta\n".to_owned(),
+    };
+    let verify_json = serde_json::to_string(&verify).unwrap();
+    let verify_parsed: ContractVerifyReport = serde_json::from_str(&verify_json).unwrap();
+    assert_eq!(verify, verify_parsed);
+
+    let duel = ProposalDuelRequest {
+        title: "Drawer vs Modal".to_owned(),
+        code: "DEC-042".to_owned(),
+        option_a_title: "Drawer".to_owned(),
+        option_a_statement: "Keep list context".to_owned(),
+        option_b_title: "Modal".to_owned(),
+        option_b_statement: "Force focus".to_owned(),
+        winner: "option_a".to_owned(),
+        rationale: "Preserves filters".to_owned(),
+    };
+    let duel_json = serde_json::to_string(&duel).unwrap();
+    let duel_parsed: ProposalDuelRequest = serde_json::from_str(&duel_json).unwrap();
+    assert_eq!(duel, duel_parsed);
 }

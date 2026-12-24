@@ -1,0 +1,95 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "GraphDiffReport",
+  "description": "Semantic delta between a base Git ref snapshot and the current product graph.",
+  "type": "object",
+  "required": [
+    "added_decisions",
+    "added_objects",
+    "added_scenarios",
+    "added_surfaces",
+    "available",
+    "base_ref",
+    "errors_delta",
+    "markdown",
+    "missing_states_delta",
+    "removed_objects",
+    "removed_surfaces",
+    "rls_covered_delta",
+    "score_delta",
+    "warnings_delta"
+  ],
+  "properties": {
+    "added_decisions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "added_objects": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "added_scenarios": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "added_surfaces": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "available": {
+      "type": "boolean"
+    },
+    "base_ref": {
+      "type": "string"
+    },
+    "errors_delta": {
+      "type": "integer",
+      "format": "int32"
+    },
+    "markdown": {
+      "type": "string"
+    },
+    "missing_states_delta": {
+      "type": "integer",
+      "format": "int32"
+    },
+    "note": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "removed_objects": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "removed_surfaces": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "rls_covered_delta": {
+      "type": "integer",
+      "format": "int32"
+    },
+    "score_delta": {
+      "type": "integer",
+      "format": "int32"
+    },
+    "warnings_delta": {
+      "type": "integer",
+      "format": "int32"
+    }
+  }
+}

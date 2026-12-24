@@ -28,6 +28,16 @@
         }
       ]
     },
+    "field_constraints": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/FieldConstraints"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "frequency": {
       "default": "weekly",
       "allOf": [
@@ -88,6 +98,44 @@
         "medium",
         "high"
       ]
+    },
+    "FieldConstraints": {
+      "description": "Real-world field constraints affecting how a Persona interacts with the product.",
+      "type": "object",
+      "required": [
+        "device",
+        "environment",
+        "min_touch_target_px",
+        "network",
+        "offline_retry_required",
+        "require_aaa_contrast",
+        "time_pressure"
+      ],
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "min_touch_target_px": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0.0
+        },
+        "network": {
+          "type": "string"
+        },
+        "offline_retry_required": {
+          "type": "boolean"
+        },
+        "require_aaa_contrast": {
+          "type": "boolean"
+        },
+        "time_pressure": {
+          "type": "string"
+        }
+      }
     },
     "PersonaAccessLevel": {
       "description": "Visibility / access level applied when previewing the canvas through a Persona lens.",

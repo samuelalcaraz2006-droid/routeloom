@@ -1,0 +1,27 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "UserPreferences",
+  "description": "Personal preferences persisted outside the Git repository (`$XDG_DATA_HOME/routeloom/`).",
+  "type": "object",
+  "properties": {
+    "guidance_profile": {
+      "default": "standard",
+      "allOf": [
+        {
+          "$ref": "#/definitions/GuidanceProfile"
+        }
+      ]
+    }
+  },
+  "definitions": {
+    "GuidanceProfile": {
+      "description": "Off-Git user guidance profile controlling UI explanations and socratic guardrails.",
+      "type": "string",
+      "enum": [
+        "guided",
+        "standard",
+        "expert"
+      ]
+    }
+  }
+}

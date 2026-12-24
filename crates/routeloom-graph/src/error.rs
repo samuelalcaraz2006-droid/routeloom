@@ -13,6 +13,9 @@ pub enum GraphError {
     #[error("surface `{0}` not found in graph")]
     SurfaceNotFound(SurfaceId),
 
+    #[error("zone `{0}` not found in graph")]
+    ZoneNotFound(String),
+
     #[error("failed to serialize context payload: {0}")]
     Serialization(String),
 }

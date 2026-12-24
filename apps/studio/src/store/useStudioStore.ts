@@ -1,19 +1,28 @@
 import { create } from "zustand";
 import type {
+  AuditReport,
   BlastRadiusReport,
   BusinessRule,
   CanvasLayout,
+  CanvasNote,
   CompiledBundle,
   DaemonEvent,
   Decision,
   DiagnosticReport,
   DomainObject,
+  DesignContract,
+  FeatureImplementationContract,
+  FeatureReadinessSummary,
+  GuidanceProfile,
   PageIaBlueprint,
+  PageImplementationContract,
   Persona,
+  RedesignParityReport,
   Scenario,
   StaleStatus,
   Surface,
   TrackerLink,
+  WaveDigestItem,
 } from "../generated";
 import {
   api,
@@ -22,19 +31,24 @@ import {
   type PreviewProfile,
   type PreviewProfileInput,
   type PreviewSimulationMode,
+  type PromoteZoneResponse,
   type ProposalListItem,
   type ScanResponse,
   type SupersedePayload,
 } from "../api/client";
 
 export type ActiveTab =
+  | "cockpit"
+  | "audit"
+  | "integrations"
   | "canvas"
   | "decisions"
   | "matrix"
   | "wireframe"
   | "scenarios"
   | "rules"
-  | "specs";
+  | "specs"
+  | "design";
 
 export interface StudioState {
   decisions: Decision[];
@@ -43,6 +57,12 @@ export interface StudioState {
   scenarios: Scenario[];
   rules: BusinessRule[];
   objects: DomainObject[];
+  design: DesignContract | null;
+  parityReports: RedesignParityReport[];
+  featureReadiness: FeatureReadinessSummary[];
+  waveDigests: WaveDigestItem[];
+  auditReport: AuditReport | null;
+  guidanceProfile: GuidanceProfile;
   trackerLinks: TrackerLink[];
   previewProfiles: PreviewProfile[];
   compiledBundle: CompiledBundle | null;
@@ -55,6 +75,9 @@ export interface StudioState {
   proposals: ProposalListItem[];
   diagnostics: DiagnosticReport | null;
   activeTab: ActiveTab;
+  sidebarCollapsed: boolean;
+  canvasZoneFilter: string;
+  scanModalOpen: boolean;
   selectedId: string | null;
   inspectorOpen: boolean;
   proposalsOpen: boolean;
@@ -70,11 +93,16 @@ export interface StudioState {
   error: string | null;
 
   loadAll: () => Promise<void>;
+  loadAudit: () => Promise<void>;
   refreshGraph: () => Promise<void>;
   refreshProposals: () => Promise<void>;
   refreshPreviewProfiles: () => Promise<void>;
   handleSseEvent: (event: DaemonEvent) => void;
   setActiveTab: (tab: ActiveTab) => void;
+  toggleSidebar: () => void;
+  setCanvasZoneFilter: (zone: string) => void;
+  openCanvasZone: (zone: string) => void;
+  setScanModalOpen: (open: boolean) => void;
   openWireframeForSurface: (surfaceId: string) => void;
   openRule: (ruleId: string) => void;
   openObject: (objectId: string) => void;
@@ -91,11 +119,17 @@ export interface StudioState {
   stopWalkthrough: () => void;
   toggleSurfaceExpanded: (id: string) => void;
   setToast: (message: string | null) => void;
+  setGuidanceProfile: (profile: GuidanceProfile) => Promise<void>;
+  promoteZone: (zone: string) => Promise<PromoteZoneResponse | null>;
 
   runScan: (apply?: boolean) => Promise<ScanResponse | null>;
   updateNodePosition: (id: string, x: number, y: number) => Promise<void>;
+  addCanvasNote: (note: CanvasNote) => Promise<void>;
+  updateCanvasNote: (id: string, patch: Partial<CanvasNote>) => Promise<void>;
+  deleteCanvasNote: (id: string) => Promise<void>;
   createSurface: (surface: Surface) => Promise<Surface>;
   updateSurface: (surface: Surface) => Promise<Surface>;
+  deleteSurface: (id: string) => Promise<void>;
   reconcileSurface: (id: string) => Promise<void>;
   createPersona: (persona: Persona) => Promise<Persona>;
   updatePersona: (persona: Persona) => Promise<Persona>;
@@ -117,6 +151,12 @@ export interface StudioState {
   fetchIngestionPack: () => Promise<IngestionPack | null>;
   fetchPageIa: (surfaceId: string) => Promise<PageIaBlueprint | null>;
   fetchPageIaPack: (surfaceId: string) => Promise<Record<string, unknown> | null>;
+  fetchPageContract: (surfaceId: string) => Promise<PageImplementationContract | null>;
+  copyPageContract: (surfaceId: string) => Promise<void>;
+  fetchFeatureContract: (zone: string) => Promise<FeatureImplementationContract | null>;
+  copyFeatureContract: (zone: string) => Promise<void>;
+  applyFlowLayout: (zone?: string) => Promise<void>;
+  saveDesignContract: (design: DesignContract) => Promise<DesignContract>;
   exportLinearDryRun: () => Promise<LinearExportResponse | null>;
   createPreviewProfile: (profile: PreviewProfileInput) => Promise<PreviewProfile>;
   updatePreviewProfile: (profile: PreviewProfileInput) => Promise<PreviewProfile>;
@@ -125,6 +165,7 @@ export interface StudioState {
   clearPreviewCookies: (id: string) => Promise<PreviewProfile>;
   createDecision: (decision: Decision) => Promise<Decision>;
   updateDecision: (decision: Decision) => Promise<Decision>;
+  deleteDecision: (id: string) => Promise<void>;
   simulateBlastRadius: (decisionId: string) => Promise<void>;
   clearBlastRadius: () => void;
   supersedeDecision: (decisionId: string, payload: SupersedePayload) => Promise<void>;
@@ -138,7 +179,7 @@ export interface StudioState {
 const CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz";
 
 export function generateUlidId(
-  prefix: "dec" | "surf" | "prop" | "pers" | "scen" | "rm" | "obj" | "trk",
+  prefix: "dec" | "surf" | "prop" | "pers" | "scen" | "rm" | "obj" | "trk" | "note",
 ): string {
   // First char 0..7 keeps the 128-bit ULID valid.
   let out = "01j9";
@@ -163,6 +204,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   scenarios: [],
   rules: [],
   objects: [],
+  design: null,
+  parityReports: [],
+  featureReadiness: [],
+  waveDigests: [],
+  auditReport: null,
+  guidanceProfile: "standard",
   trackerLinks: [],
   previewProfiles: [],
   compiledBundle: null,
@@ -171,10 +218,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   focusedRuleId: null,
   statuses: {},
   missingRefs: [],
-  layout: { nodes: {} },
+  layout: { nodes: {}, notes: [] },
   proposals: [],
   diagnostics: null,
   activeTab: "canvas",
+  sidebarCollapsed: false,
+  canvasZoneFilter: "all",
+  scanModalOpen: false,
   selectedId: null,
   inspectorOpen: false,
   proposalsOpen: false,
@@ -192,13 +242,38 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   loadAll: async () => {
     set({ loading: true, error: null });
     try {
-      const [graph, proposals, diagnostics, previewProfiles] = await Promise.all([
+      const [
+        graph,
+        proposals,
+        diagnostics,
+        previewProfiles,
+        parityReports,
+        featureReadiness,
+        auditReport,
+        preferences,
+        waveDigests,
+      ] = await Promise.all([
         api.fetchGraph(),
         api.fetchProposals(),
         api.fetchCheck("all"),
         Promise.resolve()
           .then(() => api.fetchPreviewProfiles())
           .catch(() => [] as PreviewProfile[]),
+        Promise.resolve()
+          .then(() => api.fetchParity())
+          .catch(() => [] as RedesignParityReport[]),
+        Promise.resolve()
+          .then(() => api.fetchReadiness())
+          .catch(() => [] as FeatureReadinessSummary[]),
+        Promise.resolve()
+          .then(() => api.fetchAudit())
+          .catch(() => null as AuditReport | null),
+        Promise.resolve()
+          .then(() => api.fetchPreferences())
+          .catch(() => null),
+        Promise.resolve()
+          .then(() => api.fetchWaveDigests())
+          .catch(() => [] as WaveDigestItem[]),
       ]);
       const statuses: Record<string, StaleStatus> = {};
       for (const s of graph.statuses) {
@@ -211,11 +286,20 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         scenarios: graph.scenarios ?? [],
         rules: graph.rules ?? [],
         objects: graph.objects ?? [],
+        design: graph.design ?? null,
+        parityReports: Array.isArray(parityReports) ? parityReports : [],
+        featureReadiness: Array.isArray(featureReadiness) ? featureReadiness : [],
+        waveDigests: Array.isArray(waveDigests) ? waveDigests : [],
+        auditReport,
+        guidanceProfile: preferences?.guidance_profile ?? get().guidanceProfile,
         trackerLinks: graph.tracker_links ?? [],
         previewProfiles: Array.isArray(previewProfiles) ? previewProfiles : [],
         statuses,
         missingRefs: graph.missing_refs,
-        layout: graph.layout,
+        layout: {
+          nodes: graph.layout?.nodes ?? {},
+          notes: graph.layout?.notes ?? [],
+        },
         proposals,
         diagnostics,
         loading: false,
@@ -228,12 +312,34 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
   },
 
+  loadAudit: async () => {
+    try {
+      const auditReport = await api.fetchAudit();
+      set({ auditReport });
+    } catch {
+      // Keep previous audit snapshot if transient refresh fails.
+    }
+  },
+
   refreshGraph: async () => {
     try {
-      const [graph, diagnostics] = await Promise.all([
-        api.fetchGraph(),
-        api.fetchCheck("all"),
-      ]);
+      const [graph, diagnostics, parityReports, featureReadiness, auditReport, waveDigests] =
+        await Promise.all([
+          api.fetchGraph(),
+          api.fetchCheck("all"),
+          Promise.resolve()
+            .then(() => api.fetchParity())
+            .catch(() => [] as RedesignParityReport[]),
+          Promise.resolve()
+            .then(() => api.fetchReadiness())
+            .catch(() => [] as FeatureReadinessSummary[]),
+          Promise.resolve()
+            .then(() => api.fetchAudit())
+            .catch(() => null as AuditReport | null),
+          Promise.resolve()
+            .then(() => api.fetchWaveDigests())
+            .catch(() => [] as WaveDigestItem[]),
+        ]);
       const statuses: Record<string, StaleStatus> = {};
       for (const s of graph.statuses) {
         statuses[s.id] = s.stale;
@@ -245,10 +351,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         scenarios: graph.scenarios ?? [],
         rules: graph.rules ?? [],
         objects: graph.objects ?? [],
+        design: graph.design ?? null,
+        parityReports: Array.isArray(parityReports) ? parityReports : [],
+        featureReadiness: Array.isArray(featureReadiness) ? featureReadiness : [],
+        waveDigests: Array.isArray(waveDigests) ? waveDigests : [],
+        auditReport,
         trackerLinks: graph.tracker_links ?? [],
         statuses,
         missingRefs: graph.missing_refs,
-        layout: graph.layout,
+        layout: {
+          nodes: graph.layout?.nodes ?? {},
+          notes: graph.layout?.notes ?? [],
+        },
         diagnostics,
         error: null,
       });
@@ -287,6 +401,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   setActiveTab: (activeTab) => set({ activeTab }),
+  toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
+  setCanvasZoneFilter: (canvasZoneFilter) => set({ canvasZoneFilter }),
+  openCanvasZone: (canvasZoneFilter) => set({ activeTab: "canvas", canvasZoneFilter }),
+  setScanModalOpen: (scanModalOpen) => set({ scanModalOpen }),
   openWireframeForSurface: (surfaceId) =>
     set({ selectedId: surfaceId, activeTab: "wireframe", inspectorOpen: false }),
   openRule: (ruleId) =>
@@ -357,6 +475,41 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     })),
   setToast: (toast) => set({ toast }),
 
+  setGuidanceProfile: async (profile) => {
+    set({ guidanceProfile: profile });
+    try {
+      const saved = await api.savePreferences({ guidance_profile: profile });
+      if (saved?.guidance_profile) {
+        set({ guidanceProfile: saved.guidance_profile });
+      }
+    } catch (err) {
+      set({
+        error:
+          err instanceof Error
+            ? err.message
+            : "Impossible d'enregistrer le profil d'accompagnement",
+      });
+    }
+  },
+
+  promoteZone: async (zone) => {
+    try {
+      const res = await api.promoteZone(zone);
+      await get().refreshGraph();
+      const count = res.promoted_count;
+      set({
+        toast: `Zone « ${res.zone} » promue : ${count} surface${count > 1 ? "s" : ""} passée${count > 1 ? "s" : ""} en active.`,
+        error: null,
+      });
+      return res;
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : "Échec de la promotion de zone",
+      });
+      return null;
+    }
+  },
+
   runScan: async (apply = false) => {
     try {
       const res = await api.runScan(apply);
@@ -389,12 +542,59 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           group: prev?.group,
         },
       },
+      notes: current.notes ?? [],
     };
     set({ layout: nextLayout });
     try {
       await api.saveLayout(nextLayout);
     } catch (err) {
       set({ error: err instanceof Error ? err.message : "Impossible d'enregistrer le layout" });
+    }
+  },
+
+  addCanvasNote: async (note) => {
+    const current = get().layout;
+    const nextLayout: CanvasLayout = {
+      nodes: current.nodes,
+      notes: [...(current.notes ?? []), note],
+    };
+    set({ layout: nextLayout });
+    try {
+      await api.saveLayout(nextLayout);
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : "Impossible d'ajouter la note" });
+    }
+  },
+
+  updateCanvasNote: async (id, patch) => {
+    const current = get().layout;
+    const nextLayout: CanvasLayout = {
+      nodes: current.nodes,
+      notes: (current.notes ?? []).map((note) =>
+        note.id === id ? { ...note, ...patch, id } : note,
+      ),
+    };
+    set({ layout: nextLayout });
+    try {
+      await api.saveLayout(nextLayout);
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : "Impossible de mettre à jour la note",
+      });
+    }
+  },
+
+  deleteCanvasNote: async (id) => {
+    const current = get().layout;
+    const nextLayout: CanvasLayout = {
+      nodes: current.nodes,
+      notes: (current.notes ?? []).filter((note) => note.id !== id),
+    };
+    set({ layout: nextLayout });
+    try {
+      await api.saveLayout(nextLayout);
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : "Impossible de supprimer la note" });
     }
   },
 
@@ -410,6 +610,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     await get().refreshGraph();
     set({ toast: `Surface « ${saved.title} » enregistrée.` });
     return saved;
+  },
+
+  deleteSurface: async (id) => {
+    await api.deleteSurface(id);
+    const curSelected = get().selectedId;
+    if (curSelected === id) {
+      set({ selectedId: null, inspectorOpen: false });
+    }
+    await get().refreshGraph();
+    set({ toast: "Surface supprimée." });
   },
 
   reconcileSurface: async (id) => {
@@ -579,6 +789,82 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
   },
 
+  fetchPageContract: async (surfaceId) => {
+    try {
+      const contract = await api.fetchPageContract(surfaceId);
+      set({ error: null });
+      return contract;
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : "Échec du chargement du Contrat de Page",
+      });
+      return null;
+    }
+  },
+
+  copyPageContract: async (surfaceId) => {
+    const contract = await get().fetchPageContract(surfaceId);
+    if (!contract) {
+      return;
+    }
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(contract.markdown);
+    }
+    set({
+      toast: `Contrat de Page copié (${contract.estimated_tokens} tokens).`,
+    });
+  },
+
+  fetchFeatureContract: async (zone) => {
+    try {
+      const contract = await api.fetchFeatureContract(zone);
+      set({ error: null });
+      return contract;
+    } catch (err) {
+      set({
+        error:
+          err instanceof Error ? err.message : "Échec du chargement du Contrat de Feature",
+      });
+      return null;
+    }
+  },
+
+  copyFeatureContract: async (zone) => {
+    const contract = await get().fetchFeatureContract(zone);
+    if (!contract) {
+      return;
+    }
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(contract.markdown);
+    }
+    set({
+      toast: `Contrat Feature « ${zone} » copié (${contract.estimated_tokens} tokens).`,
+    });
+  },
+
+  applyFlowLayout: async (zone) => {
+    try {
+      const layout = await api.applyFlowLayout(zone);
+      set({
+        layout,
+        toast: zone
+          ? `Zone « ${zone} » réorganisée en flux gauche → droite.`
+          : "Canvas réorganisé en flux gauche → droite.",
+        error: null,
+      });
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : "Échec de la réorganisation en flux",
+      });
+    }
+  },
+
+  saveDesignContract: async (design) => {
+    const saved = await api.saveDesign(design);
+    set({ design: saved, toast: "Contrat Design System enregistré." });
+    return saved;
+  },
+
   exportLinearDryRun: async () => {
     try {
       const res = await api.exportLinearDryRun();
@@ -652,6 +938,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     await get().refreshGraph();
     set({ toast: `Décision ${saved.code} mise à jour.` });
     return saved;
+  },
+
+  deleteDecision: async (id) => {
+    await api.deleteDecision(id);
+    if (get().selectedId === id) {
+      set({ selectedId: null, inspectorOpen: false });
+    }
+    await get().refreshGraph();
+    set({ toast: "Décision supprimée." });
   },
 
   simulateBlastRadius: async (decisionId) => {

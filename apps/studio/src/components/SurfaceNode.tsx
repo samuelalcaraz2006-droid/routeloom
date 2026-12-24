@@ -1,5 +1,5 @@
 import { Handle, Position, useStore, type NodeProps } from "@xyflow/react";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { Activity, ChevronDown, ChevronUp, MonitorSmartphone } from "lucide-react";
 import type { PersonaAccessLevel, StateCoverage, Surface, SurfaceStateKey } from "../generated";
 import { Chip, type Tone } from "./ui";
 
@@ -24,6 +24,7 @@ export interface SurfaceNodeData extends Record<string, unknown> {
   isStale: boolean;
   isImpacted: boolean;
   isExpanded: boolean;
+  parityScore?: number | null;
   personaAccess?: PersonaAccessLevel | null;
   walkthroughState?: "active" | "visited" | "dimmed" | null;
   walkthroughStepLabel?: string | null;
@@ -70,6 +71,9 @@ function fidelityTone(surface: Surface): Tone {
   if (surface.status === "ghost") {
     return "neutral";
   }
+  if (surface.status === "sandbox") {
+    return "info";
+  }
   switch (surface.fidelity) {
     case "live_mockup":
       return "success";
@@ -82,6 +86,11 @@ function fidelityTone(surface: Surface): Tone {
   }
 }
 
+function severityIsCritical(severity: string): boolean {
+  const s = severity.toLowerCase();
+  return s === "critical" || s === "high" || s === "error";
+}
+
 export function SurfaceNode({ data, selected }: NodeProps) {
   const nodeData = data as SurfaceNodeData;
   const zoom = useStore((s) => s.transform[2]);
@@ -90,12 +99,20 @@ export function SurfaceNode({ data, selected }: NodeProps) {
     isStale,
     isImpacted,
     isExpanded,
+    parityScore,
     personaAccess,
     walkthroughState,
     walkthroughStepLabel,
     onToggleExpand,
     onSelect,
   } = nodeData;
+
+  const signals = surface.signals ?? [];
+  const probeFindings = surface.dom_probe_findings ?? [];
+  const signalsCount = signals.length;
+  const probeCount = probeFindings.length;
+  const hasCriticalSignal = signals.some((sig) => severityIsCritical(sig.severity));
+  const hasCriticalProbe = probeFindings.some((f) => severityIsCritical(f.severity));
 
   const mode: "macro" | "atelier" | "focus" =
     isExpanded || zoom > 1.1 ? "focus" : zoom <= 0.5 ? "macro" : "atelier";
@@ -148,11 +165,15 @@ export function SurfaceNode({ data, selected }: NodeProps) {
       <Handle
         type="target"
         position={Position.Left}
+        isConnectable
+        title="Déposer un lien ici"
+        className="transition-transform duration-150 hover:scale-125"
         style={{
           background: "var(--surface-s0)",
-          border: "2px solid var(--outline-high)",
-          width: 9,
-          height: 9,
+          border: "2px solid var(--p-brand-500)",
+          width: 11,
+          height: 11,
+          boxShadow: "0 0 0 2px var(--surface-s0)",
         }}
       />
 
@@ -161,13 +182,40 @@ export function SurfaceNode({ data, selected }: NodeProps) {
           <span className="truncate text-sm font-semibold" style={{ color: "var(--text-high)" }}>
             {surface.title}
           </span>
-          {highlighted && (
-            <span
-              className="h-2.5 w-2.5 shrink-0 rounded-full"
-              style={{ backgroundColor: "var(--warning-dot)" }}
-              aria-label="À réconcilier"
-            />
-          )}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {surface.status === "sandbox" && (
+              <Chip tone="info" className="px-1.5 py-0 text-[10px]">
+                Sandbox
+              </Chip>
+            )}
+            {signalsCount > 0 && (
+              <Chip
+                tone={hasCriticalSignal ? "danger" : "info"}
+                mono
+                className="tabular-nums px-1.5 py-0 text-[10px]"
+              >
+                <Activity className="h-2.5 w-2.5" aria-hidden="true" />
+                <span>{signalsCount}</span>
+              </Chip>
+            )}
+            {probeCount > 0 && (
+              <Chip
+                tone={hasCriticalProbe ? "danger" : "warning"}
+                mono
+                className="tabular-nums px-1.5 py-0 text-[10px]"
+              >
+                <MonitorSmartphone className="h-2.5 w-2.5" aria-hidden="true" />
+                <span>{probeCount}</span>
+              </Chip>
+            )}
+            {highlighted && (
+              <span
+                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                style={{ backgroundColor: "var(--warning-dot)" }}
+                aria-label="À réconcilier"
+              />
+            )}
+          </div>
         </div>
       ) : (
         <div className="flex flex-col gap-2.5">
@@ -179,7 +227,11 @@ export function SurfaceNode({ data, selected }: NodeProps) {
               {surface.title}
             </span>
             <Chip tone={fidelityTone(surface)} className="px-1.5 py-0 text-[10px]">
-              {surface.status === "ghost" ? "Fantôme" : surface.fidelity}
+              {surface.status === "ghost"
+                ? "Fantôme"
+                : surface.status === "sandbox"
+                  ? "Sandbox"
+                  : surface.fidelity}
             </Chip>
           </div>
 
@@ -198,11 +250,21 @@ export function SurfaceNode({ data, selected }: NodeProps) {
 
           {(surface.zone?.trim() ||
             surface.external_entry ||
+            typeof parityScore === "number" ||
             (surface.kind === "off_app" && surface.channel === "email")) && (
             <div className="flex flex-wrap items-center gap-1">
               {surface.zone?.trim() && (
                 <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
                   {surface.zone.trim()}
+                </Chip>
+              )}
+              {typeof parityScore === "number" && (
+                <Chip
+                  tone={parityScore >= 80 ? "success" : parityScore >= 50 ? "warning" : "danger"}
+                  mono
+                  className="tabular-nums px-1.5 py-0 text-[10px]"
+                >
+                  V2 · {parityScore}%
                 </Chip>
               )}
               {surface.external_entry && (
@@ -307,6 +369,38 @@ export function SurfaceNode({ data, selected }: NodeProps) {
                 {(surface.wireframe?.blocks.length ?? 0) > 1 ? "s" : ""}
               </Chip>
             )}
+            {signalsCount > 0 && (
+              <span
+                title={`${signalsCount} ${signalsCount > 1 ? "signaux utilisateurs" : "signal utilisateur"}`}
+                aria-label={`${signalsCount} ${signalsCount > 1 ? "signaux utilisateurs" : "signal utilisateur"}`}
+              >
+                <Chip
+                  tone={hasCriticalSignal ? "danger" : "info"}
+                  mono
+                  className="tabular-nums px-1.5 py-0 text-[10px]"
+                >
+                  <Activity className="h-2.5 w-2.5" aria-hidden="true" />
+                  <span>
+                    {signalsCount} {signalsCount > 1 ? "signaux" : "signal"}
+                  </span>
+                </Chip>
+              </span>
+            )}
+            {probeCount > 0 && (
+              <span
+                title={`${probeCount} constat${probeCount > 1 ? "s" : ""} sonde DOM`}
+                aria-label={`${probeCount} constat${probeCount > 1 ? "s" : ""} sonde DOM`}
+              >
+                <Chip
+                  tone={hasCriticalProbe ? "danger" : "warning"}
+                  mono
+                  className="tabular-nums px-1.5 py-0 text-[10px]"
+                >
+                  <MonitorSmartphone className="h-2.5 w-2.5" aria-hidden="true" />
+                  <span>{probeCount} DOM</span>
+                </Chip>
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -318,13 +412,17 @@ export function SurfaceNode({ data, selected }: NodeProps) {
           id={`state:${key}`}
           type="source"
           position={Position.Right}
+          isConnectable
+          title={`Tirer pour relier depuis « ${STATE_LABELS[key]} »`}
+          className="transition-transform duration-150 hover:scale-125"
           style={{
             top: `${20 + index * 15}%`,
-            width: 8,
-            height: 8,
-            opacity: mode === "focus" ? 1 : 0.45,
+            width: 10,
+            height: 10,
+            opacity: mode === "focus" ? 1 : 0.72,
             background: stateDotColor(surface.states[key]),
             border: "2px solid var(--surface-s0)",
+            boxShadow: "0 0 0 1px var(--outline-med)",
           }}
         />
       ))}

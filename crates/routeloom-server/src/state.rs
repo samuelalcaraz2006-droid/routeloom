@@ -8,9 +8,14 @@ use routeloom_model::DaemonEvent;
 use routeloom_store::RepoStore;
 use tokio::sync::broadcast;
 
+use crate::agent_ops::AgentOpsStore;
+use crate::ai_providers::AiConfigStore;
 use crate::error::ServerError;
+use crate::external_tools::ExternalAuditStore;
+use crate::hub_client::HubClientStore;
 use crate::preview_profiles::PreviewProfileStore;
 use crate::preview_proxy::{build_proxy_client, ProxyHttpClient};
+use crate::user_prefs::UserPreferencesStore;
 
 const MAX_EVENT_HISTORY: usize = 128;
 
@@ -20,6 +25,12 @@ pub struct AppState {
     pub graph: RwLock<ProductGraph>,
     pub events_tx: broadcast::Sender<DaemonEvent>,
     pub preview_profiles: PreviewProfileStore,
+    pub ai_config: AiConfigStore,
+    pub hub_client: HubClientStore,
+    pub user_prefs: UserPreferencesStore,
+    pub agent_ops: AgentOpsStore,
+    pub external_audit: ExternalAuditStore,
+    pub project_id: String,
     pub proxy_client: ProxyHttpClient,
     history: RwLock<VecDeque<DaemonEvent>>,
     seq: AtomicU64,
@@ -56,6 +67,11 @@ impl AppState {
             Some(base_dir) => PreviewProfileStore::new_at(base_dir, &project_id)?,
             None => PreviewProfileStore::for_project(&project_id)?,
         };
+        let ai_config = AiConfigStore::new_at(preview_profiles.repo_dir());
+        let hub_client = HubClientStore::new_at(preview_profiles.repo_dir());
+        let user_prefs = UserPreferencesStore::new_at(preview_profiles.repo_dir());
+        let agent_ops = AgentOpsStore::new_at(preview_profiles.repo_dir());
+        let external_audit = ExternalAuditStore::new_at(preview_profiles.repo_dir());
         let graph = ProductGraph::from_snapshot(snapshot);
         let (events_tx, _) = broadcast::channel(256);
 
@@ -64,6 +80,12 @@ impl AppState {
             graph: RwLock::new(graph),
             events_tx,
             preview_profiles,
+            ai_config,
+            hub_client,
+            user_prefs,
+            agent_ops,
+            external_audit,
+            project_id,
             proxy_client: build_proxy_client(),
             history: RwLock::new(VecDeque::new()),
             seq: AtomicU64::new(0),

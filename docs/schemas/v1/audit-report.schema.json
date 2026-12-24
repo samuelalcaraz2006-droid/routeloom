@@ -1,0 +1,427 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AuditReport",
+  "description": "Comprehensive multi-axis `SaaS` readiness and audit report.",
+  "type": "object",
+  "required": [
+    "action_items",
+    "api_endpoints",
+    "axes",
+    "contrast_checks",
+    "e2e_covered_surfaces",
+    "e2e_target_surfaces",
+    "generated_at",
+    "global_score",
+    "markdown_brief",
+    "project_name",
+    "untested_surface_ids"
+  ],
+  "properties": {
+    "action_items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/AuditActionItem"
+      }
+    },
+    "api_endpoints": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ApiEndpointSummary"
+      }
+    },
+    "axes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/AuditAxisScore"
+      }
+    },
+    "contrast_checks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ContrastCheckResult"
+      }
+    },
+    "e2e_covered_surfaces": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "e2e_target_surfaces": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "external_findings": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ExternalAuditFinding"
+      }
+    },
+    "external_tools_used": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "global_score": {
+      "type": "integer",
+      "format": "uint8",
+      "minimum": 0.0
+    },
+    "markdown_brief": {
+      "type": "string"
+    },
+    "migration_lints": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/MigrationLintFinding"
+      }
+    },
+    "project_name": {
+      "type": "string"
+    },
+    "untested_surface_ids": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/SurfaceId"
+      }
+    }
+  },
+  "definitions": {
+    "ApiEndpointSummary": {
+      "description": "Aggregated API route security summary across linked domain objects.",
+      "type": "object",
+      "required": [
+        "is_public_webhook",
+        "method",
+        "object_ids",
+        "path",
+        "risk",
+        "source_file",
+        "uses_admin_client"
+      ],
+      "properties": {
+        "auth_guard": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_public_webhook": {
+          "type": "boolean"
+        },
+        "method": {
+          "type": "string"
+        },
+        "object_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ObjectId"
+          }
+        },
+        "path": {
+          "type": "string"
+        },
+        "risk": {
+          "type": "string"
+        },
+        "source_file": {
+          "type": "string"
+        },
+        "uses_admin_client": {
+          "type": "boolean"
+        }
+      }
+    },
+    "AuditActionItem": {
+      "description": "Prioritized, actionable remediation item linking back to the right Studio view.",
+      "type": "object",
+      "required": [
+        "axis",
+        "detail",
+        "id",
+        "severity",
+        "target_tab",
+        "title"
+      ],
+      "properties": {
+        "axis": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "entity_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EntityId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/definitions/DiagnosticSeverity"
+        },
+        "target_tab": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      }
+    },
+    "AuditAxisScore": {
+      "description": "Single scoring axis in the multi-axis product audit report.",
+      "type": "object",
+      "required": [
+        "issues_count",
+        "key",
+        "label",
+        "score",
+        "summary"
+      ],
+      "properties": {
+        "issues_count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "score": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "summary": {
+          "type": "string"
+        }
+      }
+    },
+    "ContrastCheckResult": {
+      "description": "Static WCAG 2.1 contrast check between two CSS color tokens.",
+      "type": "object",
+      "required": [
+        "aa_large",
+        "aa_normal",
+        "aaa_normal",
+        "bg_token",
+        "bg_value",
+        "fg_token",
+        "fg_value",
+        "ratio_x100"
+      ],
+      "properties": {
+        "aa_large": {
+          "type": "boolean"
+        },
+        "aa_normal": {
+          "type": "boolean"
+        },
+        "aaa_normal": {
+          "type": "boolean"
+        },
+        "bg_token": {
+          "type": "string"
+        },
+        "bg_value": {
+          "type": "string"
+        },
+        "fg_token": {
+          "type": "string"
+        },
+        "fg_value": {
+          "type": "string"
+        },
+        "ratio_x100": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        }
+      }
+    },
+    "DiagnosticSeverity": {
+      "description": "Severity level for deterministic diagnostics (`routeloom check`).",
+      "type": "string",
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ]
+    },
+    "EntityId": {
+      "description": "Generic immutable identifier accepting any RouteLoom entity prefix.",
+      "type": "string"
+    },
+    "ExternalAuditFinding": {
+      "description": "Normalized finding imported from an external open-source audit tool and correlated with the graph.",
+      "type": "object",
+      "required": [
+        "axis",
+        "format",
+        "id",
+        "message",
+        "rule_id",
+        "severity",
+        "tool"
+      ],
+      "properties": {
+        "axis": {
+          "type": "string"
+        },
+        "file_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format": {
+          "$ref": "#/definitions/ExternalAuditFormat"
+        },
+        "help_url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "message": {
+          "type": "string"
+        },
+        "object_ids": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ObjectId"
+          }
+        },
+        "rule_id": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/definitions/DiagnosticSeverity"
+        },
+        "surface_ids": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SurfaceId"
+          }
+        },
+        "tool": {
+          "type": "string"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "zones": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "ExternalAuditFormat": {
+      "description": "Supported external open-source audit report formats.",
+      "type": "string",
+      "enum": [
+        "sarif",
+        "lighthouse",
+        "knip",
+        "axe_core"
+      ]
+    },
+    "MigrationLintFinding": {
+      "description": "Static Expand/Contract lint finding emitted from SQL migration files.",
+      "type": "object",
+      "required": [
+        "expand_contract_hint",
+        "file",
+        "kind",
+        "line",
+        "message",
+        "severity"
+      ],
+      "properties": {
+        "column_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expand_contract_hint": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "impacted_surface_ids": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SurfaceId"
+          }
+        },
+        "kind": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "message": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/definitions/DiagnosticSeverity"
+        },
+        "table_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "ObjectId": {
+      "description": "Immutable identifier for a `DomainObject` (`obj_<ulid>`).",
+      "type": "string"
+    },
+    "SurfaceId": {
+      "description": "Immutable identifier for a Surface (`surf_<ulid>`).",
+      "type": "string"
+    }
+  }
+}

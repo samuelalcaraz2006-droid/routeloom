@@ -1,0 +1,292 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "DesignContract",
+  "description": "Canonical Design System contract stored in `.routeloom/design/tokens.toml`.\n\nScalar fields and primitive arrays appear before `Vec<Struct>` and table fields so TOML serialization never emits `ValueAfterTable`.",
+  "type": "object",
+  "required": [
+    "rev_hash",
+    "updated_at"
+  ],
+  "properties": {
+    "anti_patterns": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "approved_registries": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ApprovedRegistryEntry"
+      }
+    },
+    "art_direction": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/ArtDirectionBrief"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "canonical_glossary": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "components": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/DesignComponentRef"
+      }
+    },
+    "expressiveness_by_zone": {
+      "default": {},
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/ExpressivenessLevel"
+      }
+    },
+    "motion_profile": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/MotionProfile"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "rev_hash": {
+      "$ref": "#/definitions/RevHash"
+    },
+    "source_files": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "theme_summary": {
+      "default": "",
+      "type": "string"
+    },
+    "tokens": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/DesignToken"
+      }
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "definitions": {
+    "ApprovedRegistryEntry": {
+      "description": "Curated external component registry entry approved for the project.",
+      "type": "object",
+      "required": [
+        "category",
+        "install_cmd",
+        "js_weight_note",
+        "name",
+        "url",
+        "when_to_avoid",
+        "when_to_use"
+      ],
+      "properties": {
+        "category": {
+          "type": "string"
+        },
+        "install_cmd": {
+          "type": "string"
+        },
+        "js_weight_note": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "when_to_avoid": {
+          "type": "string"
+        },
+        "when_to_use": {
+          "type": "string"
+        }
+      }
+    },
+    "ArtDirectionBrief": {
+      "description": "Living Art Direction brief capturing posture, axes, references, and layered choices.",
+      "type": "object",
+      "required": [
+        "calm_to_spectacular",
+        "door",
+        "editorial_to_app",
+        "layer_layout",
+        "layer_motion",
+        "layer_palette",
+        "selected_direction",
+        "warm_to_surgical"
+      ],
+      "properties": {
+        "calm_to_spectacular": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "door": {
+          "description": "Entry door used to author the brief (`\"guided\"|\"refs\"|\"free\"`).",
+          "type": "string"
+        },
+        "editorial_to_app": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "layer_layout": {
+          "type": "string"
+        },
+        "layer_motion": {
+          "type": "string"
+        },
+        "layer_palette": {
+          "type": "string"
+        },
+        "reference_urls": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rejected_directions": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "selected_direction": {
+          "type": "string"
+        },
+        "warm_to_surgical": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        }
+      }
+    },
+    "DesignComponentRef": {
+      "description": "Reference to a discovered UI primitive component (e.g. `Button`, `Dialog`).",
+      "type": "object",
+      "required": [
+        "kind",
+        "name",
+        "source_file"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source_file": {
+          "type": "string"
+        }
+      }
+    },
+    "DesignToken": {
+      "description": "Single CSS custom property or design token captured in `.routeloom/design/tokens.toml`.",
+      "type": "object",
+      "required": [
+        "category",
+        "name",
+        "source_file",
+        "value"
+      ],
+      "properties": {
+        "category": {
+          "$ref": "#/definitions/DesignTokenCategory"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source_file": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      }
+    },
+    "DesignTokenCategory": {
+      "description": "Semantic category for an extracted or authored design token.",
+      "type": "string",
+      "enum": [
+        "color",
+        "font",
+        "radius",
+        "spacing",
+        "shadow",
+        "other"
+      ]
+    },
+    "ExpressivenessLevel": {
+      "description": "Target expressiveness level applied to a product zone.",
+      "type": "string",
+      "enum": [
+        "expressive",
+        "tactile_fast",
+        "surgical"
+      ]
+    },
+    "MotionProfile": {
+      "description": "Motion rules and accessibility constraints for the project design system.",
+      "type": "object",
+      "required": [
+        "allow_3d_depth",
+        "duration_ms_max",
+        "duration_ms_min",
+        "prefers_reduced_motion_fallback",
+        "style"
+      ],
+      "properties": {
+        "allow_3d_depth": {
+          "type": "boolean"
+        },
+        "duration_ms_max": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "duration_ms_min": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "prefers_reduced_motion_fallback": {
+          "type": "boolean"
+        },
+        "style": {
+          "type": "string"
+        }
+      }
+    },
+    "RevHash": {
+      "description": "Short semantic revision hash: first 8 lowercase hex characters of `blake3`.",
+      "type": "string"
+    }
+  }
+}

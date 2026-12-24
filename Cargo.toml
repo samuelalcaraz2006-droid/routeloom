@@ -6,10 +6,12 @@ members = [
     "crates/routeloom-graph",
     "crates/routeloom-ports",
     "crates/routeloom-scanner-nextjs",
+    "crates/routeloom-scanner-multistack",
     "crates/routeloom-scanner-sql",
     "crates/routeloom-server",
     "crates/routeloom-mcp",
     "crates/routeloom-cli",
+    "crates/routeloom-hub",
 ]
 
 [workspace.package]
@@ -35,6 +37,7 @@ routeloom-store = { path = "crates/routeloom-store" }
 routeloom-graph = { path = "crates/routeloom-graph" }
 routeloom-ports = { path = "crates/routeloom-ports" }
 routeloom-scanner-nextjs = { path = "crates/routeloom-scanner-nextjs" }
+routeloom-scanner-multistack = { path = "crates/routeloom-scanner-multistack" }
 routeloom-scanner-sql = { path = "crates/routeloom-scanner-sql" }
 routeloom-server = { path = "crates/routeloom-server" }
 routeloom-mcp = { path = "crates/routeloom-mcp" }
@@ -59,10 +62,12 @@ oxc_resolver = "11"
 oxc_span = "0.164"
 petgraph = "0.7"
 rand = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rust-embed = { version = "8", features = ["interpolate-folder-path"] }
 schemars = { version = "0.8", features = ["chrono"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sqlparser = "0.55"
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "io-util", "io-std"] }
@@ -72,3 +77,8 @@ tower = { version = "0.5", features = ["util"] }
 ts-rs = { version = "10", features = ["chrono-impl", "serde-json-impl", "no-serde-warnings"] }
 ulid = "1"
 walkdir = "2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

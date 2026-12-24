@@ -3,4 +3,4 @@
 /**
  * Existence status of a Surface relative to the codebase.
  */
-export type SurfaceStatus = "ghost" | "existing" | "deprecated";
+export type SurfaceStatus = "ghost" | "sandbox" | "existing" | "deprecated";

@@ -1,0 +1,114 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ExternalAuditFinding",
+  "description": "Normalized finding imported from an external open-source audit tool and correlated with the graph.",
+  "type": "object",
+  "required": [
+    "axis",
+    "format",
+    "id",
+    "message",
+    "rule_id",
+    "severity",
+    "tool"
+  ],
+  "properties": {
+    "axis": {
+      "type": "string"
+    },
+    "file_path": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "format": {
+      "$ref": "#/definitions/ExternalAuditFormat"
+    },
+    "help_url": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "id": {
+      "type": "string"
+    },
+    "line": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "message": {
+      "type": "string"
+    },
+    "object_ids": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ObjectId"
+      }
+    },
+    "rule_id": {
+      "type": "string"
+    },
+    "severity": {
+      "$ref": "#/definitions/DiagnosticSeverity"
+    },
+    "surface_ids": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/SurfaceId"
+      }
+    },
+    "tool": {
+      "type": "string"
+    },
+    "url": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "zones": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "definitions": {
+    "DiagnosticSeverity": {
+      "description": "Severity level for deterministic diagnostics (`routeloom check`).",
+      "type": "string",
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ]
+    },
+    "ExternalAuditFormat": {
+      "description": "Supported external open-source audit report formats.",
+      "type": "string",
+      "enum": [
+        "sarif",
+        "lighthouse",
+        "knip",
+        "axe_core"
+      ]
+    },
+    "ObjectId": {
+      "description": "Immutable identifier for a `DomainObject` (`obj_<ulid>`).",
+      "type": "string"
+    },
+    "SurfaceId": {
+      "description": "Immutable identifier for a Surface (`surf_<ulid>`).",
+      "type": "string"
+    }
+  }
+}

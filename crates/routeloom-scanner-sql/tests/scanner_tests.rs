@@ -812,3 +812,58 @@ fn do_foreach_handles_nested_loops_unclosed_dollars_and_malformed_formats_safely
     assert_eq!(table.policies[0].name, "orders_nested_nested_pol");
     assert_eq!(table.policies[0].app_roles, vec!["admin"]);
 }
+
+#[test]
+fn revoke_all_from_anon_authenticated_protects_internal_table() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write_file(
+        root,
+        "supabase/migrations/20260101_internal.sql",
+        "
+        CREATE TABLE public.rate_limit_token (
+          key text PRIMARY KEY,
+          tokens int NOT NULL
+        );
+        REVOKE ALL ON TABLE public.rate_limit_token FROM anon, authenticated;
+
+        CREATE TABLE public.public_only_revoke (
+          key text PRIMARY KEY
+        );
+        REVOKE ALL ON public.public_only_revoke FROM PUBLIC;
+
+        CREATE TABLE public.unprotected_table (
+          key text PRIMARY KEY
+        );
+        ",
+    );
+
+    let res = SqlDomainScanner
+        .scan_domain(root, &SqlScanOptions::default())
+        .expect("scan domain");
+
+    let rl = res
+        .objects
+        .iter()
+        .find(|o| o.table_name == "rate_limit_token")
+        .expect("rate_limit_token");
+    assert!(rl.rls_enabled);
+    assert!(rl
+        .policies
+        .iter()
+        .any(|p| p.name.contains("service_role-only")));
+
+    let pub_rev = res
+        .objects
+        .iter()
+        .find(|o| o.table_name == "public_only_revoke")
+        .expect("public_only_revoke");
+    assert!(pub_rev.rls_enabled);
+
+    let unp = res
+        .objects
+        .iter()
+        .find(|o| o.table_name == "unprotected_table")
+        .expect("unprotected_table");
+    assert!(!unp.rls_enabled);
+}

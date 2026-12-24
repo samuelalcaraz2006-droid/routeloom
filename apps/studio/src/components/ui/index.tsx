@@ -208,3 +208,12 @@ export function ThemeToggle() {
     </Button>
   );
 }
+
+export { InlineMarkdown } from "./InlineMarkdown";
+export { PedagogyTip, type PedagogyTipProps } from "./PedagogyTip";
+export {
+  SocraticGuardDialog,
+  resetSocraticGuardBypasses,
+  useSocraticGuard,
+  type SocraticGuardDialogProps,
+} from "./SocraticGuardDialog";

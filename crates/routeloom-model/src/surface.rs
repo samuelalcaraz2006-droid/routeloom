@@ -52,6 +52,7 @@ pub enum Fidelity {
 pub enum SurfaceStatus {
     #[default]
     Ghost,
+    Sandbox,
     Existing,
     Deprecated,
 }
@@ -209,6 +210,26 @@ pub struct WireframeSpec {
     pub blocks: Vec<WireframeBlock>,
 }
 
+/// Real-world field signal attached to a Surface (support ticket, analytics, error telemetry).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema, TS)]
+pub struct SurfaceSignal {
+    pub id: String,
+    pub source: String,
+    pub severity: String,
+    pub summary: String,
+    pub count: u32,
+}
+
+/// Automated DOM/viewport probe finding attached to a Surface.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema, TS)]
+pub struct DomProbeFinding {
+    pub viewport: String,
+    pub kind: String,
+    pub selector: String,
+    pub severity: String,
+    pub message: String,
+}
+
 /// Full interaction container represented as one node on the RouteLoom canvas.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct Surface {
@@ -234,6 +255,11 @@ pub struct Surface {
     pub external_entry: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub object_refs: Vec<ObjectId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub direct_object_refs: Vec<ObjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub replaces_surface_id: Option<SurfaceId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub code_binding: Option<CodeBinding>,
@@ -241,6 +267,10 @@ pub struct Surface {
     pub states: SurfaceStates,
     #[serde(default)]
     pub edges: Vec<SurfaceEdge>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signals: Vec<SurfaceSignal>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dom_probe_findings: Vec<DomProbeFinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub wireframe: Option<WireframeSpec>,
@@ -299,6 +329,8 @@ impl Surface {
         self.edges.dedup();
         self.object_refs.sort();
         self.object_refs.dedup();
+        self.direct_object_refs.sort();
+        self.direct_object_refs.dedup();
     }
 
     /// Validates domain invariants (e.g. `off_app` surfaces must specify a channel).

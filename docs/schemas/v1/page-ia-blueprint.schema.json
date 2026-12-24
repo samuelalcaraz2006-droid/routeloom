@@ -196,6 +196,10 @@
           "format": "uint",
           "minimum": 0.0
         },
+        "is_direct": {
+          "default": false,
+          "type": "boolean"
+        },
         "name": {
           "type": "string"
         },

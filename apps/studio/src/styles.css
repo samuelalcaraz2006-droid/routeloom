@@ -348,6 +348,30 @@ dialog::backdrop {
   font-weight: 500;
 }
 
+@media (max-width: 639px) {
+  .at-btn-xs,
+  .at-btn-sm,
+  .at-btn-md,
+  .at-input,
+  .at-switcher-item,
+  #canvas-persona-lens {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  nav li > button,
+  aside button[aria-expanded],
+  aside button[aria-label] {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .react-flow__controls-button {
+    width: 44px;
+    height: 44px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

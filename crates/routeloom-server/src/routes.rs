@@ -9,17 +9,25 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::Json;
 use chrono::{DateTime, Utc};
 use rand::RngCore;
-use routeloom_graph::{CompileOptions, DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET};
-use routeloom_model::{
-    BusinessRule, CanvasLayout, CompiledBundle, DaemonEvent, Decision, DecisionId, DecisionStatus,
-    DomainObject, EntityId, ErrorCost, Fidelity, ObjectId, PageIaBlueprint, Persona, PersonaId,
-    Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState,
-    ProposalTargetRef, RevHash, RuleId, Scenario, ScenarioId, Surface, SurfaceId, SurfaceKind,
-    SurfaceStatus, TechComfort, TrackerLink, TrackerProvider, TrackerTicketStatus, UsageFrequency,
-    WireframeSpec, SCHEMA_VERSION,
+use routeloom_graph::{
+    append_external_findings_to_markdown, compute_graph_diff, correlate_external_findings,
+    ratchet::{evaluate_ratchet_with_external, verify_contract},
+    CompileOptions, DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET,
 };
-use routeloom_ports::{DefaultTrackerExporter, TrackerPort};
-use routeloom_store::ProposalOrigin;
+use routeloom_model::{
+    AgentOpsMetrics, AgentOpsRun, AuditReport, BusinessRule, CanvasLayout, CompiledBundle,
+    ContractVerifyReport, DaemonEvent, Decision, DecisionId, DecisionStatus, DesignContract,
+    DomProbeFinding, DomainObject, EntityId, ErrorCost, FeatureImplementationContract,
+    FeatureReadinessSummary, FeatureSlicePlan, Fidelity, GraphDiffReport, ObjectId,
+    PageIaBlueprint, PageImplementationContract, Persona, PersonaId, Proposal, ProposalDuelRequest,
+    ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
+    RatchetReport, RedesignParityReport, RevHash, RuleId, Scenario, ScenarioId, Surface, SurfaceId,
+    SurfaceKind, SurfaceSignal, SurfaceStatus, TaskTier, TechComfort, TrackerLink, TrackerProvider,
+    TrackerTicketStatus, UsageFrequency, UserPreferences, WaveDigestItem, WireframeSpec,
+    SCHEMA_VERSION,
+};
+use routeloom_ports::{DefaultTrackerExporter, SqlScanOptions, TrackerPort};
+use routeloom_store::{load_snapshot_from_git_ref, ProposalOrigin};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio_stream::wrappers::BroadcastStream;
@@ -161,6 +169,7 @@ pub async fn get_graph(State(state): State<Arc<AppState>>) -> Result<Json<Value>
         "scenarios": scenarios,
         "rules": rules,
         "objects": objects,
+        "design": guard.design(),
         "tracker_links": &guard.tracker_links().links,
         "statuses": statuses,
         "missing_refs": missing_refs,
@@ -374,6 +383,41 @@ pub async fn update_surface(
     state.reload_graph()?;
     state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
     Ok(Json(surface))
+}
+
+pub async fn delete_surface(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+) -> Result<Json<Value>, ServerError> {
+    let id: SurfaceId = id_raw.parse()?;
+    if !state.store.delete_surface(&id)? {
+        return Err(ServerError::NotFound(format!("surface `{id}` not found")));
+    }
+    let mut layout = {
+        let guard = read_graph(&state)?;
+        guard.layout().clone()
+    };
+    let key = EntityId::from(id.clone());
+    if layout.nodes.remove(&key).is_some() {
+        state.store.save_layout(&layout)?;
+        state.emit_event(|seq| DaemonEvent::LayoutUpdated { seq });
+    }
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(json!({ "deleted": id })))
+}
+
+pub async fn delete_decision(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+) -> Result<Json<Value>, ServerError> {
+    let id: DecisionId = id_raw.parse()?;
+    if !state.store.delete_decision(&id)? {
+        return Err(ServerError::NotFound(format!("decision `{id}` not found")));
+    }
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(json!({ "deleted": id })))
 }
 
 pub async fn post_reconcile_surface(
@@ -883,6 +927,600 @@ pub async fn put_layout(
     Ok(Json(layout))
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct FlowLayoutRequest {
+    #[serde(default)]
+    pub zone: Option<String>,
+}
+
+pub async fn post_flow_layout(
+    State(state): State<Arc<AppState>>,
+    body: Option<Json<FlowLayoutRequest>>,
+) -> Result<Json<CanvasLayout>, ServerError> {
+    let zone = body.and_then(|Json(req)| req.zone);
+    let layout = {
+        let guard = read_graph(&state)?;
+        guard.compute_flow_layout(zone.as_deref())
+    };
+    state.store.save_layout(&layout)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::LayoutUpdated { seq });
+    Ok(Json(layout))
+}
+
+pub async fn get_design(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Option<DesignContract>>, ServerError> {
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.design().cloned()))
+}
+
+pub async fn put_design(
+    State(state): State<Arc<AppState>>,
+    Json(mut design): Json<DesignContract>,
+) -> Result<Json<DesignContract>, ServerError> {
+    design.updated_at = Utc::now();
+    state.store.save_design(&mut design)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(design))
+}
+
+pub async fn get_design_registries(
+    State(state): State<Arc<AppState>>,
+) -> Json<Vec<crate::design_registries::EnrichedRegistryEntry>> {
+    crate::design_registries::get_design_registries(State(state)).await
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct DomProbeQuery {
+    #[serde(default)]
+    pub replace: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum DomProbeRequest {
+    WithOptions {
+        findings: Vec<DomProbeFinding>,
+        #[serde(default = "default_true")]
+        replace: bool,
+    },
+    Findings(Vec<DomProbeFinding>),
+}
+
+pub async fn post_surface_dom_probe(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+    Query(query): Query<DomProbeQuery>,
+    Json(payload): Json<DomProbeRequest>,
+) -> Result<Json<Surface>, ServerError> {
+    let surface_id: SurfaceId = id_raw.parse()?;
+    let (findings, body_replace) = match payload {
+        DomProbeRequest::WithOptions { findings, replace } => (findings, Some(replace)),
+        DomProbeRequest::Findings(findings) => (findings, None),
+    };
+    let replace = query.replace.or(body_replace).unwrap_or(true);
+
+    let mut surface = {
+        let guard = read_graph(&state)?;
+        guard
+            .surface(&surface_id)
+            .cloned()
+            .ok_or_else(|| ServerError::NotFound(format!("surface `{surface_id}` not found")))?
+    };
+
+    if replace {
+        surface.dom_probe_findings = findings;
+    } else {
+        surface.dom_probe_findings.extend(findings);
+    }
+    surface.updated_at = Utc::now();
+    state.store.save_surface(&mut surface)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(surface))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProbeRunRequest {
+    pub url: String,
+}
+
+pub async fn post_surface_probe_run(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+    Json(req): Json<ProbeRunRequest>,
+) -> Result<Json<crate::probe_runner::ProbeRunReport>, ServerError> {
+    let surface_id: SurfaceId = id_raw.parse()?;
+    let validated = crate::probe_runner::validate_loopback_probe_url(&req.url)?;
+
+    let mut surface = {
+        let guard = read_graph(&state)?;
+        guard
+            .surface(&surface_id)
+            .cloned()
+            .ok_or_else(|| ServerError::NotFound(format!("surface `{surface_id}` not found")))?
+    };
+
+    let target_url = validated.url;
+    let repo_root = state.store.repo_root().to_path_buf();
+    let report = tokio::task::spawn_blocking(move || {
+        crate::probe_runner::run_dom_probe_with_root(&target_url, Some(&repo_root))
+    })
+    .await
+    .map_err(|err| ServerError::Conflict(format!("probe task panicked: {err}")))??;
+
+    surface.dom_probe_findings.clone_from(&report.findings);
+    surface.updated_at = Utc::now();
+    state.store.save_surface(&mut surface)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(report))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum SurfaceSignalsRequest {
+    Many(Vec<SurfaceSignal>),
+    One(SurfaceSignal),
+}
+
+pub async fn post_surface_signals(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+    Json(payload): Json<SurfaceSignalsRequest>,
+) -> Result<Json<Surface>, ServerError> {
+    let surface_id: SurfaceId = id_raw.parse()?;
+    let incoming = match payload {
+        SurfaceSignalsRequest::Many(list) => list,
+        SurfaceSignalsRequest::One(single) => vec![single],
+    };
+
+    for sig in &incoming {
+        if sig.id.trim().is_empty() {
+            return Err(ServerError::BadRequest(
+                "surface signal id cannot be empty".to_owned(),
+            ));
+        }
+    }
+
+    let mut surface = {
+        let guard = read_graph(&state)?;
+        guard
+            .surface(&surface_id)
+            .cloned()
+            .ok_or_else(|| ServerError::NotFound(format!("surface `{surface_id}` not found")))?
+    };
+
+    for sig in incoming {
+        if let Some(existing) = surface.signals.iter_mut().find(|s| s.id == sig.id) {
+            *existing = sig;
+        } else {
+            surface.signals.push(sig);
+        }
+    }
+    surface.updated_at = Utc::now();
+    state.store.save_surface(&mut surface)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(surface))
+}
+
+pub async fn get_parity(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<RedesignParityReport>>, ServerError> {
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.compute_redesign_parity()))
+}
+
+pub async fn get_surface_page_contract(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+) -> Result<Json<PageImplementationContract>, ServerError> {
+    let surface_id: SurfaceId = id_raw.parse()?;
+    let stored_external = state.external_audit.load_findings();
+    let guard = read_graph(&state)?;
+    let mut contract = guard.compile_page_contract(&surface_id)?;
+    if !stored_external.is_empty() {
+        let correlated =
+            correlate_external_findings(&guard, Some(state.store.repo_root()), stored_external);
+        contract.markdown =
+            append_external_findings_to_markdown(contract.markdown, &surface_id, &correlated);
+    }
+    Ok(Json(contract))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FeatureContractQuery {
+    pub zone: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct DiffQuery {
+    #[serde(default)]
+    pub base: Option<String>,
+}
+
+pub async fn get_audit(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<AuditReport>, ServerError> {
+    let migration_lints = routeloom_scanner_sql::lint_sql_migrations(
+        state.store.repo_root(),
+        &SqlScanOptions::default(),
+    );
+    let stored_external = state.external_audit.load_findings();
+    let guard = read_graph(&state)?;
+    let correlated =
+        correlate_external_findings(&guard, Some(state.store.repo_root()), stored_external);
+    Ok(Json(
+        guard.build_audit_report_full(migration_lints, correlated),
+    ))
+}
+
+pub async fn get_diff(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<DiffQuery>,
+) -> Result<Json<GraphDiffReport>, ServerError> {
+    let base_ref = query
+        .base
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("HEAD")
+        .to_owned();
+
+    let base_snapshot = match load_snapshot_from_git_ref(state.store.repo_root(), &base_ref) {
+        Ok(Some(snap)) => snap,
+        Ok(None) => {
+            return Ok(Json(GraphDiffReport {
+                base_ref: base_ref.clone(),
+                available: false,
+                note: Some(format!(
+                    "Aucun snapshot `.routeloom/manifest.toml` trouvé sur la référence Git `{base_ref}`."
+                )),
+                added_surfaces: Vec::new(),
+                removed_surfaces: Vec::new(),
+                added_objects: Vec::new(),
+                removed_objects: Vec::new(),
+                added_decisions: Vec::new(),
+                added_scenarios: Vec::new(),
+                missing_states_delta: 0,
+                rls_covered_delta: 0,
+                errors_delta: 0,
+                warnings_delta: 0,
+                score_delta: 0,
+                markdown: format!(
+                    "Aucun snapshot `.routeloom/` trouvé sur `{base_ref}`."
+                ),
+            }));
+        }
+        Err(err) => {
+            return Ok(Json(GraphDiffReport {
+                base_ref: base_ref.clone(),
+                available: false,
+                note: Some(format!("Référence Git invalide ou inaccessible : {err}")),
+                added_surfaces: Vec::new(),
+                removed_surfaces: Vec::new(),
+                added_objects: Vec::new(),
+                removed_objects: Vec::new(),
+                added_decisions: Vec::new(),
+                added_scenarios: Vec::new(),
+                missing_states_delta: 0,
+                rls_covered_delta: 0,
+                errors_delta: 0,
+                warnings_delta: 0,
+                score_delta: 0,
+                markdown: format!("Diff Git indisponible pour `{base_ref}` : {err}"),
+            }));
+        }
+    };
+
+    let base_graph = ProductGraph::from_snapshot(base_snapshot);
+    let guard = read_graph(&state)?;
+    Ok(Json(compute_graph_diff(&base_ref, &base_graph, &guard)))
+}
+
+pub async fn get_readiness(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<FeatureReadinessSummary>>, ServerError> {
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.compute_feature_readiness()))
+}
+
+pub async fn get_preferences(State(state): State<Arc<AppState>>) -> Json<UserPreferences> {
+    Json(state.user_prefs.load())
+}
+
+pub async fn put_preferences(
+    State(state): State<Arc<AppState>>,
+    Json(prefs): Json<UserPreferences>,
+) -> Result<Json<UserPreferences>, ServerError> {
+    Ok(Json(state.user_prefs.save(&prefs)?))
+}
+
+pub async fn get_wave_digests(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<WaveDigestItem>>, ServerError> {
+    let guard = read_graph(&state)?;
+    let proposals: Vec<Proposal> = guard
+        .proposals()
+        .values()
+        .map(|entry| entry.proposal.clone())
+        .collect();
+    Ok(Json(guard.compute_wave_digests(&proposals)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PromoteZoneRequest {
+    pub zone: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PromoteZoneResponse {
+    pub zone: String,
+    pub promoted_count: usize,
+    pub surface_ids: Vec<SurfaceId>,
+}
+
+pub async fn post_promote_zone(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<PromoteZoneRequest>,
+) -> Result<Json<PromoteZoneResponse>, ServerError> {
+    let target_zone = req.zone.trim();
+    if target_zone.is_empty() {
+        return Err(ServerError::BadRequest("zone cannot be empty".to_owned()));
+    }
+
+    let mut to_promote: Vec<Surface> = {
+        let guard = read_graph(&state)?;
+        guard
+            .surfaces()
+            .values()
+            .filter(|s| {
+                if s.status != SurfaceStatus::Sandbox {
+                    return false;
+                }
+                let zone_key = s
+                    .zone
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|z| !z.is_empty())
+                    .unwrap_or(routeloom_graph::feature_contract::UNCLASSIFIED_ZONE);
+                zone_key == target_zone
+            })
+            .cloned()
+            .collect()
+    };
+
+    let now = Utc::now();
+    let mut surface_ids = Vec::with_capacity(to_promote.len());
+    for surface in &mut to_promote {
+        surface.status = SurfaceStatus::Existing;
+        surface.updated_at = now;
+        state.store.save_surface(surface)?;
+        surface_ids.push(surface.id.clone());
+    }
+
+    let promoted_count = surface_ids.len();
+    if promoted_count > 0 {
+        state.reload_graph()?;
+        state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    }
+
+    Ok(Json(PromoteZoneResponse {
+        zone: target_zone.to_owned(),
+        promoted_count,
+        surface_ids,
+    }))
+}
+
+pub async fn get_feature_contract(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<FeatureContractQuery>,
+) -> Result<Json<FeatureImplementationContract>, ServerError> {
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.compile_feature_contract(&query.zone)?))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SliceQuery {
+    pub zone: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VerifyContractQuery {
+    pub target: String,
+    #[serde(default)]
+    pub base_hash: String,
+}
+
+const fn default_one() -> u32 {
+    1
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RecordAgentOpsRunRequest {
+    #[serde(default)]
+    pub id: String,
+    pub task_tier: TaskTier,
+    pub target: String,
+    pub one_shot: bool,
+    #[serde(default = "default_one")]
+    pub iterations: u32,
+    #[serde(default)]
+    pub failure_reason: Option<String>,
+    #[serde(default)]
+    pub timestamp: Option<DateTime<Utc>>,
+}
+
+pub async fn get_agent_ops(State(state): State<Arc<AppState>>) -> Json<AgentOpsMetrics> {
+    Json(state.agent_ops.load_metrics())
+}
+
+pub async fn post_agent_ops_run(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<RecordAgentOpsRunRequest>,
+) -> Result<Json<AgentOpsMetrics>, ServerError> {
+    let run = AgentOpsRun {
+        id: req.id,
+        task_tier: req.task_tier,
+        target: req.target,
+        one_shot: req.one_shot,
+        iterations: req.iterations,
+        failure_reason: req.failure_reason,
+        timestamp: req.timestamp.unwrap_or_else(Utc::now),
+    };
+    Ok(Json(state.agent_ops.record_run(run)?))
+}
+
+pub async fn post_proposal_duel(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ProposalDuelRequest>,
+) -> Result<Json<Decision>, ServerError> {
+    let title = req.title.trim();
+    let code = req.code.trim();
+    let first_title = req.option_a_title.trim();
+    let first_stmt = req.option_a_statement.trim();
+    let second_title = req.option_b_title.trim();
+    let second_stmt = req.option_b_statement.trim();
+    if title.is_empty()
+        || code.is_empty()
+        || first_title.is_empty()
+        || first_stmt.is_empty()
+        || second_title.is_empty()
+        || second_stmt.is_empty()
+    {
+        return Err(ServerError::BadRequest(
+            "proposal duel title, code, and both options must be non-empty".to_owned(),
+        ));
+    }
+
+    let winner_norm = req.winner.trim().to_ascii_lowercase();
+    let (winning_statement, rejected_entry) = match winner_norm.as_str() {
+        "a" | "option_a" => (
+            first_stmt.to_owned(),
+            format!("{second_title}: {second_stmt}"),
+        ),
+        "b" | "option_b" => (
+            second_stmt.to_owned(),
+            format!("{first_title}: {first_stmt}"),
+        ),
+        other => {
+            return Err(ServerError::BadRequest(format!(
+                "invalid duel winner `{other}`: expected `a` or `b`"
+            )));
+        }
+    };
+
+    let now = Utc::now();
+    let mut decision = Decision {
+        id: DecisionId::generate(),
+        code: code.to_owned(),
+        title: title.to_owned(),
+        status: DecisionStatus::Active,
+        statement: winning_statement,
+        rationale: req.rationale.trim().to_owned(),
+        alternatives_rejected: vec![rejected_entry],
+        superseded_by: None,
+        depends_on: Vec::new(),
+        origin: "proposal-duel".to_owned(),
+        reviewed_by: Some("human".to_owned()),
+        created_at: now,
+        updated_at: now,
+        rev_hash: "00000000".parse()?,
+        validated_refs: BTreeMap::new(),
+    };
+    state.store.save_decision(&mut decision)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(decision))
+}
+
+pub async fn get_slice(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<SliceQuery>,
+) -> Result<Json<FeatureSlicePlan>, ServerError> {
+    let zone = query.zone.trim();
+    if zone.is_empty() {
+        return Err(ServerError::BadRequest("zone cannot be empty".to_owned()));
+    }
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.compute_feature_slices(zone)?))
+}
+
+pub async fn get_ratchet(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<DiffQuery>,
+) -> Result<Json<RatchetReport>, ServerError> {
+    let base_ref = query
+        .base
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("HEAD")
+        .to_owned();
+
+    let repo_root = state.store.repo_root();
+    let guard = read_graph(&state)?;
+    let (base_graph, missing_note) = match load_snapshot_from_git_ref(repo_root, &base_ref) {
+        Ok(Some(snap)) => (ProductGraph::from_snapshot(snap), None),
+        Ok(None) => (
+            ProductGraph::from_snapshot(guard.snapshot().clone()),
+            Some(format!(
+                "Note : aucun snapshot `.routeloom/` trouvé sur `{base_ref}` ; vérification effectuée sur l'état courant uniquement."
+            )),
+        ),
+        Err(err) => (
+            ProductGraph::from_snapshot(guard.snapshot().clone()),
+            Some(format!(
+                "Note : référence Git `{base_ref}` indisponible ({err}) ; vérification effectuée sur l'état courant uniquement."
+            )),
+        ),
+    };
+
+    let stored_external = state.external_audit.load_findings();
+    let correlated = correlate_external_findings(&guard, Some(repo_root), stored_external);
+    let mut report = evaluate_ratchet_with_external(
+        &base_graph,
+        &guard,
+        &base_ref,
+        Some(repo_root),
+        &correlated,
+    );
+    if let Some(note) = missing_note {
+        report.markdown = format!("{note}\n\n{}", report.markdown);
+    }
+    Ok(Json(report))
+}
+
+pub async fn get_verify_contract(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<VerifyContractQuery>,
+) -> Result<Json<ContractVerifyReport>, ServerError> {
+    let target = query.target.trim();
+    if target.is_empty() {
+        return Err(ServerError::BadRequest("target cannot be empty".to_owned()));
+    }
+    let base_hash = query.base_hash.trim();
+    let guard = read_graph(&state)?;
+
+    let (current_hash, markdown) = if let Ok(surface_id) = target.parse::<SurfaceId>() {
+        let contract = guard.compile_page_contract(&surface_id)?;
+        (contract.contract_hash, contract.markdown)
+    } else {
+        let contract = guard.compile_feature_contract(target)?;
+        (contract.contract_hash, contract.markdown)
+    };
+
+    Ok(Json(verify_contract(
+        target,
+        base_hash,
+        &current_hash,
+        &markdown,
+    )))
+}
+
 pub async fn list_proposals(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Vec<ProposalEntry>>, ServerError> {
@@ -1326,6 +1964,7 @@ fn apply_create_persona_patch(
         rev_hash: placeholder,
         surface_access: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
+        field_constraints: None,
     };
     state.store.save_persona(&mut persona)?;
     crate::ingest::hydrate_objects_for_persona(&state.store, &persona)?;
@@ -1370,9 +2009,13 @@ fn apply_create_surface_patch(
         zone: None,
         external_entry: false,
         object_refs: Vec::new(),
+        direct_object_refs: Vec::new(),
+        replaces_surface_id: None,
         code_binding: None,
         states: routeloom_model::SurfaceStates::default(),
         edges: Vec::new(),
+        signals: Vec::new(),
+        dom_probe_findings: Vec::new(),
         wireframe: None,
         validated_refs: BTreeMap::new(),
         created_at: now,

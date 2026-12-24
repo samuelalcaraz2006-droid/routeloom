@@ -3,10 +3,14 @@ use std::fs;
 use std::path::PathBuf;
 
 use routeloom_model::{
-    all_json_schemas, BlastRadiusReport, BusinessRule, CanvasLayout, CompiledBundle, DaemonEvent,
-    Decision, DiagnosticReport, DomainObject, EntityStatusSummary, FocusedContextPack,
-    MacroIndexPack, Manifest, PageIaBlueprint, Persona, Proposal, Scenario, Surface,
-    TrackerLinksFile,
+    all_json_schemas, AgentOpsMetrics, ApprovedRegistryEntry, AuditReport, BlastRadiusReport,
+    BusinessRule, CanvasLayout, CompiledBundle, ContractVerifyReport, DaemonEvent, Decision,
+    DesignContract, DiagnosticReport, DomainObject, EntityStatusSummary, ExternalAuditFinding,
+    ExternalToolRunOutcome, ExternalToolStatus, FeatureImplementationContract,
+    FeatureReadinessSummary, FeatureSlicePlan, FocusedContextPack, GraphDiffReport, MacroIndexPack,
+    Manifest, PageIaBlueprint, PageImplementationContract, Persona, Proposal, ProposalDuelRequest,
+    RatchetReport, RedesignParityReport, Scenario, Surface, TaskTier, TrackerLinksFile,
+    UserPreferences, WaveDigestItem,
 };
 use ts_rs::TS;
 
@@ -66,6 +70,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     EntityStatusSummary::export_all_to(&ts_dir)?;
     DaemonEvent::export_all_to(&ts_dir)?;
     PageIaBlueprint::export_all_to(&ts_dir)?;
+    DesignContract::export_all_to(&ts_dir)?;
+    ApprovedRegistryEntry::export_all_to(&ts_dir)?;
+    RedesignParityReport::export_all_to(&ts_dir)?;
+    PageImplementationContract::export_all_to(&ts_dir)?;
+    FeatureReadinessSummary::export_all_to(&ts_dir)?;
+    FeatureImplementationContract::export_all_to(&ts_dir)?;
+    AuditReport::export_all_to(&ts_dir)?;
+    GraphDiffReport::export_all_to(&ts_dir)?;
+    UserPreferences::export_all_to(&ts_dir)?;
+    WaveDigestItem::export_all_to(&ts_dir)?;
+    ContractVerifyReport::export_all_to(&ts_dir)?;
+    RatchetReport::export_all_to(&ts_dir)?;
+    FeatureSlicePlan::export_all_to(&ts_dir)?;
+    AgentOpsMetrics::export_all_to(&ts_dir)?;
+    ProposalDuelRequest::export_all_to(&ts_dir)?;
+    TaskTier::export_all_to(&ts_dir)?;
+    ExternalAuditFinding::export_all_to(&ts_dir)?;
+    ExternalToolStatus::export_all_to(&ts_dir)?;
+    ExternalToolRunOutcome::export_all_to(&ts_dir)?;
 
     // Emit a deterministic barrel file re-exporting all generated types.
     let mut stems = Vec::new();

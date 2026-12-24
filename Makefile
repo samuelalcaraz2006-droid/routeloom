@@ -1,7 +1,7 @@
 SHELL := /usr/bin/env bash
 export PATH := $(HOME)/.cargo/bin:$(HOME)/.local/bin:$(PATH)
 
-.PHONY: check fmt fmt-check clippy test contracts contracts-check typecheck studio-build studio-test hygiene deny
+.PHONY: check fmt fmt-check clippy test contracts contracts-check typecheck studio-build studio-test hygiene deny release
 
 check: studio-build fmt-check clippy test contracts-check typecheck studio-test hygiene
 
@@ -31,6 +31,9 @@ studio-build:
 
 studio-test:
 	pnpm --filter @routeloom/studio test
+
+release: studio-build
+	cargo build --release --bin routeloom --bin routeloom-hub
 
 hygiene:
 	@for f in LICENSE README.md SECURITY.md CONTRIBUTING.md OPEN_CORE_PLEDGE.md CHANGELOG.md GLOSSARY.md AGENTS.md CODE_OF_CONDUCT.md; do \

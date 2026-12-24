@@ -265,6 +265,7 @@ impl ProductGraph {
                     "object_id": o.object_id,
                     "name": o.name,
                     "role": o.role,
+                    "is_direct": o.is_direct,
                     "score": o.score,
                     "field_count": o.field_count,
                     "reason": o.reason,
@@ -299,6 +300,14 @@ impl ProductGraph {
             `patch: { op: \"update_wireframe\", surface_id, archetype, blocks }` to propose a \
             P1/P2/P3 wireframe without mutating official files. Keep P1 <= 3 blocks and max 1 `primary_action`.";
 
+        let design_tokens_summary: Vec<String> = self.design().map_or_default(|d| {
+            d.tokens
+                .iter()
+                .take(15)
+                .map(|t| format!("{}={}", t.name, t.value))
+                .collect()
+        });
+
         let mut pack = json!({
             "surface_id": blueprint.surface_id,
             "surface_title": blueprint.surface_title,
@@ -312,6 +321,7 @@ impl ProductGraph {
             "grill_questions": blueprint.grill_questions,
             "persona_divergences": persona_divergences,
             "proposed_block_count": blueprint.proposed_blocks.len(),
+            "design_tokens_summary": design_tokens_summary,
             "instructions": instructions,
             "estimated_tokens": 0,
         });

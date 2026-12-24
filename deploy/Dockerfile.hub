@@ -1,0 +1,31 @@
+# Multi-stage minimal image for the optional ephemeral routeloom-hub service.
+# Zero source code is stored; Git remains the sole source of truth.
+# License: Apache-2.0
+
+FROM rust:slim-bookworm AS builder
+WORKDIR /build
+
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+
+# Builds only routeloom-hub; pin a specific rust:X.Y-slim-bookworm digest in production CI.
+RUN cargo build --release --locked -p routeloom-hub
+
+FROM debian:bookworm-slim AS runtime
+
+RUN groupadd --system --gid 10001 routeloom \
+    && useradd --system --uid 10001 --gid routeloom --home-dir /nonexistent --shell /usr/sbin/nologin routeloom
+
+COPY --from=builder /build/target/release/routeloom-hub /usr/local/bin/routeloom-hub
+
+# Bind 0.0.0.0 inside the container only; publish strictly to 127.0.0.1 on the host
+# (see deploy/docker-compose.hub.yml). Running the binary directly defaults to 127.0.0.1:4780.
+ENV ROUTELOOM_HUB_BIND=0.0.0.0:4780
+
+USER 10001:10001
+EXPOSE 4780
+
+HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
+    CMD ["/usr/local/bin/routeloom-hub", "--healthcheck"]
+
+ENTRYPOINT ["/usr/local/bin/routeloom-hub"]

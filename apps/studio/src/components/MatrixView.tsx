@@ -55,8 +55,24 @@ function hasMissingState(surface: Surface): boolean {
   return SURFACE_STATES.some((key) => surface.states[key] === "missing");
 }
 
+function isInteractiveE2eTarget(surface: Surface): boolean {
+  if (surface.status === "deprecated" || surface.status === "ghost" || surface.kind !== "page") {
+    return false;
+  }
+  const zone = (surface.zone ?? "").toLowerCase();
+  return !(
+    zone === "site" ||
+    zone === "public" ||
+    zone.startsWith("public/") ||
+    zone === "auth" ||
+    zone === "accueil" ||
+    zone.startsWith("off-app/")
+  );
+}
+
 export function MatrixView() {
   const surfaces = useStudioStore((s) => s.surfaces);
+  const scenarios = useStudioStore((s) => s.scenarios);
   const statuses = useStudioStore((s) => s.statuses);
   const selectEntity = useStudioStore((s) => s.selectEntity);
   const updateSurface = useStudioStore((s) => s.updateSurface);
@@ -64,13 +80,28 @@ export function MatrixView() {
 
   const [query, setQuery] = useState("");
   const [gapsOnly, setGapsOnly] = useState(false);
+  const [untestedOnly, setUntestedOnly] = useState(false);
   const [fidelityFilter, setFidelityFilter] = useState<string>("all");
   const [archetypeFilter, setArchetypeFilter] = useState<string>("all");
+
+  const e2eCountBySurface = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const sc of scenarios) {
+      const visited = new Set(sc.steps.map((st) => st.surface_id));
+      for (const sid of visited) {
+        map.set(sid, (map.get(sid) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [scenarios]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return surfaces.filter((surface) => {
       if (gapsOnly && !hasMissingState(surface)) {
+        return false;
+      }
+      if (untestedOnly && ((e2eCountBySurface.get(surface.id) ?? 0) > 0 || !isInteractiveE2eTarget(surface))) {
         return false;
       }
       if (fidelityFilter !== "all" && surface.fidelity !== fidelityFilter) {
@@ -96,7 +127,7 @@ export function MatrixView() {
         (surface.archetype ? archetypeLabel(surface.archetype).toLowerCase().includes(q) : false)
       );
     });
-  }, [surfaces, query, gapsOnly, fidelityFilter, archetypeFilter]);
+  }, [surfaces, query, gapsOnly, untestedOnly, e2eCountBySurface, fidelityFilter, archetypeFilter]);
 
   const stats = useMemo(() => {
     const totalCells = filtered.length * SURFACE_STATES.length;
@@ -227,6 +258,15 @@ export function MatrixView() {
           <span>Trous uniquement</span>
         </Button>
 
+        <Button
+          variant={untestedOnly ? "warning" : "secondary"}
+          size="sm"
+          aria-pressed={untestedOnly}
+          onClick={() => setUntestedOnly((v) => !v)}
+        >
+          <span>Sans E2E</span>
+        </Button>
+
         <label htmlFor="matrix-fidelity" className="visually-hidden">
           Filtrer par fidélité
         </label>
@@ -274,6 +314,7 @@ export function MatrixView() {
               onClick={() => {
                 setQuery("");
                 setGapsOnly(false);
+                setUntestedOnly(false);
                 setFidelityFilter("all");
                 setArchetypeFilter("all");
               }}
@@ -301,6 +342,7 @@ export function MatrixView() {
                 <th className="px-4 py-3">Surface</th>
                 <th className="px-3 py-3">Fidélité</th>
                 <th className="px-3 py-3">Archétype</th>
+                <th className="px-3 py-3 text-center">E2E</th>
                 <th className="px-3 py-3">Wireframe</th>
                 {SURFACE_STATES.map((key) => (
                   <th key={key} className="px-2.5 py-3 text-center">
@@ -313,6 +355,8 @@ export function MatrixView() {
               {filtered.map((surface) => {
                 const isStale = statuses[surface.id]?.state === "stale";
                 const blockCount = surface.wireframe?.blocks.length ?? 0;
+                const e2eCount = e2eCountBySurface.get(surface.id) ?? 0;
+                const needsE2e = isInteractiveE2eTarget(surface);
                 return (
                   <tr
                     key={surface.id}
@@ -380,6 +424,21 @@ export function MatrixView() {
                           </option>
                         ))}
                       </select>
+                    </td>
+                    <td className="px-3 py-2.5 text-center">
+                      {e2eCount > 0 ? (
+                        <Chip tone="success" mono className="tabular-nums px-1.5 py-0 text-[10px]">
+                          {e2eCount}
+                        </Chip>
+                      ) : needsE2e ? (
+                        <Chip tone="warning" mono className="px-1.5 py-0 text-[10px]">
+                          0 E2E
+                        </Chip>
+                      ) : (
+                        <span className="text-[10px]" style={{ color: "var(--text-low)" }}>
+                          —
+                        </span>
+                      )}
                     </td>
                     <td className="px-3 py-2.5">
                       <Button

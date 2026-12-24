@@ -84,6 +84,18 @@ export function CommandPalette() {
         action: () => void copyContextPack(null),
       },
       {
+        id: "action:tab-audit",
+        label: "Aller à Audit & Santé",
+        meta: "Vue",
+        action: () => setActiveTab("audit"),
+      },
+      {
+        id: "action:tab-integrations",
+        label: "Aller à Intégrations & Outils",
+        meta: "Vue",
+        action: () => setActiveTab("integrations"),
+      },
+      {
         id: "action:tab-canvas",
         label: "Aller au Canvas",
         meta: "Vue",
