@@ -9,6 +9,7 @@ use routeloom_store::RepoStore;
 use tokio::sync::broadcast;
 
 use crate::agent_ops::AgentOpsStore;
+use crate::ai_providers::AiConfigStore;
 use crate::error::ServerError;
 use crate::preview_profiles::PreviewProfileStore;
 use crate::preview_proxy::{build_proxy_client, ProxyHttpClient};
@@ -22,6 +23,7 @@ pub struct AppState {
     pub graph: RwLock<ProductGraph>,
     pub events_tx: broadcast::Sender<DaemonEvent>,
     pub preview_profiles: PreviewProfileStore,
+    pub ai_config: AiConfigStore,
     pub user_prefs: UserPreferencesStore,
     pub agent_ops: AgentOpsStore,
     pub proxy_client: ProxyHttpClient,
@@ -60,6 +62,7 @@ impl AppState {
             Some(base_dir) => PreviewProfileStore::new_at(base_dir, &project_id)?,
             None => PreviewProfileStore::for_project(&project_id)?,
         };
+        let ai_config = AiConfigStore::new_at(preview_profiles.repo_dir());
         let user_prefs = UserPreferencesStore::new_at(preview_profiles.repo_dir());
         let agent_ops = AgentOpsStore::new_at(preview_profiles.repo_dir());
         let graph = ProductGraph::from_snapshot(snapshot);
@@ -70,6 +73,7 @@ impl AppState {
             graph: RwLock::new(graph),
             events_tx,
             preview_profiles,
+            ai_config,
             user_prefs,
             agent_ops,
             proxy_client: build_proxy_client(),

@@ -191,21 +191,22 @@ describe("v0.6 Atelier DA Vivant", () => {
     render(<LiveVariantRemix />);
 
     const card = screen.getByTestId("remix-preview-card");
-    expect(card).toHaveAttribute("data-layout", "C");
-    expect(card).toHaveAttribute("data-palette", "C");
-    expect(card).toHaveAttribute("data-motion", "B");
+    expect(card).toHaveAttribute("data-layout", "split_editorial");
+    expect(card).toHaveAttribute("data-palette", "project");
+    expect(card).toHaveAttribute("data-motion", "spring_220");
 
     // Change each layer independently
     const layoutGroup = screen.getByRole("group", { name: "Couche Layout" });
-    fireEvent.click(layoutGroup.querySelectorAll("button")[0]); // A
-    const paletteGroup = screen.getByRole("group", { name: "Couche Palette" });
-    fireEvent.click(paletteGroup.querySelectorAll("button")[1]); // B
+    fireEvent.click(layoutGroup.querySelectorAll("button")[1]); // bento_dense
+    fireEvent.change(screen.getByLabelText("Couche Palette"), {
+      target: { value: "obsidian_cobalt" },
+    });
     const motionGroup = screen.getByRole("group", { name: "Couche Motion" });
-    fireEvent.click(motionGroup.querySelectorAll("button")[2]); // C
+    fireEvent.click(motionGroup.querySelectorAll("button")[2]); // kinetic_380
 
-    expect(card).toHaveAttribute("data-layout", "A");
-    expect(card).toHaveAttribute("data-palette", "B");
-    expect(card).toHaveAttribute("data-motion", "C");
+    expect(card).toHaveAttribute("data-layout", "bento_dense");
+    expect(card).toHaveAttribute("data-palette", "obsidian_cobalt");
+    expect(card).toHaveAttribute("data-motion", "kinetic_380");
 
     // Toggle reduced motion off -> verify live state changes
     const reducedBtn = screen.getByRole("button", { name: /prefers-reduced-motion/i });
@@ -214,13 +215,13 @@ describe("v0.6 Atelier DA Vivant", () => {
     expect(card).toHaveAttribute("data-reduced-motion", "false");
 
     // Save remix
-    fireEvent.click(screen.getByRole("button", { name: /Enregistrer ce remix/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Appliquer au Contrat Design/i }));
     await waitFor(() => expect(saveDesignContract).toHaveBeenCalledTimes(1));
     const saved = saveDesignContract.mock.calls[0][0] as DesignContract;
     expect(saved.art_direction).toMatchObject({
-      layer_layout: "A",
-      layer_palette: "B",
-      layer_motion: "C",
+      layer_layout: "bento_dense",
+      layer_palette: "obsidian_cobalt",
+      layer_motion: "kinetic_380",
     });
   });
 

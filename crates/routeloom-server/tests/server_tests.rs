@@ -2264,7 +2264,7 @@ async fn v05_preferences_wave_digests_zone_promote_sandbox_and_audit_lints() {
 async fn v06_registries_dom_probe_signals_and_contract_injection() {
     let (_dir, state, router) = setup_repo();
 
-    // 1. GET /api/design/registries returns all 10 curated registries with real metadata.
+    // 1. GET /api/design/registries returns 30+ curated registries including all 10 originals.
     let (status, _, registries) = send(
         &router,
         authed_req(Method::GET, "/api/design/registries", None),
@@ -2272,7 +2272,15 @@ async fn v06_registries_dom_probe_signals_and_contract_injection() {
     .await;
     assert_eq!(status, StatusCode::OK);
     let reg_arr = registries.as_array().expect("registries array");
-    assert_eq!(reg_arr.len(), 10);
+    assert!(
+        reg_arr.len() >= 30,
+        "expected >= 30 registries, got {}",
+        reg_arr.len()
+    );
+    assert!(
+        reg_arr[0].get("installed").is_some(),
+        "expected enriched `installed` boolean field"
+    );
     for expected in [
         "shadcn/ui",
         "Magic UI",

@@ -62,6 +62,7 @@ oxc_resolver = "11"
 oxc_span = "0.164"
 petgraph = "0.7"
 rand = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rust-embed = { version = "8", features = ["interpolate-folder-path"] }
 schemars = { version = "0.8", features = ["chrono"] }
 serde = { version = "1", features = ["derive"] }

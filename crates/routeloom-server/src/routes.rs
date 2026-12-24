@@ -15,16 +15,16 @@ use routeloom_graph::{
     CompileOptions, DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET,
 };
 use routeloom_model::{
-    AgentOpsMetrics, AgentOpsRun, ApprovedRegistryEntry, AuditReport, BusinessRule, CanvasLayout,
-    CompiledBundle, ContractVerifyReport, DaemonEvent, Decision, DecisionId, DecisionStatus,
-    DesignContract, DomProbeFinding, DomainObject, EntityId, ErrorCost,
-    FeatureImplementationContract, FeatureReadinessSummary, FeatureSlicePlan, Fidelity,
-    GraphDiffReport, ObjectId, PageIaBlueprint, PageImplementationContract, Persona, PersonaId,
-    Proposal, ProposalDuelRequest, ProposalId, ProposalKind, ProposalLens, ProposalPatch,
-    ProposalState, ProposalTargetRef, RatchetReport, RedesignParityReport, RevHash, RuleId,
-    Scenario, ScenarioId, Surface, SurfaceId, SurfaceKind, SurfaceSignal, SurfaceStatus, TaskTier,
-    TechComfort, TrackerLink, TrackerProvider, TrackerTicketStatus, UsageFrequency,
-    UserPreferences, WaveDigestItem, WireframeSpec, SCHEMA_VERSION,
+    AgentOpsMetrics, AgentOpsRun, AuditReport, BusinessRule, CanvasLayout, CompiledBundle,
+    ContractVerifyReport, DaemonEvent, Decision, DecisionId, DecisionStatus, DesignContract,
+    DomProbeFinding, DomainObject, EntityId, ErrorCost, FeatureImplementationContract,
+    FeatureReadinessSummary, FeatureSlicePlan, Fidelity, GraphDiffReport, ObjectId,
+    PageIaBlueprint, PageImplementationContract, Persona, PersonaId, Proposal, ProposalDuelRequest,
+    ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
+    RatchetReport, RedesignParityReport, RevHash, RuleId, Scenario, ScenarioId, Surface, SurfaceId,
+    SurfaceKind, SurfaceSignal, SurfaceStatus, TaskTier, TechComfort, TrackerLink, TrackerProvider,
+    TrackerTicketStatus, UsageFrequency, UserPreferences, WaveDigestItem, WireframeSpec,
+    SCHEMA_VERSION,
 };
 use routeloom_ports::{DefaultTrackerExporter, SqlScanOptions, TrackerPort};
 use routeloom_store::{load_snapshot_from_git_ref, ProposalOrigin};
@@ -966,8 +966,10 @@ pub async fn put_design(
     Ok(Json(design))
 }
 
-pub async fn get_design_registries() -> Json<Vec<ApprovedRegistryEntry>> {
-    Json(crate::design_registries::default_registries())
+pub async fn get_design_registries(
+    State(state): State<Arc<AppState>>,
+) -> Json<Vec<crate::design_registries::EnrichedRegistryEntry>> {
+    crate::design_registries::get_design_registries(State(state)).await
 }
 
 #[derive(Debug, Default, Deserialize)]

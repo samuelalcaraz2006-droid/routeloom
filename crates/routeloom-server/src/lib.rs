@@ -2,6 +2,7 @@
 
 pub mod agent_ops;
 pub mod ai_providers;
+pub mod ai_routes;
 pub mod compliance_signals;
 pub mod daemon_info;
 pub mod design_registries;
@@ -20,9 +21,18 @@ pub mod user_prefs;
 
 pub use agent_ops::{compute_metrics, AgentOpsStore, MAX_AGENT_OPS_RUNS};
 pub use ai_providers::{
-    build_cli_command, ensure_ai_allowed, validate_cli_runner_config, validate_openai_base_url,
-    validate_openai_config, CliRunnerConfig, CliRunnerProvider, OpenAiCompatibleConfig,
-    OpenAiCompatibleProvider, ValidatedBaseUrl, DEFAULT_CLI_TIMEOUT, DEFAULT_HTTP_TIMEOUT,
+    build_cli_command, build_http_client, ensure_ai_allowed, read_bounded_body,
+    validate_anthropic_config, validate_cli_runner_config, validate_openai_base_url,
+    validate_openai_config, AiConfigStore, AiProviderKind, AnthropicConfig, AnthropicProvider,
+    CliRunnerConfig, CliRunnerProvider, ConfiguredAiProvider, OpenAiCompatibleConfig,
+    OpenAiCompatibleProvider, StoredAiConfig, ValidatedBaseUrl, ANTHROPIC_VERSION,
+    DEFAULT_ANTHROPIC_API_KEY_ENV, DEFAULT_ANTHROPIC_BASE_URL, DEFAULT_CLI_TIMEOUT,
+    DEFAULT_HTTP_TIMEOUT, MAX_HTTP_RESPONSE_BYTES,
+};
+pub use ai_routes::{
+    AiArtDirectionRequest, AiArtDirectionResponse, AiConfigResponse, AiGrillRequest,
+    AiGrillResponse, AiTestResponse, ArtDirectionMotion, ArtDirectionPalette, ArtDirectionProposal,
+    ArtDirectionSliders, ArtDirectionTypography,
 };
 pub use compliance_signals::{
     ingest_signals_into_store, ApplyLoomPackRequest, SignalIngestItem, SignalIngestRequest,
@@ -31,7 +41,11 @@ pub use compliance_signals::{
 pub use daemon_info::{
     generate_session_token, read_daemon_info, write_daemon_info, DaemonInfo, DaemonInfoGuard,
 };
-pub use design_registries::default_registries;
+pub use design_registries::{
+    default_registries, fetch_live_registries_from_url, scan_installed_packages,
+    EnrichedRegistryEntry, LiveRegistryItem, LiveRegistrySearchResponse,
+    DEFAULT_SHADCN_REGISTRY_INDEX_URL, REGISTRY_CACHE_FILENAME, REGISTRY_CACHE_TTL_SECS,
+};
 pub use error::ServerError;
 pub use ingest::{hydrate_objects_for_persona, run_full_ingestion, IngestionApplySummary};
 pub use preview_profiles::{

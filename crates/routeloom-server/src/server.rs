@@ -120,6 +120,20 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/surfaces/{id}/signals", post(routes::post_surface_signals))
         .route("/design", get(routes::get_design).put(routes::put_design))
         .route("/design/registries", get(routes::get_design_registries))
+        .route(
+            "/design/registries/live",
+            get(crate::design_registries::get_design_registries_live),
+        )
+        .route(
+            "/ai/config",
+            get(crate::ai_routes::get_ai_config).put(crate::ai_routes::put_ai_config),
+        )
+        .route("/ai/test", post(crate::ai_routes::post_ai_test))
+        .route("/ai/grill", post(crate::ai_routes::post_ai_grill))
+        .route(
+            "/ai/art-direction",
+            post(crate::ai_routes::post_ai_art_direction),
+        )
         .route("/parity", get(routes::get_parity))
         .route("/audit", get(routes::get_audit))
         .route(

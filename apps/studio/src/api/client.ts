@@ -178,6 +178,91 @@ export interface LoomPackApplyResult {
   skipped_existing: number;
 }
 
+export type AiProviderKind = "openai_compatible" | "anthropic" | "cli" | "none";
+
+export interface AiConfigInput {
+  provider_kind: AiProviderKind;
+  base_url: string;
+  model: string;
+  api_key_env: string;
+  cli_binary: string;
+  cli_args: string[];
+}
+
+export interface AiConfigView extends AiConfigInput {
+  api_key_present: boolean;
+  offline: boolean;
+  no_ai: boolean;
+}
+
+export interface AiTestResponse {
+  ok: boolean;
+  provider: string;
+  latency_ms: number;
+  message: string;
+}
+
+export interface ArtDirectionPalette {
+  bg: string;
+  card: string;
+  border: string;
+  ink: string;
+  muted: string;
+  accent: string;
+  accent_ink: string;
+}
+
+export interface ArtDirectionDirection {
+  id: string;
+  name: string;
+  tagline: string;
+  layout: string;
+  palette: ArtDirectionPalette;
+  font_pairing: string;
+  motion_ms: number;
+  rationale: string;
+  fixes_rejected: string;
+}
+
+export interface ArtDirectionRequest {
+  surface_id?: string;
+  door?: string;
+  prompt?: string;
+  rejected_directions: string[];
+  sliders: {
+    calm_to_spectacular: number;
+    warm_to_surgical: number;
+    editorial_to_app: number;
+  };
+  reference_urls: string[];
+}
+
+export interface ArtDirectionResponse {
+  source: "ai" | "maieutic-local";
+  summary: string;
+  rebound_note: string;
+  directions: ArtDirectionDirection[];
+}
+
+export interface EnrichedRegistryEntry extends ApprovedRegistryEntry {
+  package_names?: string[];
+  installed?: boolean;
+  installed_version?: string | null;
+}
+
+export interface LiveRegistryItem {
+  name: string;
+  type?: string;
+  description?: string;
+  install_cmd?: string;
+  url?: string;
+}
+
+export interface LiveRegistriesResponse {
+  source: "live" | "cache" | "local";
+  items: LiveRegistryItem[];
+}
+
 export interface GraphResponse {
   decisions: Decision[];
   surfaces: Surface[];
@@ -438,7 +523,24 @@ export const api = {
       `/api/surfaces/${encodeURIComponent(surfaceId)}/page-contract`,
     ),
   fetchDesign: () => requestJson<DesignContract | null>("/api/design"),
-  fetchDesignRegistries: () => requestJson<ApprovedRegistryEntry[]>("/api/design/registries"),
+  fetchDesignRegistries: () => requestJson<EnrichedRegistryEntry[]>("/api/design/registries"),
+  fetchLiveRegistries: (query: string) =>
+    requestJson<LiveRegistriesResponse>(
+      `/api/design/registries/live?q=${encodeURIComponent(query)}`,
+    ),
+  fetchAiConfig: () => requestJson<AiConfigView>("/api/ai/config"),
+  saveAiConfig: (cfg: AiConfigInput) =>
+    requestJson<AiConfigView>("/api/ai/config", {
+      method: "PUT",
+      body: JSON.stringify(cfg),
+    }),
+  testAiProvider: () =>
+    requestJson<AiTestResponse>("/api/ai/test", { method: "POST" }),
+  generateArtDirection: (req: ArtDirectionRequest) =>
+    requestJson<ArtDirectionResponse>("/api/ai/art-direction", {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
   saveDesign: (design: DesignContract) =>
     requestJson<DesignContract>("/api/design", {
       method: "PUT",
