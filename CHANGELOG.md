@@ -6,6 +6,19 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce pr
 
 ## [Unreleased]
 
+### Added
+
+- **Canvas orienté flux & sous-zones agnostiques (`routeloom-scanner-nextjs`, `routeloom-graph`, `routeloom-server`, `apps/studio`)** :
+  - Détection post-scan générique de sous-zones (`refine_subzones`) lorsqu'un sous-préfixe statique regroupe une sous-application distincte (`>= 4` pages, `>= 3` enfants statiques distincts, `>= 4` pages sœurs restantes), sans aucun nom codé en dur.
+  - Layout topologique déterministe gauche → droite par bande de zone (`compute_flow_layout`, `POST /api/layout/flow`) et bouton **« Réorganiser en flux »** dans le Canvas.
+- **Suivi de refonte V1 ↔ V2 (`routeloom-model`, `routeloom-graph`, `routeloom-server`, `apps/studio`)** :
+  - Relation optionnelle `replaces_surface_id` sur `Surface` et rapport `RedesignParityReport` (`GET /api/parity`) avec détection automatique de paires candidates entre sous-zone et zone parente, score pondéré (`états` / `objets` / `règles` / `sorties métier`), badge `V2 · XX%` sur les cartes Canvas et panneau d'arbitrage dans `InspectorDrawer`.
+- **Contrat Design System & Tokens vivant (`routeloom-model`, `routeloom-store`, `routeloom-scanner-nextjs`, `routeloom-server`, `apps/studio`)** :
+  - Scanner CSS pur Rust en lecture seule (`scan_design_contract`) extrayant les variables `:root` / `@theme` / `.dark`, le résumé `DESIGN.md` et les primitives UI détectées vers `.routeloom/design/tokens.toml` (`GET/PUT /api/design`), avec watcher temps réel et nouvelle vue Studio **`Design`** (nuancier sécurisé, filtres, recherche, copie `var(--...)` et export Markdown).
+- **Page IA V2 & Contrat de Page prêt à coder (`routeloom-scanner-nextjs`, `routeloom-graph`, `routeloom-mcp`, `routeloom-cli`, `routeloom-server`, `apps/studio`)** :
+  - Séparation hop 0/1 (`direct_object_refs`) vs hop 2 (`object_refs` hérités via helpers partagés) pour réduire fortement le bruit dans le classement `Pivot / Satellite / Technical` et l'inspecteur, avec filtre **« Directs uniquement »**.
+  - Compilateur `compile_page_contract` générant un brief Markdown autonome prêt pour un agent codeur (route, archétype, architecture `P1/P2/P3`, objets directs, matrice RLS, règles `RM-XXX`, états UI manquants, navigation et tokens Design System), exposé en HTTP (`GET /api/surfaces/{id}/page-contract`), CLI (`routeloom pack page-contract <surface_id>`), MCP (`read_page_contract`) et bouton **« Copier Contrat de Page »** dans l'Atelier Wireframe.
+
 ## [0.2.0] - 2026-12-23
 
 Deuxième version **stable** (`main`, canal `stable`) de RouteLoom — regroupant le **MVP fonctionnel complet**, le **Moteur d'ingestion fidèle (4 lots)** et l'**Atelier Page IA (`P1 / P2 / P3`)**.

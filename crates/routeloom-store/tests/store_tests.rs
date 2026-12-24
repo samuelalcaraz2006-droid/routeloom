@@ -64,6 +64,8 @@ fn make_surface(id: &str, title: &str, dec_ref: Option<&Decision>) -> Surface {
         zone: None,
         external_entry: false,
         object_refs: Vec::new(),
+        direct_object_refs: Vec::new(),
+        replaces_surface_id: None,
         code_binding: Some(CodeBinding {
             route_pattern: "/quotes".to_owned(),
             entry_file: "src/app/quotes/page.tsx"

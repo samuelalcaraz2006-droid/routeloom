@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 use routeloom_model::{
-    BusinessRule, DomainObject, EdgeKind, EntityId, ObjectId, PageCognitiveBudget,
-    PageGrillQuestion, PageIaBlueprint, PageObjectRanking, PageObjectRole, PagePersonaPreview,
-    PersonaAccessLevel, PersonaId, ReadingPriority, RuleSeverity, StateCoverage, Surface,
-    SurfaceArchetype, SurfaceId, SurfaceKind, SurfaceStatus, WireframeBlock,
+    BusinessRule, DesignTokenCategory, DomainObject, EdgeKind, EntityId, ObjectId,
+    PageCognitiveBudget, PageGrillQuestion, PageIaBlueprint, PageImplementationContract,
+    PageObjectRanking, PageObjectRole, PagePersonaPreview, PersonaAccessLevel, PersonaId,
+    ReadingPriority, RuleSeverity, StateCoverage, Surface, SurfaceArchetype, SurfaceId,
+    SurfaceKind, SurfaceStatus, WireframeBlock,
 };
 
 use crate::error::GraphError;
@@ -166,6 +168,228 @@ impl ProductGraph {
         rules
     }
 
+    /// Compiles a self-contained Markdown implementation brief ready to paste into a coding agent.
+    #[allow(clippy::too_many_lines)]
+    pub fn compile_page_contract(
+        &self,
+        surface_id: &SurfaceId,
+    ) -> Result<PageImplementationContract, GraphError> {
+        let surface = self
+            .surface(surface_id)
+            .ok_or_else(|| GraphError::SurfaceNotFound(surface_id.clone()))?;
+        let bp = self.analyze_page_ia(surface_id)?;
+        let linked_rules = self.collect_surface_rules_sorted(&surface.id);
+
+        let mut md = String::new();
+        let _ = writeln!(md, "# Contrat de Page — {}", surface.title);
+        let _ = writeln!(md);
+        let _ = writeln!(
+            md,
+            "- **Route** : `{}`",
+            bp.route_pattern.as_deref().unwrap_or("non liée au code")
+        );
+        if let Some(zone) = surface.zone.as_deref().filter(|z| !z.trim().is_empty()) {
+            let _ = writeln!(md, "- **Zone** : `{zone}`");
+        }
+        let _ = writeln!(md, "- **Archétype** : `{:?}`", bp.inferred_archetype);
+        let _ = writeln!(md, "- **Fidélité** : `{:?}`", surface.fidelity);
+        if let Some(target_id) = &surface.replaces_surface_id {
+            if let Some(target) = self.surface(target_id) {
+                let target_route = target
+                    .code_binding
+                    .as_ref()
+                    .map_or(target.title.as_str(), |b| b.route_pattern.as_str());
+                let _ = writeln!(md, "- **Refonte de** : `{target_route}` ({})", target.title);
+            }
+        }
+        let _ = writeln!(
+            md,
+            "- **Budget cognitif** : `{}` ({}/100, P1 {}/{})",
+            bp.cognitive_budget.level,
+            bp.cognitive_budget.score,
+            bp.cognitive_budget.p1_blocks,
+            bp.cognitive_budget.p1_max
+        );
+
+        let active_blocks = surface
+            .wireframe
+            .as_ref()
+            .filter(|w| !w.blocks.is_empty())
+            .map_or(bp.proposed_blocks.as_slice(), |w| w.blocks.as_slice());
+
+        let _ = writeln!(md, "\n## 1. Architecture de la page (P1 / P2 / P3)");
+        for prio in [
+            ReadingPriority::P1,
+            ReadingPriority::P2,
+            ReadingPriority::P3,
+        ] {
+            let group: Vec<&WireframeBlock> = active_blocks
+                .iter()
+                .filter(|b| b.priority == prio)
+                .collect();
+            if group.is_empty() {
+                continue;
+            }
+            let _ = writeln!(md, "\n### {prio:?}");
+            for b in group {
+                let _ = writeln!(md, "- **{}** (`{}`) — {}", b.label, b.block_type, b.intent);
+            }
+        }
+
+        let direct_objects: Vec<&PageObjectRanking> = bp
+            .ranked_objects
+            .iter()
+            .filter(|o| o.is_direct && o.role != PageObjectRole::Technical)
+            .collect();
+        let inherited_count = bp.ranked_objects.iter().filter(|o| !o.is_direct).count();
+
+        let _ = writeln!(md, "\n## 2. Objets métier directs");
+        if direct_objects.is_empty() {
+            let _ = writeln!(md, "_Aucun objet métier direct identifié._");
+        } else {
+            for ranked in direct_objects.iter().take(12) {
+                let table_str = ranked
+                    .table_name
+                    .as_deref()
+                    .map_or(String::new(), |t| format!(" (`{t}`)"));
+                let _ = writeln!(
+                    md,
+                    "- **{}**{table_str} — `{:?}` · {} champs · score {}",
+                    ranked.name, ranked.role, ranked.field_count, ranked.score
+                );
+            }
+        }
+        if inherited_count > 0 {
+            let _ = writeln!(
+                md,
+                "\n> {inherited_count} objet(s) hérité(s) via helpers partagés (hop 2) masqués pour réduire le bruit."
+            );
+        }
+
+        if !self.personas().is_empty() && !direct_objects.is_empty() {
+            let _ = writeln!(md, "\n## 3. Matrice RLS par rôle (objets directs)");
+            let _ = writeln!(md, "| Objet | Rôle | C | R | U | D |");
+            let _ = writeln!(md, "| --- | --- | :-: | :-: | :-: | :-: |");
+            for ranked in direct_objects.iter().take(8) {
+                let Some(obj) = self.object(&ranked.object_id) else {
+                    continue;
+                };
+                if obj.rls_matrix.is_empty() {
+                    continue;
+                }
+                for persona in self.personas().values() {
+                    if let Some(perms) = obj.rls_matrix.get(&persona.id) {
+                        let flag = |v: bool| if v { "✓" } else { "—" };
+                        let _ = writeln!(
+                            md,
+                            "| {} | {} | {} | {} | {} | {} |",
+                            obj.name,
+                            persona.role,
+                            flag(perms.create),
+                            flag(perms.read),
+                            flag(perms.update),
+                            flag(perms.delete)
+                        );
+                    }
+                }
+            }
+        }
+
+        let _ = writeln!(md, "\n## 4. Règles métier (`RM-XXX`)");
+        if linked_rules.is_empty() {
+            let _ = writeln!(md, "_Aucune règle métier directement rattachée._");
+        } else {
+            for rule in &linked_rules {
+                let _ = writeln!(
+                    md,
+                    "- **{}** (`{:?}`) — {} : {}",
+                    rule.code, rule.severity, rule.title, rule.statement
+                );
+            }
+        }
+
+        let missing_states = crate::graph::missing_states_for(surface);
+        let _ = writeln!(md, "\n## 5. États UI à implémenter / vérifier");
+        if missing_states.is_empty() {
+            let _ = writeln!(md, "_Tous les états canoniques sont couverts ou N/A._");
+        } else {
+            for st in &missing_states {
+                let _ = writeln!(md, "- `{st:?}` — manquant");
+            }
+        }
+
+        let _ = writeln!(md, "\n## 6. Navigation métier");
+        let in_line = if bp.incoming_context.is_empty() {
+            "aucune".to_owned()
+        } else {
+            bp.incoming_context
+                .iter()
+                .take(8)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let out_line = if bp.outgoing_targets.is_empty() {
+            "aucune".to_owned()
+        } else {
+            bp.outgoing_targets
+                .iter()
+                .take(8)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let _ = writeln!(md, "- **Entrées** : {in_line}");
+        let _ = writeln!(md, "- **Sorties** : {out_line}");
+
+        if let Some(design) = self.design() {
+            let _ = writeln!(md, "\n## 7. Tokens Design System & Primitives");
+            let colors: Vec<String> = design
+                .tokens
+                .iter()
+                .filter(|t| t.category == DesignTokenCategory::Color)
+                .take(10)
+                .map(|t| format!("`{}`: `{}`", t.name, t.value))
+                .collect();
+            let fonts_radii: Vec<String> = design
+                .tokens
+                .iter()
+                .filter(|t| {
+                    matches!(
+                        t.category,
+                        DesignTokenCategory::Font | DesignTokenCategory::Radius
+                    )
+                })
+                .take(8)
+                .map(|t| format!("`{}`: `{}`", t.name, t.value))
+                .collect();
+            if !colors.is_empty() {
+                let _ = writeln!(md, "- **Couleurs** : {}", colors.join(" · "));
+            }
+            if !fonts_radii.is_empty() {
+                let _ = writeln!(md, "- **Typo & Rayons** : {}", fonts_radii.join(" · "));
+            }
+            if !design.components.is_empty() {
+                let comps: Vec<&str> = design
+                    .components
+                    .iter()
+                    .take(15)
+                    .map(|c| c.name.as_str())
+                    .collect();
+                let _ = writeln!(md, "- **Primitives UI** : {}", comps.join(", "));
+            }
+        }
+
+        let estimated_tokens = crate::packs::estimate_tokens(&md);
+        Ok(PageImplementationContract {
+            surface_id: surface.id.clone(),
+            surface_title: surface.title.clone(),
+            route_pattern: bp.route_pattern,
+            markdown: md,
+            estimated_tokens,
+        })
+    }
+
     fn rank_surface_objects(
         &self,
         surface: &Surface,
@@ -173,10 +397,13 @@ impl ProductGraph {
         linked_rules: &[&BusinessRule],
     ) -> Vec<PageObjectRanking> {
         let mut object_ids: BTreeSet<ObjectId> = surface.object_refs.iter().cloned().collect();
+        let direct_ids: BTreeSet<ObjectId> = surface.direct_object_refs.iter().cloned().collect();
+        let has_direct_distinction = !direct_ids.is_empty();
         let rule_object_ids: BTreeSet<ObjectId> = linked_rules
             .iter()
             .filter_map(|r| r.object_id.clone())
             .collect();
+        object_ids.extend(direct_ids.iter().cloned());
         object_ids.extend(rule_object_ids.iter().cloned());
 
         let route_tokens = extract_significant_tokens(route_pattern.unwrap_or(""), &surface.title);
@@ -190,9 +417,14 @@ impl ProductGraph {
             let Some(object) = self.object(&object_id) else {
                 continue;
             };
+            let is_rule_obj = rule_object_ids.contains(&object_id);
+            let is_direct =
+                !has_direct_distinction || direct_ids.contains(&object_id) || is_rule_obj;
             rankings.push(score_object(
                 object,
-                rule_object_ids.contains(&object_id),
+                is_rule_obj,
+                is_direct,
+                has_direct_distinction,
                 &route_tokens,
                 in_scenario,
             ));
@@ -733,9 +965,12 @@ fn shares_significant_token(object: &DomainObject, route_tokens: &BTreeSet<Strin
         .any(|w| w.len() >= 3 && route_tokens.contains(canonical_token(w)))
 }
 
+#[allow(clippy::fn_params_excessive_bools)]
 fn score_object(
     object: &DomainObject,
     referenced_by_rule: bool,
+    is_direct: bool,
+    has_direct_distinction: bool,
     route_tokens: &BTreeSet<String>,
     in_scenario: bool,
 ) -> PageObjectRanking {
@@ -746,15 +981,25 @@ fn score_object(
         score += 100;
         reasons.push("règle métier liée".to_owned());
     }
-    if shares_significant_token(object, route_tokens) {
+    if has_direct_distinction {
+        if is_direct {
+            score += 55;
+            reasons.push("direct (hop 0/1)".to_owned());
+        } else {
+            score -= 35;
+            reasons.push("hérité via helper partagé (hop 2)".to_owned());
+        }
+    }
+    let route_match = shares_significant_token(object, route_tokens);
+    if route_match {
         score += 80;
         reasons.push("aligné avec la route/titre".to_owned());
     }
-    if in_scenario {
+    if in_scenario && is_direct {
         score += 40;
         reasons.push("parcours utilisateur actif".to_owned());
     }
-    if object.fields.len() >= 5 {
+    if object.fields.len() >= 5 && is_direct {
         score += 20;
         reasons.push(format!("{} champs", object.fields.len()));
     }
@@ -763,7 +1008,9 @@ fn score_object(
         reasons.push("table technique".to_owned());
     }
 
-    let role = if score >= 60 {
+    let role = if !is_direct && !route_match && !referenced_by_rule {
+        PageObjectRole::Technical
+    } else if score >= 60 {
         PageObjectRole::Pivot
     } else if score >= 0 {
         PageObjectRole::Satellite
@@ -784,6 +1031,7 @@ fn score_object(
         role,
         field_count: object.fields.len(),
         rls_enabled: object.rls_enabled,
+        is_direct,
         score,
         reason,
     }

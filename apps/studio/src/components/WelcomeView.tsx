@@ -88,6 +88,7 @@ export function WelcomeView() {
         status: "ghost",
         external_entry: false,
         object_refs: [],
+        direct_object_refs: [],
         states: {
           normal: "draft",
           empty: answers.edge.trim() ? "draft" : "missing",

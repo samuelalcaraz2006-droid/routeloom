@@ -5,14 +5,17 @@ import type {
   CompiledBundle,
   DaemonEvent,
   Decision,
+  DesignContract,
   DiagnosticReport,
   DomainObject,
   EntityStatusSummary,
   FocusedContextPack,
   MacroIndexPack,
   PageIaBlueprint,
+  PageImplementationContract,
   Persona,
   Proposal,
+  RedesignParityReport,
   Scenario,
   Surface,
   TrackerLink,
@@ -55,6 +58,7 @@ export interface GraphResponse {
   scenarios: Scenario[];
   rules?: BusinessRule[];
   objects?: DomainObject[];
+  design?: DesignContract | null;
   tracker_links?: TrackerLink[];
   statuses: EntityStatusSummary[];
   missing_refs: string[];
@@ -273,6 +277,22 @@ export const api = {
     requestJson<PageIaBlueprint>(`/api/surfaces/${encodeURIComponent(surfaceId)}/page-ia`),
   fetchPageIaPack: (surfaceId: string) =>
     requestJson<Record<string, unknown>>(`/api/packs/page-ia/${encodeURIComponent(surfaceId)}`),
+  fetchPageContract: (surfaceId: string) =>
+    requestJson<PageImplementationContract>(
+      `/api/surfaces/${encodeURIComponent(surfaceId)}/page-contract`,
+    ),
+  fetchDesign: () => requestJson<DesignContract | null>("/api/design"),
+  saveDesign: (design: DesignContract) =>
+    requestJson<DesignContract>("/api/design", {
+      method: "PUT",
+      body: JSON.stringify(design),
+    }),
+  fetchParity: () => requestJson<RedesignParityReport[]>("/api/parity"),
+  applyFlowLayout: (zone?: string) =>
+    requestJson<CanvasLayout>("/api/layout/flow", {
+      method: "POST",
+      body: JSON.stringify(zone ? { zone } : {}),
+    }),
   exportLinearDryRun: () =>
     requestJson<LinearExportResponse>("/api/export/linear", {
       method: "POST",

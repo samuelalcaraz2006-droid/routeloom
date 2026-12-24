@@ -28,6 +28,10 @@
           "scan_api_routes": true,
           "scan_emails": true
         },
+        "design": {
+          "enabled": true,
+          "extra_css_paths": []
+        },
         "nextjs": {
           "app_roots": [
             "app",
@@ -128,6 +132,23 @@
         }
       }
     },
+    "DesignScannerConfig": {
+      "description": "Static Design System & CSS token scanner configuration.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "extra_css_paths": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "McpDefaultMode": {
       "description": "Default MCP access mode.",
       "type": "string",
@@ -225,6 +246,17 @@
           "allOf": [
             {
               "$ref": "#/definitions/BackendScannerConfig"
+            }
+          ]
+        },
+        "design": {
+          "default": {
+            "enabled": true,
+            "extra_css_paths": []
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/DesignScannerConfig"
             }
           ]
         },

@@ -160,6 +160,8 @@ impl ScannerPort for NextjsScanner {
                 .or_insert(email_surface);
         }
 
+        refine_subzones(&mut surfaces_by_route);
+
         warnings.sort();
         warnings.dedup();
 
@@ -464,7 +466,9 @@ fn analyze_page(
     let mut error_boundary_hint = signals.has_error_boundary_hint;
     let mut data_or_form_hint = signals.has_data_or_form_hint;
     let mut table_refs = signals.table_refs;
+    let mut direct_table_refs = table_refs.clone();
     let mut api_calls = signals.api_calls;
+    let mut direct_api_calls = api_calls.clone();
 
     let mut raw_edges: Vec<RawEdge> = signals
         .links
@@ -522,7 +526,9 @@ fn analyze_page(
         error_boundary_hint |= cached.signals.has_error_boundary_hint;
         data_or_form_hint |= cached.signals.has_data_or_form_hint;
         table_refs.extend(cached.signals.table_refs.iter().cloned());
+        direct_table_refs.extend(cached.signals.table_refs.iter().cloned());
         api_calls.extend(cached.signals.api_calls.iter().cloned());
+        direct_api_calls.extend(cached.signals.api_calls.iter().cloned());
 
         if let Some(source_file) = &cached.rel_path {
             for link in &cached.signals.links {
@@ -557,7 +563,9 @@ fn analyze_page(
             continue;
         };
         table_refs.extend(cached.signals.table_refs.iter().cloned());
+        direct_table_refs.extend(cached.signals.table_refs.iter().cloned());
         api_calls.extend(cached.signals.api_calls.iter().cloned());
+        direct_api_calls.extend(cached.signals.api_calls.iter().cloned());
         if cached.signals.is_use_server {
             auth_hint |= cached.signals.has_auth_guard_hint;
         }
@@ -584,6 +592,13 @@ fn analyze_page(
         for endpoint in ctx.api_endpoints {
             if api_path_matches(api_call, &endpoint.path) {
                 table_refs.extend(endpoint.tables.iter().cloned());
+            }
+        }
+    }
+    for api_call in &direct_api_calls {
+        for endpoint in ctx.api_endpoints {
+            if api_path_matches(api_call, &endpoint.path) {
+                direct_table_refs.extend(endpoint.tables.iter().cloned());
             }
         }
     }
@@ -650,6 +665,7 @@ fn analyze_page(
         zone,
         external_entry,
         object_hints: table_refs.into_iter().collect(),
+        direct_object_hints: direct_table_refs.into_iter().collect(),
         route_pattern: route_pattern.to_owned(),
         entry_file,
         fingerprint,
@@ -831,4 +847,178 @@ fn api_path_matches(raw_call: &str, endpoint_path: &str) -> bool {
 
 pub(crate) fn to_posix_string(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
+}
+
+/// Agnostic post-scan pass that splits large zones whenever a second-level static route prefix
+/// forms a distinct sub-application (at least 4 pages, at least 3 distinct static child segments,
+/// and at least 4 sibling pages remaining in the base zone).
+///
+/// Ordinary CRUD resources (e.g. `/workspace/items`, `/workspace/items/[id]`, `/workspace/items/new`)
+/// stay inside their base zone because they have fewer than 3 static children or fewer than 4 pages.
+pub(crate) fn refine_subzones(surfaces: &mut BTreeMap<String, DiscoveredSurface>) {
+    let mut routes_by_zone: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (route, surface) in surfaces.iter() {
+        if surface.kind != SurfaceKind::Page {
+            continue;
+        }
+        let Some(zone) = &surface.zone else {
+            continue;
+        };
+        if !zone.is_empty() && !zone.contains('/') {
+            routes_by_zone
+                .entry(zone.clone())
+                .or_default()
+                .push(route.clone());
+        }
+    }
+
+    let mut updates: Vec<(String, String)> = Vec::new();
+    for (zone, routes) in routes_by_zone {
+        if routes.len() < 8 {
+            continue;
+        }
+        let tokenized: Vec<(&String, Vec<&str>)> = routes
+            .iter()
+            .map(|r| (r, r.split('/').filter(|s| !s.is_empty()).collect()))
+            .collect();
+
+        // Compute the longest shared static prefix across all pages in the zone.
+        let mut common_len = tokenized.first().map_or(0, |(_, segs)| segs.len());
+        if let Some((_, first)) = tokenized.first() {
+            for (_, segs) in &tokenized[1..] {
+                let mut k = 0;
+                while k < common_len
+                    && k < segs.len()
+                    && first[k] == segs[k]
+                    && !is_dynamic_segment(first[k])
+                {
+                    k += 1;
+                }
+                common_len = k;
+            }
+        }
+
+        let mut candidate_pages: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut candidate_children: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (route, segs) in &tokenized {
+            if segs.len() <= common_len {
+                continue;
+            }
+            let seg = segs[common_len];
+            if is_dynamic_segment(seg) {
+                continue;
+            }
+            candidate_pages
+                .entry(seg.to_owned())
+                .or_default()
+                .push((*route).clone());
+            if let Some(child) = segs.get(common_len + 1) {
+                if !is_dynamic_segment(child) {
+                    candidate_children
+                        .entry(seg.to_owned())
+                        .or_default()
+                        .insert((*child).to_owned());
+                }
+            }
+        }
+
+        let mut chosen_prefixes: BTreeSet<String> = BTreeSet::new();
+        let mut moved_total = 0_usize;
+        let mut ranked_candidates: Vec<(String, usize, usize)> = candidate_pages
+            .iter()
+            .map(|(seg, pages)| {
+                let children = candidate_children.get(seg).map_or(0, BTreeSet::len);
+                (seg.clone(), pages.len(), children)
+            })
+            .filter(|(_, page_count, child_count)| *page_count >= 4 && *child_count >= 3)
+            .collect();
+        ranked_candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+        for (seg, page_count, _) in ranked_candidates {
+            if routes.len().saturating_sub(moved_total + page_count) >= 4 {
+                chosen_prefixes.insert(seg);
+                moved_total += page_count;
+            }
+        }
+
+        for seg in chosen_prefixes {
+            if let Some(pages) = candidate_pages.get(&seg) {
+                let new_zone = format!("{zone}/{seg}");
+                for route in pages {
+                    updates.push((route.clone(), new_zone.clone()));
+                }
+            }
+        }
+    }
+
+    for (route, new_zone) in updates {
+        if let Some(surface) = surfaces.get_mut(&route) {
+            surface.zone = Some(new_zone);
+        }
+    }
+}
+
+fn is_dynamic_segment(seg: &str) -> bool {
+    seg.starts_with('[') && seg.ends_with(']')
+}
+
+#[cfg(test)]
+mod subzone_tests {
+    use super::*;
+    use routeloom_model::SurfaceStates;
+
+    fn dummy_surface(route: &str, zone: &str) -> DiscoveredSurface {
+        DiscoveredSurface {
+            title: route.to_owned(),
+            kind: SurfaceKind::Page,
+            channel: None,
+            zone: Some(zone.to_owned()),
+            external_entry: false,
+            object_hints: Vec::new(),
+            direct_object_hints: Vec::new(),
+            route_pattern: route.to_owned(),
+            entry_file: "app/page.tsx".parse().unwrap(),
+            fingerprint: "00000000".to_owned(),
+            origin: BindingOrigin::ScannerNextjs,
+            confidence: BindingConfidence::Exact,
+            states: SurfaceStates::default(),
+            has_not_found: false,
+            overlays: Vec::new(),
+            edges: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn splits_large_subapp_and_preserves_crud_resources() {
+        let mut map = BTreeMap::new();
+        for route in [
+            "/workspace/home",
+            "/workspace/billing",
+            "/workspace/items",
+            "/workspace/items/[id]",
+            "/workspace/items/new",
+            "/workspace/items/export",
+            "/workspace/next/overview",
+            "/workspace/next/invoices",
+            "/workspace/next/clients",
+            "/workspace/next/reports",
+        ] {
+            map.insert(route.to_owned(), dummy_surface(route, "app"));
+        }
+
+        refine_subzones(&mut map);
+
+        assert_eq!(
+            map["/workspace/next/overview"].zone.as_deref(),
+            Some("app/next")
+        );
+        assert_eq!(
+            map["/workspace/next/reports"].zone.as_deref(),
+            Some("app/next")
+        );
+        // CRUD resource with only 2 static children (`new`, `export`) remains in `app`.
+        assert_eq!(map["/workspace/items"].zone.as_deref(), Some("app"));
+        assert_eq!(map["/workspace/items/[id]"].zone.as_deref(), Some("app"));
+        assert_eq!(map["/workspace/home"].zone.as_deref(), Some("app"));
+    }
 }

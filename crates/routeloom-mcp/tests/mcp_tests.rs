@@ -33,7 +33,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     );
     assert_eq!(
         list_ro["result"]["tools"].as_array().expect("tools").len(),
-        7
+        8
     );
 
     let blocked = parse_resp(
@@ -70,7 +70,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
             .as_array()
             .expect("tools")
             .len(),
-        8
+        9
     );
 
     let unknown = parse_resp(
@@ -397,6 +397,8 @@ fn seed_orders_surface(store: &RepoStore) -> routeloom_model::Surface {
         zone: None,
         external_entry: true,
         object_refs: Vec::new(),
+        direct_object_refs: Vec::new(),
+        replaces_surface_id: None,
         code_binding: None,
         states: SurfaceStates::default(),
         edges: Vec::new(),

@@ -99,6 +99,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/surfaces/{id}", put(routes::update_surface))
         .route("/surfaces/{id}/page-ia", get(routes::get_surface_page_ia))
         .route(
+            "/surfaces/{id}/page-contract",
+            get(routes::get_surface_page_contract),
+        )
+        .route("/design", get(routes::get_design).put(routes::put_design))
+        .route("/parity", get(routes::get_parity))
+        .route("/layout/flow", post(routes::post_flow_layout))
+        .route(
             "/surfaces/{id}/reconcile",
             post(routes::post_reconcile_surface),
         )

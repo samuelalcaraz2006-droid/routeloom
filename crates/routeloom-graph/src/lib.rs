@@ -3,9 +3,11 @@
 
 pub mod compiler;
 pub mod error;
+pub mod flow_layout;
 pub mod graph;
 pub mod packs;
 pub mod page_ia;
+pub mod parity;
 
 pub use compiler::CompileOptions;
 pub use error::GraphError;

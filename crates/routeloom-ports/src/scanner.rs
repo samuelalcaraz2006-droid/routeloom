@@ -77,6 +77,8 @@ pub struct DiscoveredSurface {
     pub external_entry: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub object_hints: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub direct_object_hints: Vec<String>,
     pub route_pattern: String,
     pub entry_file: RelativePath,
     pub fingerprint: String,

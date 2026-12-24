@@ -204,7 +204,7 @@ fn cli_mcp_stdio_and_proposal_stage_work_end_to_end() {
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "routeloom-mcp");
     assert_eq!(
         lines[1]["result"]["tools"].as_array().expect("tools").len(),
-        7
+        8
     );
 
     // Emit a proposal in Propose mode, then stage it via `routeloom proposal stage --all`.
@@ -250,6 +250,8 @@ fn seed_security_cli_fixture(root: &Path) {
         zone: None,
         external_entry: false,
         object_refs: Vec::new(),
+        direct_object_refs: Vec::new(),
+        replaces_surface_id: None,
         code_binding: None,
         states: SurfaceStates::default(),
         edges: Vec::new(),

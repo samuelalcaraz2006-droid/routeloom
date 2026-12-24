@@ -3,9 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use routeloom_model::{
-    BusinessRule, CanvasLayout, Decision, DecisionId, DomainObject, Manifest, ObjectId, Persona,
-    PersonaId, Proposal, ProposalId, ProposalState, RuleId, Scenario, ScenarioId, Surface,
-    SurfaceId, TrackerLinksFile, SCHEMA_VERSION,
+    BusinessRule, CanvasLayout, Decision, DecisionId, DesignContract, DomainObject, Manifest,
+    ObjectId, Persona, PersonaId, Proposal, ProposalId, ProposalState, RuleId, Scenario,
+    ScenarioId, Surface, SurfaceId, TrackerLinksFile, SCHEMA_VERSION,
 };
 use serde::de::DeserializeOwned;
 use walkdir::WalkDir;
@@ -19,6 +19,7 @@ use crate::snapshot::{CorruptFileError, LoadedProposal, ProposalOrigin, RepoSnap
 const ROUTELOOM_DIR: &str = ".routeloom";
 const MANIFEST_REL: &str = "manifest.toml";
 const LAYOUT_REL: &str = "canvas/layout.toml";
+const DESIGN_REL: &str = "design/tokens.toml";
 const TRACKER_LINKS_REL: &str = "tracker/links.toml";
 const LOCK_REL: &str = "local/repo.lock";
 const GITIGNORE_CONTENT: &str = "local/\n";
@@ -83,6 +84,7 @@ impl RepoStore {
             "scenarios",
             "rules",
             "objects",
+            "design",
             "tracker",
             "canvas",
             "staged-proposals",
@@ -137,6 +139,7 @@ impl RepoStore {
         let scenarios = self.load_scenarios(&mut parse_errors);
         let rules = self.load_rules(&mut parse_errors);
         let objects = self.load_objects(&mut parse_errors);
+        let design = self.load_design(&mut parse_errors);
         let tracker_links = self.load_tracker_links(&mut parse_errors);
         let layout = self.load_layout(&mut parse_errors);
         let proposals = self.load_proposals(&mut parse_errors);
@@ -149,6 +152,7 @@ impl RepoStore {
             scenarios,
             rules,
             objects,
+            design,
             tracker_links,
             layout,
             proposals,
@@ -245,6 +249,18 @@ impl RepoStore {
         let _lock = self.lock()?;
         let path = ensure_within_root(&self.routeloom_dir, Path::new(&rel))?;
         let content = to_canonical_toml(object, &rel)?;
+        write_atomic(&path, &content)?;
+        Ok(path)
+    }
+
+    /// Normalizes, refreshes `rev_hash`, and atomically writes `.routeloom/design/tokens.toml`.
+    pub fn save_design(&self, design: &mut DesignContract) -> Result<PathBuf, StoreError> {
+        design.normalize();
+        design.refresh_rev_hash()?;
+
+        let _lock = self.lock()?;
+        let path = ensure_within_root(&self.routeloom_dir, Path::new(DESIGN_REL))?;
+        let content = to_canonical_toml(design, DESIGN_REL)?;
         write_atomic(&path, &content)?;
         Ok(path)
     }
@@ -556,6 +572,30 @@ impl RepoStore {
             }
         }
         map
+    }
+
+    fn load_design(&self, parse_errors: &mut Vec<CorruptFileError>) -> Option<DesignContract> {
+        let design_path = self.routeloom_dir.join(DESIGN_REL);
+        if !design_path.exists() {
+            return None;
+        }
+        let safe = match ensure_within_root(&self.routeloom_dir, Path::new(DESIGN_REL)) {
+            Ok(p) => p,
+            Err(err) => {
+                parse_errors.push(to_corrupt_error(err, DESIGN_REL));
+                return None;
+            }
+        };
+        match read_toml_strict::<DesignContract>(&safe, DESIGN_REL) {
+            Ok(mut design) => {
+                design.normalize();
+                Some(design)
+            }
+            Err(err) => {
+                parse_errors.push(to_corrupt_error(err, DESIGN_REL));
+                None
+            }
+        }
     }
 
     fn load_tracker_links(&self, parse_errors: &mut Vec<CorruptFileError>) -> TrackerLinksFile {

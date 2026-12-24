@@ -27,6 +27,12 @@ pub struct ReadPageIaPackParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ReadPageContractParams {
+    pub surface_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ReadContextPackParams {
     pub target_id: String,
     #[serde(default)]
@@ -136,6 +142,11 @@ pub fn tool_definitions(mode: McpMode) -> Value {
             "name": "read_page_ia_pack",
             "description": "Returns a compact intra-page information architecture pack for a Surface (archetype, cognitive budget, ranked objects, grill questions, persona divergences; <= 2 500 tokens target).",
             "inputSchema": schema_for!(ReadPageIaPackParams),
+        }),
+        json!({
+            "name": "read_page_contract",
+            "description": "Returns a self-contained Markdown implementation brief ready for a coding agent (route, P1/P2/P3 layout, direct domain objects, RLS matrix, business rules, missing states, and Design System tokens).",
+            "inputSchema": schema_for!(ReadPageContractParams),
         }),
         json!({
             "name": "read_context_pack",

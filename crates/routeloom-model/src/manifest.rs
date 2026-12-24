@@ -64,6 +64,26 @@ pub struct ScannersConfig {
     pub sql: SqlScannerConfig,
     #[serde(default)]
     pub backend: BackendScannerConfig,
+    #[serde(default)]
+    pub design: DesignScannerConfig,
+}
+
+/// Static Design System & CSS token scanner configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct DesignScannerConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub extra_css_paths: Vec<String>,
+}
+
+impl Default for DesignScannerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            extra_css_paths: Vec::new(),
+        }
+    }
 }
 
 /// Static SQL / migrations scanner configuration (Postgres / Supabase).

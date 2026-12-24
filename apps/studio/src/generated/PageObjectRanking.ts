@@ -5,4 +5,4 @@ import type { PageObjectRole } from "./PageObjectRole";
 /**
  * Ranked domain object linked to a Surface for intra-page information architecture.
  */
-export type PageObjectRanking = { object_id: ObjectId, name: string, table_name?: string, role: PageObjectRole, field_count: number, rls_enabled?: boolean, score: number, reason: string, };
+export type PageObjectRanking = { object_id: ObjectId, name: string, table_name?: string, role: PageObjectRole, field_count: number, rls_enabled?: boolean, is_direct: boolean, score: number, reason: string, };

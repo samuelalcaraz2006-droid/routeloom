@@ -264,6 +264,16 @@ pub fn run_pack_page_ia(root: &Path, surface_id: &str) -> Result<Value, CliError
     Ok(graph.build_page_ia_pack(&parsed_id)?)
 }
 
+pub fn run_pack_page_contract(
+    root: &Path,
+    surface_id: &str,
+) -> Result<routeloom_model::PageImplementationContract, CliError> {
+    let parsed_id: SurfaceId = surface_id.parse()?;
+    let store = RepoStore::new(root);
+    let graph = ProductGraph::from_snapshot(store.load_snapshot()?);
+    Ok(graph.compile_page_contract(&parsed_id)?)
+}
+
 /// Output format selected for `routeloom compile`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompileFormat {

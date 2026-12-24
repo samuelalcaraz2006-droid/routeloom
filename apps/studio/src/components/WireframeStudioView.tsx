@@ -265,6 +265,7 @@ export function WireframeStudioView() {
   const updateSurface = useStudioStore((s) => s.updateSurface);
   const fetchPageIa = useStudioStore((s) => s.fetchPageIa);
   const fetchPageIaPack = useStudioStore((s) => s.fetchPageIaPack);
+  const copyPageContract = useStudioStore((s) => s.copyPageContract);
   const setToast = useStudioStore((s) => s.setToast);
 
   const surface = useMemo(
@@ -294,6 +295,9 @@ export function WireframeStudioView() {
   const [lensPersonaId, setLensPersonaId] = useState<string>("");
   const [packCopied, setPackCopied] = useState(false);
   const [copyingPack, setCopyingPack] = useState(false);
+  const [contractCopied, setContractCopied] = useState(false);
+  const [copyingContract, setCopyingContract] = useState(false);
+  const [directOnlyObjects, setDirectOnlyObjects] = useState(true);
   const [iaPanelOpen, setIaPanelOpen] = useState(false);
   const [showAllRankedObjects, setShowAllRankedObjects] = useState(false);
 
@@ -405,6 +409,17 @@ export function WireframeStudioView() {
       setDraftArchetype(blueprint.inferred_archetype);
     }
     setDirty(true);
+  }
+
+  async function handleCopyPageContract() {
+    setCopyingContract(true);
+    try {
+      await copyPageContract(activeSurface.id);
+      setContractCopied(true);
+      window.setTimeout(() => setContractCopied(false), 2000);
+    } finally {
+      setCopyingContract(false);
+    }
   }
 
   async function handleCopyPageIaPack() {
@@ -796,6 +811,20 @@ export function WireframeStudioView() {
                           )}
                           <span>{packCopied ? "Copié !" : "Copier Pack Page IA"}</span>
                         </Button>
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          disabled={copyingContract}
+                          onClick={() => void handleCopyPageContract()}
+                          title="Copier un prompt Markdown complet (architecture, RLS, règles, tokens) prêt pour un agent codeur"
+                        >
+                          {contractCopied ? (
+                            <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          <span>{contractCopied ? "Copié !" : "Copier Contrat de Page"}</span>
+                        </Button>
                       </>
                     )}
                   </div>
@@ -1110,71 +1139,102 @@ export function WireframeStudioView() {
 
                     {/* Ranked Objects */}
                     <div className="space-y-2">
-                      <h2 className="font-display text-xs font-semibold">
-                        Objets classés ({blueprint.ranked_objects.length})
-                      </h2>
-                      {blueprint.ranked_objects.length === 0 ? (
-                        <p className="text-[11px]" style={{ color: "var(--text-med)" }}>
-                          Aucun objet métier lié à cette Surface.
-                        </p>
-                      ) : (
-                        <>
-                          <ul className="space-y-1.5">
-                            {(showAllRankedObjects
-                              ? blueprint.ranked_objects
-                              : blueprint.ranked_objects.slice(0, RANKED_OBJECTS_LIMIT)
-                            ).map((item) => {
-                              const roleMeta = OBJECT_ROLE_META[item.role];
-                              return (
-                                <li
-                                  key={item.object_id}
-                                  className="flex flex-wrap items-start justify-between gap-2 rounded-[8px] border px-2.5 py-2"
-                                  style={{
-                                    backgroundColor: "var(--surface-s1)",
-                                    borderColor: "var(--outline-low)",
-                                  }}
+                      {(() => {
+                        const directCount = blueprint.ranked_objects.filter((o) => o.is_direct).length;
+                        const hasInherited = directCount < blueprint.ranked_objects.length;
+                        const visibleList =
+                          directOnlyObjects && hasInherited && directCount > 0
+                            ? blueprint.ranked_objects.filter((o) => o.is_direct)
+                            : blueprint.ranked_objects;
+                        return (
+                          <>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <h2 className="font-display text-xs font-semibold">
+                                Objets classés ({visibleList.length}
+                                {hasInherited ? ` / ${blueprint.ranked_objects.length}` : ""})
+                              </h2>
+                              {hasInherited && (
+                                <Button
+                                  variant={directOnlyObjects ? "secondary" : "ghost"}
+                                  size="xs"
+                                  aria-pressed={directOnlyObjects}
+                                  onClick={() => setDirectOnlyObjects((v) => !v)}
                                 >
-                                  <div className="min-w-0 space-y-0.5">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      <Chip tone={roleMeta.tone} className="px-1.5 py-0 text-[10px]">
-                                        {roleMeta.label}
-                                      </Chip>
-                                      <span className="font-semibold" style={{ color: "var(--text-high)" }}>
-                                        {item.name}
-                                      </span>
-                                      {item.table_name && (
-                                        <code
-                                          className="font-mono-code text-[10px]"
-                                          style={{ color: "var(--text-low)" }}
-                                        >
-                                          {item.table_name}
-                                        </code>
-                                      )}
-                                    </div>
-                                    <p className="text-[11px]" style={{ color: "var(--text-med)" }}>
-                                      {item.reason}
-                                    </p>
-                                  </div>
-                                  <Chip tone="neutral" mono className="tabular-nums px-1.5 py-0 text-[10px]">
-                                    score {item.score}
-                                  </Chip>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                          {blueprint.ranked_objects.length > RANKED_OBJECTS_LIMIT && (
-                            <Button
-                              variant="secondary"
-                              size="xs"
-                              onClick={() => setShowAllRankedObjects((prev) => !prev)}
-                            >
-                              {showAllRankedObjects
-                                ? `Réduire (${RANKED_OBJECTS_LIMIT})`
-                                : `Afficher tout (${blueprint.ranked_objects.length})`}
-                            </Button>
-                          )}
-                        </>
-                      )}
+                                  {directOnlyObjects ? "Directs uniquement" : "Afficher hop 2"}
+                                </Button>
+                              )}
+                            </div>
+                            {visibleList.length === 0 ? (
+                              <p className="text-[11px]" style={{ color: "var(--text-med)" }}>
+                                Aucun objet métier lié à cette Surface.
+                              </p>
+                            ) : (
+                              <>
+                                <ul className="space-y-1.5">
+                                  {(showAllRankedObjects
+                                    ? visibleList
+                                    : visibleList.slice(0, RANKED_OBJECTS_LIMIT)
+                                  ).map((item) => {
+                                    const roleMeta = OBJECT_ROLE_META[item.role];
+                                    return (
+                                      <li
+                                        key={item.object_id}
+                                        className="flex flex-wrap items-start justify-between gap-2 rounded-[8px] border px-2.5 py-2"
+                                        style={{
+                                          backgroundColor: "var(--surface-s1)",
+                                          borderColor: "var(--outline-low)",
+                                        }}
+                                      >
+                                        <div className="min-w-0 space-y-0.5">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <Chip tone={roleMeta.tone} className="px-1.5 py-0 text-[10px]">
+                                              {roleMeta.label}
+                                            </Chip>
+                                            <Chip
+                                              tone={item.is_direct ? "success" : "neutral"}
+                                              className="px-1.5 py-0 text-[10px]"
+                                            >
+                                              {item.is_direct ? "Direct" : "Hérité"}
+                                            </Chip>
+                                            <span className="font-semibold" style={{ color: "var(--text-high)" }}>
+                                              {item.name}
+                                            </span>
+                                            {item.table_name && (
+                                              <code
+                                                className="font-mono-code text-[10px]"
+                                                style={{ color: "var(--text-low)" }}
+                                              >
+                                                {item.table_name}
+                                              </code>
+                                            )}
+                                          </div>
+                                          <p className="text-[11px]" style={{ color: "var(--text-med)" }}>
+                                            {item.reason}
+                                          </p>
+                                        </div>
+                                        <Chip tone="neutral" mono className="tabular-nums px-1.5 py-0 text-[10px]">
+                                          score {item.score}
+                                        </Chip>
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                                {visibleList.length > RANKED_OBJECTS_LIMIT && (
+                                  <Button
+                                    variant="secondary"
+                                    size="xs"
+                                    onClick={() => setShowAllRankedObjects((prev) => !prev)}
+                                  >
+                                    {showAllRankedObjects
+                                      ? `Réduire (${RANKED_OBJECTS_LIMIT})`
+                                      : `Afficher tout (${visibleList.length})`}
+                                  </Button>
+                                )}
+                              </>
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
 
                     {/* Grill-me questions */}

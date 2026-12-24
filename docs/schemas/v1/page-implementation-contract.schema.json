@@ -1,0 +1,40 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PageImplementationContract",
+  "description": "Self-contained Markdown implementation brief ready to paste into a coding agent.",
+  "type": "object",
+  "required": [
+    "estimated_tokens",
+    "markdown",
+    "surface_id",
+    "surface_title"
+  ],
+  "properties": {
+    "estimated_tokens": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "markdown": {
+      "type": "string"
+    },
+    "route_pattern": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "surface_id": {
+      "$ref": "#/definitions/SurfaceId"
+    },
+    "surface_title": {
+      "type": "string"
+    }
+  },
+  "definitions": {
+    "SurfaceId": {
+      "description": "Immutable identifier for a Surface (`surf_<ulid>`).",
+      "type": "string"
+    }
+  }
+}

@@ -12,11 +12,12 @@ use rand::RngCore;
 use routeloom_graph::{CompileOptions, DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET};
 use routeloom_model::{
     BusinessRule, CanvasLayout, CompiledBundle, DaemonEvent, Decision, DecisionId, DecisionStatus,
-    DomainObject, EntityId, ErrorCost, Fidelity, ObjectId, PageIaBlueprint, Persona, PersonaId,
-    Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState,
-    ProposalTargetRef, RevHash, RuleId, Scenario, ScenarioId, Surface, SurfaceId, SurfaceKind,
-    SurfaceStatus, TechComfort, TrackerLink, TrackerProvider, TrackerTicketStatus, UsageFrequency,
-    WireframeSpec, SCHEMA_VERSION,
+    DesignContract, DomainObject, EntityId, ErrorCost, Fidelity, ObjectId, PageIaBlueprint,
+    PageImplementationContract, Persona, PersonaId, Proposal, ProposalId, ProposalKind,
+    ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef, RedesignParityReport, RevHash,
+    RuleId, Scenario, ScenarioId, Surface, SurfaceId, SurfaceKind, SurfaceStatus, TechComfort,
+    TrackerLink, TrackerProvider, TrackerTicketStatus, UsageFrequency, WireframeSpec,
+    SCHEMA_VERSION,
 };
 use routeloom_ports::{DefaultTrackerExporter, TrackerPort};
 use routeloom_store::ProposalOrigin;
@@ -161,6 +162,7 @@ pub async fn get_graph(State(state): State<Arc<AppState>>) -> Result<Json<Value>
         "scenarios": scenarios,
         "rules": rules,
         "objects": objects,
+        "design": guard.design(),
         "tracker_links": &guard.tracker_links().links,
         "statuses": statuses,
         "missing_refs": missing_refs,
@@ -883,6 +885,61 @@ pub async fn put_layout(
     Ok(Json(layout))
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct FlowLayoutRequest {
+    #[serde(default)]
+    pub zone: Option<String>,
+}
+
+pub async fn post_flow_layout(
+    State(state): State<Arc<AppState>>,
+    body: Option<Json<FlowLayoutRequest>>,
+) -> Result<Json<CanvasLayout>, ServerError> {
+    let zone = body.and_then(|Json(req)| req.zone);
+    let layout = {
+        let guard = read_graph(&state)?;
+        guard.compute_flow_layout(zone.as_deref())
+    };
+    state.store.save_layout(&layout)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::LayoutUpdated { seq });
+    Ok(Json(layout))
+}
+
+pub async fn get_design(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Option<DesignContract>>, ServerError> {
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.design().cloned()))
+}
+
+pub async fn put_design(
+    State(state): State<Arc<AppState>>,
+    Json(mut design): Json<DesignContract>,
+) -> Result<Json<DesignContract>, ServerError> {
+    design.updated_at = Utc::now();
+    state.store.save_design(&mut design)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(design))
+}
+
+pub async fn get_parity(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<RedesignParityReport>>, ServerError> {
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.compute_redesign_parity()))
+}
+
+pub async fn get_surface_page_contract(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+) -> Result<Json<PageImplementationContract>, ServerError> {
+    let surface_id: SurfaceId = id_raw.parse()?;
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.compile_page_contract(&surface_id)?))
+}
+
 pub async fn list_proposals(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<Vec<ProposalEntry>>, ServerError> {
@@ -1370,6 +1427,8 @@ fn apply_create_surface_patch(
         zone: None,
         external_entry: false,
         object_refs: Vec::new(),
+        direct_object_refs: Vec::new(),
+        replaces_surface_id: None,
         code_binding: None,
         states: routeloom_model::SurfaceStates::default(),
         edges: Vec::new(),

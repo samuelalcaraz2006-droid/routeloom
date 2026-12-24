@@ -24,6 +24,7 @@ export interface SurfaceNodeData extends Record<string, unknown> {
   isStale: boolean;
   isImpacted: boolean;
   isExpanded: boolean;
+  parityScore?: number | null;
   personaAccess?: PersonaAccessLevel | null;
   walkthroughState?: "active" | "visited" | "dimmed" | null;
   walkthroughStepLabel?: string | null;
@@ -90,6 +91,7 @@ export function SurfaceNode({ data, selected }: NodeProps) {
     isStale,
     isImpacted,
     isExpanded,
+    parityScore,
     personaAccess,
     walkthroughState,
     walkthroughStepLabel,
@@ -198,11 +200,21 @@ export function SurfaceNode({ data, selected }: NodeProps) {
 
           {(surface.zone?.trim() ||
             surface.external_entry ||
+            typeof parityScore === "number" ||
             (surface.kind === "off_app" && surface.channel === "email")) && (
             <div className="flex flex-wrap items-center gap-1">
               {surface.zone?.trim() && (
                 <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
                   {surface.zone.trim()}
+                </Chip>
+              )}
+              {typeof parityScore === "number" && (
+                <Chip
+                  tone={parityScore >= 80 ? "success" : parityScore >= 50 ? "warning" : "danger"}
+                  mono
+                  className="tabular-nums px-1.5 py-0 text-[10px]"
+                >
+                  V2 · {parityScore}%
                 </Chip>
               )}
               {surface.external_entry && (

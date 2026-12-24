@@ -7,11 +7,11 @@ use petgraph::visit::EdgeRef;
 use petgraph::Direction;
 use routeloom_model::{
     BlastRadiusReport, BusinessRule, CanvasLayout, Decision, DecisionId, DecisionStatus,
-    DiagnosticCode, DiagnosticItem, DiagnosticReport, DiagnosticSeverity, DomainObject, EdgeKind,
-    EntityId, EntityStatusSummary, ImpactedNode, ObjectId, Persona, PersonaAccessLevel, PersonaId,
-    ProposalId, ReadingPriority, RevHash, RuleId, RuleSeverity, Scenario, ScenarioId, StaleDetail,
-    StaleReason, StaleStatus, StateCoverage, Surface, SurfaceId, SurfaceKind, SurfaceStateKey,
-    SurfaceStatus, TrackerLinksFile, TrackerTicketStatus,
+    DesignContract, DiagnosticCode, DiagnosticItem, DiagnosticReport, DiagnosticSeverity,
+    DomainObject, EdgeKind, EntityId, EntityStatusSummary, ImpactedNode, ObjectId, Persona,
+    PersonaAccessLevel, PersonaId, ProposalId, ReadingPriority, RevHash, RuleId, RuleSeverity,
+    Scenario, ScenarioId, StaleDetail, StaleReason, StaleStatus, StateCoverage, Surface, SurfaceId,
+    SurfaceKind, SurfaceStateKey, SurfaceStatus, TrackerLinksFile, TrackerTicketStatus,
 };
 use routeloom_store::{CorruptFileError, LoadedProposal, RepoSnapshot};
 
@@ -321,6 +321,12 @@ impl ProductGraph {
     #[must_use]
     pub const fn objects(&self) -> &BTreeMap<ObjectId, DomainObject> {
         &self.snapshot.objects
+    }
+
+    /// Returns the extracted Design System contract, if present.
+    #[must_use]
+    pub const fn design(&self) -> Option<&DesignContract> {
+        self.snapshot.design.as_ref()
     }
 
     /// Returns persisted external tracker traceability links.

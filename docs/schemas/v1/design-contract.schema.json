@@ -1,0 +1,106 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "DesignContract",
+  "description": "Canonical Design System contract stored in `.routeloom/design/tokens.toml`.\n\nScalar fields and primitive arrays appear before `Vec<Struct>` fields so TOML serialization never emits `ValueAfterTable`.",
+  "type": "object",
+  "required": [
+    "rev_hash",
+    "updated_at"
+  ],
+  "properties": {
+    "components": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/DesignComponentRef"
+      }
+    },
+    "rev_hash": {
+      "$ref": "#/definitions/RevHash"
+    },
+    "source_files": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "theme_summary": {
+      "default": "",
+      "type": "string"
+    },
+    "tokens": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/DesignToken"
+      }
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "definitions": {
+    "DesignComponentRef": {
+      "description": "Reference to a discovered UI primitive component (e.g. `Button`, `Dialog`).",
+      "type": "object",
+      "required": [
+        "kind",
+        "name",
+        "source_file"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source_file": {
+          "type": "string"
+        }
+      }
+    },
+    "DesignToken": {
+      "description": "Single CSS custom property or design token captured in `.routeloom/design/tokens.toml`.",
+      "type": "object",
+      "required": [
+        "category",
+        "name",
+        "source_file",
+        "value"
+      ],
+      "properties": {
+        "category": {
+          "$ref": "#/definitions/DesignTokenCategory"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source_file": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      }
+    },
+    "DesignTokenCategory": {
+      "description": "Semantic category for an extracted or authored design token.",
+      "type": "string",
+      "enum": [
+        "color",
+        "font",
+        "radius",
+        "spacing",
+        "shadow",
+        "other"
+      ]
+    },
+    "RevHash": {
+      "description": "Short semantic revision hash: first 8 lowercase hex characters of `blake3`.",
+      "type": "string"
+    }
+  }
+}

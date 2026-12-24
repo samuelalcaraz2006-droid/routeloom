@@ -4,6 +4,7 @@ import { api } from "./api/client";
 import { CanvasView } from "./components/CanvasView";
 import { CommandPalette } from "./components/CommandPalette";
 import { DecisionsView } from "./components/DecisionsView";
+import { DesignSystemView } from "./components/DesignSystemView";
 import { InspectorDrawer } from "./components/InspectorDrawer";
 import { MatrixView } from "./components/MatrixView";
 import { ProposalsDrawer } from "./components/ProposalsDrawer";
@@ -132,6 +133,8 @@ export function App() {
             <RulesRlsView />
           ) : activeTab === "specs" ? (
             <SpecsExportView />
+          ) : activeTab === "design" ? (
+            <DesignSystemView />
           ) : (
             <DecisionsView />
           )}

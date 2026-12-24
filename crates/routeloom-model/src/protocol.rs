@@ -255,6 +255,8 @@ pub struct PageObjectRanking {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub rls_enabled: Option<bool>,
+    #[serde(default)]
+    pub is_direct: bool,
     pub score: i32,
     pub reason: String,
 }
@@ -313,4 +315,39 @@ pub struct PageIaBlueprint {
     pub grill_questions: Vec<PageGrillQuestion>,
     pub unrepresented_rules: Vec<String>,
     pub unrepresented_outgoing: Vec<String>,
+}
+
+/// Redesign parity comparison between a replacement Surface (e.g. V2) and its target (e.g. V1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct RedesignParityReport {
+    pub replacement_id: SurfaceId,
+    pub target_id: SurfaceId,
+    pub replacement_title: String,
+    pub target_title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub replacement_route: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub target_route: Option<String>,
+    pub is_suggested: bool,
+    pub parity_score: usize,
+    pub states_covered: usize,
+    pub states_target_total: usize,
+    pub missing_states_vs_target: Vec<SurfaceStateKey>,
+    pub missing_objects_vs_target: Vec<String>,
+    pub missing_rules_vs_target: Vec<String>,
+    pub missing_outgoing_vs_target: Vec<String>,
+}
+
+/// Self-contained Markdown implementation brief ready to paste into a coding agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct PageImplementationContract {
+    pub surface_id: SurfaceId,
+    pub surface_title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub route_pattern: Option<String>,
+    pub markdown: String,
+    pub estimated_tokens: usize,
 }

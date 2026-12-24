@@ -37,6 +37,7 @@ const SAMPLE_SURFACE: Surface = {
   status: "existing",
   external_entry: false,
   object_refs: [],
+  direct_object_refs: [],
   code_binding: {
     route_pattern: "/quotes",
     entry_file: "src/app/(app)/quotes/page.tsx",
@@ -1394,6 +1395,7 @@ describe("RouteLoom Studio components", () => {
         role: i === 0 ? "pivot" : i === 1 ? "technical" : "satellite",
         field_count: 5,
         rls_enabled: true,
+        is_direct: true,
         score: i === 0 ? 180 : i === 1 ? -50 : 20,
         reason: i === 0 ? "Lié à RM-090" : i === 1 ? "Table technique" : "Objet satellite",
       })),

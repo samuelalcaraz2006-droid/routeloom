@@ -79,6 +79,7 @@ pub fn classify_watch_path(repo_root: &Path, path: &Path) -> Option<WatchKind> {
         || inner.starts_with("scenarios/")
         || inner.starts_with("rules/")
         || inner.starts_with("objects/")
+        || inner == "design/tokens.toml"
         || inner == "tracker/links.toml"
     {
         Some(WatchKind::GraphChanged)

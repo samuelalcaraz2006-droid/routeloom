@@ -8,8 +8,11 @@ import type {
   Decision,
   DiagnosticReport,
   DomainObject,
+  DesignContract,
   PageIaBlueprint,
+  PageImplementationContract,
   Persona,
+  RedesignParityReport,
   Scenario,
   StaleStatus,
   Surface,
@@ -34,7 +37,8 @@ export type ActiveTab =
   | "wireframe"
   | "scenarios"
   | "rules"
-  | "specs";
+  | "specs"
+  | "design";
 
 export interface StudioState {
   decisions: Decision[];
@@ -43,6 +47,8 @@ export interface StudioState {
   scenarios: Scenario[];
   rules: BusinessRule[];
   objects: DomainObject[];
+  design: DesignContract | null;
+  parityReports: RedesignParityReport[];
   trackerLinks: TrackerLink[];
   previewProfiles: PreviewProfile[];
   compiledBundle: CompiledBundle | null;
@@ -117,6 +123,10 @@ export interface StudioState {
   fetchIngestionPack: () => Promise<IngestionPack | null>;
   fetchPageIa: (surfaceId: string) => Promise<PageIaBlueprint | null>;
   fetchPageIaPack: (surfaceId: string) => Promise<Record<string, unknown> | null>;
+  fetchPageContract: (surfaceId: string) => Promise<PageImplementationContract | null>;
+  copyPageContract: (surfaceId: string) => Promise<void>;
+  applyFlowLayout: (zone?: string) => Promise<void>;
+  saveDesignContract: (design: DesignContract) => Promise<DesignContract>;
   exportLinearDryRun: () => Promise<LinearExportResponse | null>;
   createPreviewProfile: (profile: PreviewProfileInput) => Promise<PreviewProfile>;
   updatePreviewProfile: (profile: PreviewProfileInput) => Promise<PreviewProfile>;
@@ -163,6 +173,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   scenarios: [],
   rules: [],
   objects: [],
+  design: null,
+  parityReports: [],
   trackerLinks: [],
   previewProfiles: [],
   compiledBundle: null,
@@ -192,13 +204,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   loadAll: async () => {
     set({ loading: true, error: null });
     try {
-      const [graph, proposals, diagnostics, previewProfiles] = await Promise.all([
+      const [graph, proposals, diagnostics, previewProfiles, parityReports] = await Promise.all([
         api.fetchGraph(),
         api.fetchProposals(),
         api.fetchCheck("all"),
         Promise.resolve()
           .then(() => api.fetchPreviewProfiles())
           .catch(() => [] as PreviewProfile[]),
+        Promise.resolve()
+          .then(() => api.fetchParity())
+          .catch(() => [] as RedesignParityReport[]),
       ]);
       const statuses: Record<string, StaleStatus> = {};
       for (const s of graph.statuses) {
@@ -211,6 +226,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         scenarios: graph.scenarios ?? [],
         rules: graph.rules ?? [],
         objects: graph.objects ?? [],
+        design: graph.design ?? null,
+        parityReports: Array.isArray(parityReports) ? parityReports : [],
         trackerLinks: graph.tracker_links ?? [],
         previewProfiles: Array.isArray(previewProfiles) ? previewProfiles : [],
         statuses,
@@ -230,9 +247,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   refreshGraph: async () => {
     try {
-      const [graph, diagnostics] = await Promise.all([
+      const [graph, diagnostics, parityReports] = await Promise.all([
         api.fetchGraph(),
         api.fetchCheck("all"),
+        Promise.resolve()
+          .then(() => api.fetchParity())
+          .catch(() => [] as RedesignParityReport[]),
       ]);
       const statuses: Record<string, StaleStatus> = {};
       for (const s of graph.statuses) {
@@ -245,6 +265,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         scenarios: graph.scenarios ?? [],
         rules: graph.rules ?? [],
         objects: graph.objects ?? [],
+        design: graph.design ?? null,
+        parityReports: Array.isArray(parityReports) ? parityReports : [],
         trackerLinks: graph.tracker_links ?? [],
         statuses,
         missingRefs: graph.missing_refs,
@@ -577,6 +599,55 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       });
       return null;
     }
+  },
+
+  fetchPageContract: async (surfaceId) => {
+    try {
+      const contract = await api.fetchPageContract(surfaceId);
+      set({ error: null });
+      return contract;
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : "Échec du chargement du Contrat de Page",
+      });
+      return null;
+    }
+  },
+
+  copyPageContract: async (surfaceId) => {
+    const contract = await get().fetchPageContract(surfaceId);
+    if (!contract) {
+      return;
+    }
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(contract.markdown);
+    }
+    set({
+      toast: `Contrat de Page copié (${contract.estimated_tokens} tokens).`,
+    });
+  },
+
+  applyFlowLayout: async (zone) => {
+    try {
+      const layout = await api.applyFlowLayout(zone);
+      set({
+        layout,
+        toast: zone
+          ? `Zone « ${zone} » réorganisée en flux gauche → droite.`
+          : "Canvas réorganisé en flux gauche → droite.",
+        error: null,
+      });
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : "Échec de la réorganisation en flux",
+      });
+    }
+  },
+
+  saveDesignContract: async (design) => {
+    const saved = await api.saveDesign(design);
+    set({ design: saved, toast: "Contrat Design System enregistré." });
+    return saved;
   },
 
   exportLinearDryRun: async () => {

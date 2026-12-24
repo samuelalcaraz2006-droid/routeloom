@@ -54,6 +54,7 @@ export function InspectorDrawer() {
   const decisions = useStudioStore((s) => s.decisions);
   const rules = useStudioStore((s) => s.rules);
   const objects = useStudioStore((s) => s.objects);
+  const parityReports = useStudioStore((s) => s.parityReports);
   const trackerLinks = useStudioStore((s) => s.trackerLinks);
   const statuses = useStudioStore((s) => s.statuses);
   const setInspectorOpen = useStudioStore((s) => s.setInspectorOpen);
@@ -65,6 +66,7 @@ export function InspectorDrawer() {
   const copyContextPack = useStudioStore((s) => s.copyContextPack);
 
   const [selectedDecisionId, setSelectedDecisionId] = useState("");
+  const [showInheritedObjects, setShowInheritedObjects] = useState(false);
 
   if (!inspectorOpen || !selectedId) {
     return null;
@@ -93,11 +95,23 @@ export function InspectorDrawer() {
     ? rules.filter((r) => r.surface_ids.includes(surface.id))
     : [];
 
+  const directObjectSet = new Set(surface?.direct_object_refs ?? []);
+  const hasDirectDistinction = directObjectSet.size > 0;
   const linkedObjects = surface
     ? (surface.object_refs ?? []).map((objId) => ({
         id: objId,
+        isDirect: !hasDirectDistinction || directObjectSet.has(objId),
         object: objects.find((o) => o.id === objId) ?? null,
       }))
+    : [];
+  const directLinkedObjects = linkedObjects.filter((item) => item.isDirect);
+  const inheritedLinkedObjects = linkedObjects.filter((item) => !item.isDirect);
+
+  const surfaceParityReport = surface
+    ? parityReports.find((r) => r.replacement_id === surface.id) ?? null
+    : null;
+  const otherSurfaces = surface
+    ? surfaces.filter((s) => s.id !== surface.id && s.status !== "deprecated")
     : [];
 
   const linkedTickets = surface
@@ -338,6 +352,93 @@ export function InspectorDrawer() {
               </span>
             </Button>
 
+            {/* V1 <-> V2 Redesign Parity */}
+            <div className="space-y-2">
+              <label
+                htmlFor="inspector-replaces-select"
+                className="block text-[11px] font-semibold uppercase tracking-[0.06em]"
+                style={{ color: "var(--text-low)" }}
+              >
+                Refonte V1 ↔ V2 (Remplace)
+              </label>
+              <select
+                id="inspector-replaces-select"
+                value={surface.replaces_surface_id ?? ""}
+                onChange={(e) =>
+                  void updateSurface({
+                    ...surface,
+                    replaces_surface_id: e.target.value === "" ? undefined : e.target.value,
+                  })
+                }
+                className="at-input w-full px-2 py-1.5 text-xs"
+              >
+                <option value="">Aucune cible V1</option>
+                {otherSurfaces.map((cand) => (
+                  <option key={cand.id} value={cand.id}>
+                    {cand.code_binding?.route_pattern ?? cand.title}
+                  </option>
+                ))}
+              </select>
+
+              {surfaceParityReport && (
+                <div
+                  className="space-y-2 rounded-[10px] border p-2.5 text-[11px]"
+                  style={{
+                    backgroundColor: "var(--surface-s1)",
+                    borderColor: "var(--outline-low)",
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium" style={{ color: "var(--text-high)" }}>
+                      {surfaceParityReport.is_suggested ? "Suggestion V1 ↔ V2" : "Parité V1 ↔ V2"}
+                    </span>
+                    <Chip
+                      tone={
+                        surfaceParityReport.parity_score >= 80
+                          ? "success"
+                          : surfaceParityReport.parity_score >= 50
+                            ? "warning"
+                            : "danger"
+                      }
+                      mono
+                      className="tabular-nums px-1.5 py-0 text-[10px]"
+                    >
+                      {surfaceParityReport.parity_score}%
+                    </Chip>
+                  </div>
+                  <p className="text-[10px]" style={{ color: "var(--text-med)" }}>
+                    Cible : <code>{surfaceParityReport.target_route ?? surfaceParityReport.target_title}</code> ·
+                    États {surfaceParityReport.states_covered}/{surfaceParityReport.states_target_total}
+                  </p>
+                  {surfaceParityReport.is_suggested && (
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      className="w-full"
+                      onClick={() =>
+                        void updateSurface({
+                          ...surface,
+                          replaces_surface_id: surfaceParityReport.target_id,
+                        })
+                      }
+                    >
+                      Lier comme refonte de {surfaceParityReport.target_title}
+                    </Button>
+                  )}
+                  {surfaceParityReport.missing_objects_vs_target.length > 0 && (
+                    <p className="text-[10px]" style={{ color: "var(--warning-text)" }}>
+                      Objets manquants : {surfaceParityReport.missing_objects_vs_target.slice(0, 4).join(", ")}
+                    </p>
+                  )}
+                  {surfaceParityReport.missing_states_vs_target.length > 0 && (
+                    <p className="text-[10px]" style={{ color: "var(--warning-text)" }}>
+                      États manquants : {surfaceParityReport.missing_states_vs_target.join(", ")}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+
             <div>
               <p
                 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em]"
@@ -521,40 +622,59 @@ export function InspectorDrawer() {
             )}
 
             {linkedObjects.length > 0 && (
-              <div>
-                <p
-                  className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em]"
-                  style={{ color: "var(--text-low)" }}
-                >
-                  Objets métier liés ({linkedObjects.length})
-                </p>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p
+                    className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                    style={{ color: "var(--text-low)" }}
+                  >
+                    Objets métier ({directLinkedObjects.length} directs
+                    {inheritedLinkedObjects.length > 0
+                      ? `, ${inheritedLinkedObjects.length} hérités`
+                      : ""}
+                    )
+                  </p>
+                  {inheritedLinkedObjects.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowInheritedObjects((v) => !v)}
+                      className="cursor-pointer text-[10px] font-medium underline"
+                      style={{ color: "var(--brand-text)" }}
+                    >
+                      {showInheritedObjects ? "Masquer hérités" : "Voir hérités"}
+                    </button>
+                  )}
+                </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {linkedObjects.map(({ id, object }) =>
-                    object ? (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => openObject(object.id)}
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-[7px] border px-2 py-0.5 text-[11px] font-medium transition-colors hover:bg-[var(--brand-tint)]"
-                        style={{
-                          backgroundColor: "var(--surface-s1)",
-                          borderColor: "var(--outline-med)",
-                          color: "var(--text-high)",
-                        }}
-                        title={object.table_name ?? object.description}
-                      >
-                        <span>{object.name}</span>
-                        {object.table_name && (
-                          <code className="font-mono-code text-[10px]" style={{ color: "var(--text-med)" }}>
-                            {object.table_name}
-                          </code>
-                        )}
-                      </button>
-                    ) : (
-                      <Chip key={id} tone="neutral" mono className="px-1.5 py-0.5 text-[10px]">
-                        {id}
-                      </Chip>
-                    ),
+                  {(showInheritedObjects ? linkedObjects : directLinkedObjects).map(
+                    ({ id, isDirect, object }) =>
+                      object ? (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => openObject(object.id)}
+                          className={`inline-flex cursor-pointer items-center gap-1 rounded-[7px] border px-2 py-0.5 text-[11px] font-medium transition-colors hover:bg-[var(--brand-tint)] ${
+                            isDirect ? "" : "opacity-65"
+                          }`}
+                          style={{
+                            backgroundColor: "var(--surface-s1)",
+                            borderColor: "var(--outline-med)",
+                            color: "var(--text-high)",
+                          }}
+                          title={`${isDirect ? "Direct (hop 0/1)" : "Hérité (hop 2)"} — ${object.table_name ?? object.description}`}
+                        >
+                          <span>{object.name}</span>
+                          {!isDirect && (
+                            <span className="text-[9px]" style={{ color: "var(--text-low)" }}>
+                              hop 2
+                            </span>
+                          )}
+                        </button>
+                      ) : (
+                        <Chip key={id} tone="neutral" mono className="px-1.5 py-0.5 text-[10px]">
+                          {id}
+                        </Chip>
+                      ),
                   )}
                 </div>
               </div>

@@ -11,7 +11,7 @@ use routeloom_ports::{
     compute_scan_diff, DiscoveredEdge, DiscoveredRlsPolicy, DomainScannerPort, ScanDiff,
     ScanOptions, ScanResult, ScannerPort, SqlScanOptions, SqlScanResult,
 };
-use routeloom_scanner_nextjs::{scan_api_endpoints, NextjsScanner};
+use routeloom_scanner_nextjs::{scan_api_endpoints, scan_design_contract, NextjsScanner};
 use routeloom_scanner_sql::{compute_rls_for_role, SqlDomainScanner};
 use routeloom_store::{RepoSnapshot, RepoStore};
 use serde::{Deserialize, Serialize};
@@ -34,6 +34,7 @@ pub struct IngestionApplySummary {
     pub objects_updated: usize,
     pub roles_proposed: usize,
     pub layout_placed: usize,
+    pub design_tokens_extracted: usize,
 }
 
 /// Runs Next.js, API route, and SQL domain scanners in read-only mode and optionally applies
@@ -115,6 +116,19 @@ pub fn run_full_ingestion(
 
     if let Some(sql_res) = sql_scan.as_ref() {
         summary.roles_proposed = quarantine_persona_drafts(store, existing, sql_res, now)?;
+    }
+
+    if existing.manifest.scanners.design.enabled {
+        let design_cfg = &existing.manifest.scanners.design;
+        if let Ok(Some(mut design)) = scan_design_contract(
+            repo_root,
+            &design_cfg.extra_css_paths,
+            &existing.manifest.scanners.nextjs.exclude,
+            nextjs_opts.max_file_bytes,
+        ) {
+            summary.design_tokens_extracted = design.tokens.len();
+            store.save_design(&mut design)?;
+        }
     }
 
     Ok((scan, diff, sql_scan, Some(summary)))
@@ -317,11 +331,15 @@ fn build_updated_surface(
     discovered: &routeloom_ports::DiscoveredSurface,
     binding: CodeBinding,
     resolved_object_refs: Vec<ObjectId>,
+    resolved_direct_refs: Vec<ObjectId>,
 ) -> (Surface, bool) {
     let mut surface = existing_surface.clone();
     let mut prev_object_refs = existing_surface.object_refs.clone();
     prev_object_refs.sort();
     prev_object_refs.dedup();
+    let mut prev_direct_refs = existing_surface.direct_object_refs.clone();
+    prev_direct_refs.sort();
+    prev_direct_refs.dedup();
 
     surface.code_binding = Some(binding);
     surface.status = SurfaceStatus::Existing;
@@ -334,6 +352,7 @@ fn build_updated_surface(
     surface.external_entry = discovered.external_entry;
     surface.states = merge_surface_states(&existing_surface.states, &discovered.states);
     surface.object_refs = resolved_object_refs;
+    surface.direct_object_refs = resolved_direct_refs;
 
     let changed = existing_surface.code_binding != surface.code_binding
         || existing_surface.status != surface.status
@@ -341,11 +360,13 @@ fn build_updated_surface(
         || existing_surface.zone != surface.zone
         || existing_surface.external_entry != surface.external_entry
         || existing_surface.states != surface.states
-        || prev_object_refs != surface.object_refs;
+        || prev_object_refs != surface.object_refs
+        || prev_direct_refs != surface.direct_object_refs;
 
     (surface, changed)
 }
 
+#[allow(clippy::too_many_lines)]
 fn upsert_surfaces(
     store: &RepoStore,
     existing: &BTreeMap<SurfaceId, Surface>,
@@ -382,10 +403,17 @@ fn upsert_surfaces(
         };
 
         let resolved_object_refs = resolve_object_hints(&discovered.object_hints, object_lookup);
+        let resolved_direct_refs =
+            resolve_object_hints(&discovered.direct_object_hints, object_lookup);
 
         if let Some(id) = matched_id {
-            let (surface, changed) =
-                build_updated_surface(&existing[&id], discovered, binding, resolved_object_refs);
+            let (surface, changed) = build_updated_surface(
+                &existing[&id],
+                discovered,
+                binding,
+                resolved_object_refs,
+                resolved_direct_refs,
+            );
             route_to_id.insert(discovered.route_pattern.clone(), id.clone());
             working.insert(id, (surface, false, changed));
         } else {
@@ -403,6 +431,8 @@ fn upsert_surfaces(
                 zone: discovered.zone.clone(),
                 external_entry: discovered.external_entry,
                 object_refs: resolved_object_refs,
+                direct_object_refs: resolved_direct_refs,
+                replaces_surface_id: None,
                 code_binding: Some(binding),
                 states: discovered.states.clone(),
                 edges: Vec::new(),

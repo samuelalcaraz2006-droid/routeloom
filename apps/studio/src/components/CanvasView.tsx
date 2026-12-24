@@ -15,6 +15,7 @@ import {
   ArrowRight,
   Eye,
   EyeOff,
+  LayoutList,
   Play,
   Plus,
   ScanSearch,
@@ -62,6 +63,8 @@ export function CanvasView() {
   const diagnostics = useStudioStore((s) => s.diagnostics);
   const statuses = useStudioStore((s) => s.statuses);
   const layout = useStudioStore((s) => s.layout);
+  const parityReports = useStudioStore((s) => s.parityReports);
+  const applyFlowLayout = useStudioStore((s) => s.applyFlowLayout);
   const selectedId = useStudioStore((s) => s.selectedId);
   const blastRadius = useStudioStore((s) => s.blastRadius);
   const clearBlastRadius = useStudioStore((s) => s.clearBlastRadius);
@@ -87,6 +90,17 @@ export function CanvasView() {
   const [kind, setKind] = useState<SurfaceKind>("page");
   const [selectedZone, setSelectedZone] = useState<string>("all");
   const [chromeOverride, setChromeOverride] = useState<boolean | null>(null);
+  const [reorganizing, setReorganizing] = useState(false);
+
+  const parityScoreBySurface = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const report of parityReports) {
+      if (!report.is_suggested) {
+        map.set(report.replacement_id, report.parity_score);
+      }
+    }
+    return map;
+  }, [parityReports]);
 
   const activePersona = useMemo(
     () => personas.find((p) => p.id === activePersonaId) ?? null,
@@ -298,6 +312,7 @@ export function CanvasView() {
           isStale: stale,
           isImpacted: impactedSet.has(surface.id),
           isExpanded: Boolean(expandedSurfaceIds[surface.id]),
+          parityScore: parityScoreBySurface.get(surface.id) ?? null,
           personaAccess,
           walkthroughState,
           walkthroughStepLabel,
@@ -314,6 +329,7 @@ export function CanvasView() {
     selectedId,
     impactedSet,
     expandedSurfaceIds,
+    parityScoreBySurface,
     activePersona,
     activeScenario,
     activeStep,
@@ -430,6 +446,7 @@ export function CanvasView() {
       status: "ghost",
       external_entry: false,
       object_refs: [],
+      direct_object_refs: [],
       states: {
         normal: "draft",
         empty: "missing",
@@ -508,30 +525,48 @@ export function CanvasView() {
           })}
         </div>
 
-        <Button
-          variant={hideChromeEdges ? "secondary" : "ghost"}
-          size="xs"
-          aria-pressed={hideChromeEdges}
-          onClick={() => setChromeOverride(!hideChromeEdges)}
-          className="shrink-0"
-          title="Masquer ou afficher les liens issus des layouts, navbars et sidebars"
-        >
-          {hideChromeEdges ? (
-            <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-          ) : (
-            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-          )}
-          <span>Masquer nav globale</span>
-          {visibleChromeEdges > 0 && (
-            <Chip
-              tone={hideChromeEdges ? "brand" : "neutral"}
-              mono
-              className="tabular-nums px-1.5 py-0 text-[10px]"
-            >
-              {hideChromeEdges ? `${visibleChromeEdges} masqué${visibleChromeEdges > 1 ? "s" : ""}` : visibleChromeEdges}
-            </Chip>
-          )}
-        </Button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button
+            variant="secondary"
+            size="xs"
+            disabled={reorganizing || visibleSurfaces.length === 0}
+            onClick={() => {
+              setReorganizing(true);
+              void applyFlowLayout(effectiveZone === "all" ? undefined : effectiveZone).finally(() =>
+                setReorganizing(false),
+              );
+            }}
+            className="shrink-0"
+            title="Calculer un placement topologique gauche → droite par zone"
+          >
+            <LayoutList className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{reorganizing ? "Organisation…" : "Réorganiser en flux"}</span>
+          </Button>
+          <Button
+            variant={hideChromeEdges ? "secondary" : "ghost"}
+            size="xs"
+            aria-pressed={hideChromeEdges}
+            onClick={() => setChromeOverride(!hideChromeEdges)}
+            className="shrink-0"
+            title="Masquer ou afficher les liens issus des layouts, navbars et sidebars"
+          >
+            {hideChromeEdges ? (
+              <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>Masquer nav globale</span>
+            {visibleChromeEdges > 0 && (
+              <Chip
+                tone={hideChromeEdges ? "brand" : "neutral"}
+                mono
+                className="tabular-nums px-1.5 py-0 text-[10px]"
+              >
+                {hideChromeEdges ? `${visibleChromeEdges} masqué${visibleChromeEdges > 1 ? "s" : ""}` : visibleChromeEdges}
+              </Chip>
+            )}
+          </Button>
+        </div>
       </div>
 
       <div className="relative min-h-0 flex-1">

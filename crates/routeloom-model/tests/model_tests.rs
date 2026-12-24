@@ -51,6 +51,8 @@ fn sample_surface(target_id: SurfaceId) -> Surface {
         zone: Some("quotes".to_owned()),
         external_entry: true,
         object_refs: vec![ObjectId::try_from("obj_01j90bj0000000000000000001".to_owned()).unwrap()],
+        direct_object_refs: Vec::new(),
+        replaces_surface_id: None,
         code_binding: Some(CodeBinding {
             route_pattern: "/quotes".to_owned(),
             entry_file: RelativePath::try_from("src/app/(app)/quotes/page.tsx".to_owned()).unwrap(),
@@ -326,7 +328,7 @@ fn v06_proposal_patches_roundtrip_toml_without_value_after_table() {
 #[test]
 fn generates_all_json_schemas() {
     let schemas = all_json_schemas();
-    assert_eq!(schemas.len(), 17);
+    assert_eq!(schemas.len(), 20);
     for (name, schema) in schemas {
         let json = serde_json::to_string(&schema).unwrap();
         assert!(!json.is_empty(), "empty schema for {name}");

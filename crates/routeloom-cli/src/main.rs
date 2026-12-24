@@ -8,8 +8,8 @@ use routeloom_graph::{DiagnosticScope, DEFAULT_FOCUSED_PACK_BUDGET};
 
 use crate::commands::{
     format_check_sarif, run_check, run_compile, run_dev, run_init, run_mcp, run_pack_entity,
-    run_pack_focused, run_pack_ingestion, run_pack_macro, run_pack_page_ia, run_proposal_stage,
-    run_scan, CliError, CompileFormat,
+    run_pack_focused, run_pack_ingestion, run_pack_macro, run_pack_page_contract, run_pack_page_ia,
+    run_proposal_stage, run_scan, CliError, CompileFormat,
 };
 
 #[derive(Debug, Parser)]
@@ -201,6 +201,12 @@ enum PackCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Emit a ready-to-code Markdown implementation brief for a Surface ID.
+    PageContract {
+        surface_id: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -242,6 +248,14 @@ fn dispatch_pack(root: &std::path::Path, command: PackCommand) -> Result<ExitCod
         } => {
             let pack = run_pack_page_ia(root, &surface_id)?;
             println!("{}", serde_json::to_string_pretty(&pack)?);
+        }
+        PackCommand::PageContract { surface_id, json } => {
+            let contract = run_pack_page_contract(root, &surface_id)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&contract)?);
+            } else {
+                print!("{}", contract.markdown);
+            }
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -348,7 +362,7 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
                 );
                 if let Some(summary) = &out.apply_summary {
                     println!(
-                        "Applied: {} surface(s) created, {} updated, {} unchanged, {} edge(s) wired, {} object(s) created, {} object(s) updated, {} role(s) proposed, {} layout node(s) placed",
+                        "Applied: {} surface(s) created, {} updated, {} unchanged, {} edge(s) wired, {} object(s) created, {} object(s) updated, {} role(s) proposed, {} layout node(s) placed, {} design token(s) extracted",
                         summary.surfaces_created,
                         summary.surfaces_updated,
                         summary.surfaces_unchanged,
@@ -356,7 +370,8 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
                         summary.objects_created,
                         summary.objects_updated,
                         summary.roles_proposed,
-                        summary.layout_placed
+                        summary.layout_placed,
+                        summary.design_tokens_extracted
                     );
                 } else if let Some(diff) = &out.diff {
                     println!(

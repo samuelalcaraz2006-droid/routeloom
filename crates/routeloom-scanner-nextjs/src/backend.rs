@@ -293,6 +293,7 @@ fn analyze_email_file(
         zone: Some("off-app/email".to_owned()),
         external_entry: false,
         object_hints: signals.table_refs.into_iter().collect(),
+        direct_object_hints: Vec::new(),
         route_pattern,
         entry_file,
         fingerprint,

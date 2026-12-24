@@ -15,7 +15,7 @@ use crate::bridge::LoopbackBridge;
 use crate::tools::{
     tool_definitions, validate_proposal_patch, McpMode, ProposeChangeParams, ReadContextPackParams,
     ReadDiagnosticsParams, ReadEntityParams, ReadIngestionPackParams, ReadMacroIndexParams,
-    ReadPageIaPackParams, SimulateBlastRadiusParams,
+    ReadPageContractParams, ReadPageIaPackParams, SimulateBlastRadiusParams,
 };
 
 /// Hard maximum incoming JSON-RPC request size (`64 KiB`).
@@ -168,6 +168,7 @@ impl McpServer {
             "read_macro_index" => self.call_read_macro_index(args).await,
             "read_ingestion_pack" => self.call_read_ingestion_pack(args).await,
             "read_page_ia_pack" => self.call_read_page_ia_pack(args).await,
+            "read_page_contract" => self.call_read_page_contract(args).await,
             "read_context_pack" => self.call_read_context_pack(args).await,
             "read_entity" => self.call_read_entity(args).await,
             "read_diagnostics" => self.call_read_diagnostics(args).await,
@@ -242,6 +243,28 @@ impl McpServer {
         graph
             .build_page_ia_pack(&surface_id)
             .map_err(|err| (-32602, err.to_string()))
+    }
+
+    async fn call_read_page_contract(&self, args: Value) -> Result<Value, (i64, String)> {
+        let params: ReadPageContractParams = parse_args(args)?;
+        let surface_id: SurfaceId = params
+            .surface_id
+            .parse()
+            .map_err(|err: routeloom_model::ModelError| (-32602, err.to_string()))?;
+
+        if let Some(bridge) = LoopbackBridge::connect_if_alive(&self.store).await {
+            let uri = format!("/api/surfaces/{surface_id}/page-contract");
+            if let Ok((status, val)) = bridge.request(Method::GET, &uri, None).await {
+                if status.is_success() {
+                    return Ok(val);
+                }
+            }
+        }
+        let graph = self.load_graph()?;
+        let contract = graph
+            .compile_page_contract(&surface_id)
+            .map_err(|err| (-32602, err.to_string()))?;
+        serde_json::to_value(contract).map_err(|err| (-32603, err.to_string()))
     }
 
     async fn call_read_context_pack(&self, args: Value) -> Result<Value, (i64, String)> {

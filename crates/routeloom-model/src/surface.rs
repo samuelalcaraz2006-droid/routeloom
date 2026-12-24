@@ -234,6 +234,11 @@ pub struct Surface {
     pub external_entry: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub object_refs: Vec<ObjectId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub direct_object_refs: Vec<ObjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub replaces_surface_id: Option<SurfaceId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub code_binding: Option<CodeBinding>,
@@ -299,6 +304,8 @@ impl Surface {
         self.edges.dedup();
         self.object_refs.sort();
         self.object_refs.dedup();
+        self.direct_object_refs.sort();
+        self.direct_object_refs.dedup();
     }
 
     /// Validates domain invariants (e.g. `off_app` surfaces must specify a channel).

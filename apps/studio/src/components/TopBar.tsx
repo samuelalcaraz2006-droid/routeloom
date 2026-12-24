@@ -10,6 +10,7 @@ export function TopBar() {
   const scenarios = useStudioStore((s) => s.scenarios);
   const rules = useStudioStore((s) => s.rules);
   const objects = useStudioStore((s) => s.objects);
+  const design = useStudioStore((s) => s.design);
   const diagnostics = useStudioStore((s) => s.diagnostics);
   const proposals = useStudioStore((s) => s.proposals);
   const proposalsOpen = useStudioStore((s) => s.proposalsOpen);
@@ -200,6 +201,27 @@ export function TopBar() {
                 }}
               >
                 {staleTicketCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("design")}
+            aria-pressed={activeTab === "design"}
+            className="at-switcher-item whitespace-nowrap"
+            title="Design System & Tokens"
+          >
+            <span>Design</span>
+            {(design?.tokens.length ?? 0) > 0 && (
+              <span
+                className="tabular-nums font-mono-code rounded-[5px] px-1.5 py-0.5 text-[10px] leading-none"
+                style={{
+                  backgroundColor:
+                    activeTab === "design" ? "var(--surface-s2)" : "transparent",
+                  color: "var(--text-med)",
+                }}
+              >
+                {design?.tokens.length}
               </span>
             )}
           </button>

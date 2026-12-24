@@ -2,6 +2,7 @@
 //! and schema/type contract exports for RouteLoom.
 
 pub mod decision;
+pub mod design;
 pub mod error;
 pub mod hash;
 pub mod ids;
@@ -22,6 +23,7 @@ use schemars::schema::RootSchema;
 use schemars::schema_for;
 
 pub use decision::{Decision, DecisionStatus};
+pub use design::{DesignComponentRef, DesignContract, DesignToken, DesignTokenCategory};
 pub use error::ModelError;
 pub use hash::{compute_rev_hash, RevHash, StaleDetail, StaleReason, StaleStatus};
 pub use ids::{
@@ -30,8 +32,9 @@ pub use ids::{
 };
 pub use layout::{CanvasLayout, CanvasNodeLayout};
 pub use manifest::{
-    AiConfig, BackendScannerConfig, Manifest, McpDefaultMode, NetworkPolicy, NextjsScannerConfig,
-    ProjectMeta, ScannersConfig, SecurityConfig, SqlScannerConfig, TrackersConfig,
+    AiConfig, BackendScannerConfig, DesignScannerConfig, Manifest, McpDefaultMode, NetworkPolicy,
+    NextjsScannerConfig, ProjectMeta, ScannersConfig, SecurityConfig, SqlScannerConfig,
+    TrackersConfig,
 };
 pub use object::{DomainObject, ObjectField, RlsPermissions, SqlPolicySummary};
 pub use persona::{ErrorCost, Persona, PersonaAccessLevel, TechComfort, UsageFrequency};
@@ -43,7 +46,8 @@ pub use protocol::{
     DiagnosticItem, DiagnosticReport, DiagnosticSeverity, EntityStatusSummary, FocusedContextPack,
     GeneratedTicket, ImpactedNode, MacroDecisionEntry, MacroIndexPack, MacroObjectEntry,
     MacroPersonaEntry, MacroRuleEntry, MacroScenarioEntry, MacroSurfaceEntry, PageCognitiveBudget,
-    PageGrillQuestion, PageIaBlueprint, PageObjectRanking, PageObjectRole, PagePersonaPreview,
+    PageGrillQuestion, PageIaBlueprint, PageImplementationContract, PageObjectRanking,
+    PageObjectRole, PagePersonaPreview, RedesignParityReport,
 };
 pub use rule::{BusinessRule, RuleSeverity};
 pub use scenario::{Scenario, ScenarioStep};
@@ -78,5 +82,11 @@ pub fn all_json_schemas() -> BTreeMap<&'static str, RootSchema> {
         ("diagnostic-report", schema_for!(DiagnosticReport)),
         ("daemon-event", schema_for!(DaemonEvent)),
         ("page-ia-blueprint", schema_for!(PageIaBlueprint)),
+        ("design-contract", schema_for!(DesignContract)),
+        ("redesign-parity-report", schema_for!(RedesignParityReport)),
+        (
+            "page-implementation-contract",
+            schema_for!(PageImplementationContract),
+        ),
     ])
 }

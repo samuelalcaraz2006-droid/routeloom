@@ -1,0 +1,548 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use chrono::Utc;
+use routeloom_model::{
+    DesignComponentRef, DesignContract, DesignToken, DesignTokenCategory, RevHash,
+};
+use routeloom_ports::PortError;
+
+use crate::scanner::to_posix_string;
+use crate::security::{confine_existing_path, is_denied_path, read_confined_file};
+
+const MAX_TOKENS: usize = 250;
+const MAX_COMPONENTS: usize = 100;
+const MAX_THEME_SUMMARY_CHARS: usize = 800;
+
+const KNOWN_CSS_FILENAMES: &[&str] = &[
+    "globals.css",
+    "global.css",
+    "theme.css",
+    "tokens.css",
+    "variables.css",
+    "styles.css",
+    "design-tokens.css",
+];
+
+const SCRIPT_EXTENSIONS: &[&str] = &["ts", "tsx", "js", "jsx"];
+
+/// Read-only static scanner extracting CSS custom properties, `DESIGN.md` summary,
+/// and UI primitive component names into a canonical [`DesignContract`].
+#[allow(clippy::too_many_lines)]
+pub fn scan_design_contract(
+    repo_root: &Path,
+    extra_css_paths: &[String],
+    exclude: &[String],
+    max_file_bytes: u64,
+) -> Result<Option<DesignContract>, PortError> {
+    let canonical_root =
+        fs::canonicalize(repo_root).map_err(|_| PortError::InvalidRoot(repo_root.to_path_buf()))?;
+    if !canonical_root.is_dir() {
+        return Err(PortError::InvalidRoot(canonical_root));
+    }
+
+    let candidate_dirs = collect_search_dirs(&canonical_root, exclude);
+    let mut css_files = BTreeSet::new();
+
+    for dir in &candidate_dirs {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let lower = name.to_ascii_lowercase();
+            if !Path::new(&lower)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("css"))
+            {
+                continue;
+            }
+            let rel = path.strip_prefix(&canonical_root).unwrap_or(&path);
+            if is_denied_path(rel) {
+                continue;
+            }
+            if let Ok(confined) = confine_existing_path(&canonical_root, &path) {
+                css_files.insert(confined);
+            }
+        }
+    }
+
+    for extra_rel in extra_css_paths {
+        let rel_path = Path::new(extra_rel);
+        if rel_path.is_absolute() || extra_rel.contains("..") || is_denied_path(rel_path) {
+            continue;
+        }
+        let candidate = canonical_root.join(rel_path);
+        if candidate.is_file() {
+            if let Ok(confined) = confine_existing_path(&canonical_root, &candidate) {
+                css_files.insert(confined);
+            }
+        }
+    }
+
+    let mut tokens_by_name: BTreeMap<String, DesignToken> = BTreeMap::new();
+    let mut source_files = BTreeSet::new();
+
+    for css_path in css_files {
+        let Ok((confined, content)) =
+            read_confined_file(&canonical_root, &css_path, max_file_bytes)
+        else {
+            continue;
+        };
+        let file_name = confined
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let is_known_name = KNOWN_CSS_FILENAMES.contains(&file_name.as_str());
+        if !is_known_name && !content.contains(":root") && !content.contains("@theme") {
+            continue;
+        }
+
+        let rel_str = to_posix_string(confined.strip_prefix(&canonical_root).unwrap_or(&confined));
+        let parsed = parse_css_tokens(&content, &rel_str);
+        if !parsed.is_empty() {
+            source_files.insert(rel_str);
+            for token in parsed {
+                tokens_by_name.entry(token.name.clone()).or_insert(token);
+            }
+        }
+    }
+
+    let (theme_summary, design_md_rel) = read_design_md_summary(&canonical_root, max_file_bytes);
+    if let Some(rel) = design_md_rel {
+        source_files.insert(rel);
+    }
+
+    let components = scan_ui_components(&canonical_root, exclude);
+    for comp in &components {
+        if let Some(parent) = Path::new(&comp.source_file).parent() {
+            let parent_str = to_posix_string(parent);
+            if !parent_str.is_empty() {
+                source_files.insert(parent_str);
+            }
+        }
+    }
+
+    if tokens_by_name.is_empty() && theme_summary.is_empty() && components.is_empty() {
+        return Ok(None);
+    }
+
+    let mut tokens: Vec<DesignToken> = tokens_by_name.into_values().collect();
+    tokens.sort_by(|a, b| {
+        token_priority(a.category)
+            .cmp(&token_priority(b.category))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    tokens.truncate(MAX_TOKENS);
+
+    let placeholder_hash: RevHash = "00000000"
+        .parse()
+        .map_err(|err| PortError::Scanner(format!("invalid placeholder hash: {err}")))?;
+
+    let mut contract = DesignContract {
+        theme_summary,
+        source_files: source_files.into_iter().collect(),
+        updated_at: Utc::now(),
+        rev_hash: placeholder_hash,
+        tokens,
+        components,
+    };
+    contract.normalize();
+    contract
+        .refresh_rev_hash()
+        .map_err(|err| PortError::Scanner(err.to_string()))?;
+
+    Ok(Some(contract))
+}
+
+fn token_priority(cat: DesignTokenCategory) -> u8 {
+    match cat {
+        DesignTokenCategory::Color => 0,
+        DesignTokenCategory::Font => 1,
+        DesignTokenCategory::Radius => 2,
+        DesignTokenCategory::Spacing => 3,
+        DesignTokenCategory::Shadow => 4,
+        DesignTokenCategory::Other => 5,
+    }
+}
+
+fn collect_search_dirs(canonical_root: &Path, exclude: &[String]) -> Vec<PathBuf> {
+    let mut dirs = BTreeSet::new();
+    for rel in ["", "src", "styles", "app", "src/app", "packages/ui/src"] {
+        let p = if rel.is_empty() {
+            canonical_root.to_path_buf()
+        } else {
+            canonical_root.join(rel)
+        };
+        if p.is_dir() {
+            if let Ok(confined) = confine_existing_path(canonical_root, &p) {
+                dirs.insert(confined);
+            }
+        }
+    }
+
+    for container in ["apps", "packages"] {
+        let container_dir = canonical_root.join(container);
+        if !container_dir.is_dir() {
+            continue;
+        }
+        let Ok(confined_container) = confine_existing_path(canonical_root, &container_dir) else {
+            continue;
+        };
+        let Ok(entries) = fs::read_dir(&confined_container) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let child = entry.path();
+            if !child.is_dir() {
+                continue;
+            }
+            let Some(name) = child.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name.starts_with('.') || exclude.iter().any(|ex| ex == name) {
+                continue;
+            }
+            for sub in ["", "src", "styles", "app", "src/app", "src/styles"] {
+                let target = if sub.is_empty() {
+                    child.clone()
+                } else {
+                    child.join(sub)
+                };
+                if target.is_dir() {
+                    if let Ok(confined) = confine_existing_path(canonical_root, &target) {
+                        dirs.insert(confined);
+                    }
+                }
+            }
+        }
+    }
+
+    dirs.into_iter().collect()
+}
+
+fn read_design_md_summary(canonical_root: &Path, max_file_bytes: u64) -> (String, Option<String>) {
+    for rel in ["DESIGN.md", "docs/DESIGN.md", "apps/web/DESIGN.md"] {
+        let candidate = canonical_root.join(rel);
+        if !candidate.is_file() {
+            continue;
+        }
+        if is_denied_path(Path::new(rel)) {
+            continue;
+        }
+        if let Ok((_, content)) = read_confined_file(canonical_root, &candidate, max_file_bytes) {
+            let trimmed: String = content
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with("<!--"))
+                .take(12)
+                .collect::<Vec<_>>()
+                .join("\n");
+            let summary: String = trimmed.chars().take(MAX_THEME_SUMMARY_CHARS).collect();
+            if !summary.is_empty() {
+                return (summary, Some(rel.to_owned()));
+            }
+        }
+    }
+    (String::new(), None)
+}
+
+fn scan_ui_components(canonical_root: &Path, exclude: &[String]) -> Vec<DesignComponentRef> {
+    let mut ui_dirs = BTreeSet::new();
+    for rel in [
+        "components/ui",
+        "src/components/ui",
+        "packages/ui/src/components",
+        "packages/ui/src/ui",
+        "packages/ui/src",
+    ] {
+        let p = canonical_root.join(rel);
+        if p.is_dir() {
+            if let Ok(confined) = confine_existing_path(canonical_root, &p) {
+                ui_dirs.insert(confined);
+            }
+        }
+    }
+
+    let apps_dir = canonical_root.join("apps");
+    if apps_dir.is_dir() {
+        if let Ok(entries) = fs::read_dir(&apps_dir) {
+            for entry in entries.flatten() {
+                let child = entry.path();
+                let Some(name) = child.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if name.starts_with('.') || exclude.iter().any(|ex| ex == name) {
+                    continue;
+                }
+                for sub in ["src/components/ui", "components/ui"] {
+                    let target = child.join(sub);
+                    if target.is_dir() {
+                        if let Ok(confined) = confine_existing_path(canonical_root, &target) {
+                            ui_dirs.insert(confined);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut found: BTreeMap<String, DesignComponentRef> = BTreeMap::new();
+    for dir in ui_dirs {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+                continue;
+            };
+            if !SCRIPT_EXTENSIONS
+                .iter()
+                .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+            {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let lower = stem.to_ascii_lowercase();
+            if lower == "index"
+                || lower == "utils"
+                || Path::new(&lower)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("test"))
+                || Path::new(&lower)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("spec"))
+                || lower.ends_with(".stories")
+                || lower.starts_with("use-")
+                || lower.starts_with("use")
+            {
+                continue;
+            }
+            let rel = path.strip_prefix(canonical_root).unwrap_or(&path);
+            if is_denied_path(rel) {
+                continue;
+            }
+            let name = kebab_to_pascal(stem);
+            if name.is_empty() {
+                continue;
+            }
+            found
+                .entry(name.clone())
+                .or_insert_with(|| DesignComponentRef {
+                    name,
+                    source_file: to_posix_string(rel),
+                    kind: "primitive".to_owned(),
+                });
+        }
+    }
+
+    found.into_values().take(MAX_COMPONENTS).collect()
+}
+
+fn kebab_to_pascal(stem: &str) -> String {
+    stem.split(['-', '_', '.'])
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect()
+}
+
+/// Pure-Rust CSS custom property extractor (`--name: value;`).
+///
+/// Strips `/* ... */` comments and extracts variables from token-bearing blocks
+/// (`:root`, `@theme`, `.dark`, `[data-theme...]`, or top-level custom property declarations).
+#[must_use]
+pub fn parse_css_tokens(source: &str, source_file: &str) -> Vec<DesignToken> {
+    let cleaned = strip_css_comments(source);
+    let mut tokens = Vec::new();
+    let mut seen = BTreeSet::new();
+
+    for raw_decl in cleaned.split([';', '{', '}']) {
+        let trimmed = raw_decl.trim();
+        if !trimmed.starts_with("--") {
+            continue;
+        }
+        let Some((name_part, value_part)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let name = name_part.trim();
+        let value = value_part.trim();
+        if name.len() < 3 || value.is_empty() || value.len() > 200 {
+            continue;
+        }
+        if !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            continue;
+        }
+        if !seen.insert(name.to_owned()) {
+            continue;
+        }
+        let category = classify_token(name, value);
+        tokens.push(DesignToken {
+            name: name.to_owned(),
+            value: value.to_owned(),
+            category,
+            source_file: source_file.to_owned(),
+        });
+    }
+
+    tokens
+}
+
+fn strip_css_comments(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            out.push(' ');
+        } else {
+            let ch = input[i..].chars().next().unwrap_or(' ');
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+fn classify_token(name: &str, value: &str) -> DesignTokenCategory {
+    let n = name.to_ascii_lowercase();
+    let v = value.to_ascii_lowercase();
+
+    if n.contains("color")
+        || n.contains("bg")
+        || n.contains("background")
+        || n.contains("foreground")
+        || n.contains("primary")
+        || n.contains("secondary")
+        || n.contains("accent")
+        || n.contains("destructive")
+        || n.contains("danger")
+        || n.contains("warning")
+        || n.contains("success")
+        || n.contains("muted")
+        || n.contains("border")
+        || n.contains("ring")
+        || n.contains("outline")
+        || n.contains("surface")
+        || n.contains("text")
+        || n.contains("brand")
+        || v.starts_with('#')
+        || v.starts_with("rgb(")
+        || v.starts_with("rgba(")
+        || v.starts_with("hsl(")
+        || v.starts_with("hsla(")
+        || v.starts_with("oklch(")
+        || v.starts_with("oklab(")
+    {
+        DesignTokenCategory::Color
+    } else if n.contains("font") || n.contains("leading") || n.contains("tracking") {
+        DesignTokenCategory::Font
+    } else if n.contains("radius") || n.contains("rounded") {
+        DesignTokenCategory::Radius
+    } else if n.contains("shadow") || n.contains("elev") {
+        DesignTokenCategory::Shadow
+    } else if n.contains("space")
+        || n.contains("spacing")
+        || n.contains("gap")
+        || n.contains("pad")
+        || n.contains("width")
+        || n.contains("height")
+        || n.contains("size")
+    {
+        DesignTokenCategory::Spacing
+    } else {
+        DesignTokenCategory::Other
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn parses_root_and_theme_css_tokens_and_components() {
+        let dir = tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("src/app")).unwrap();
+        fs::create_dir_all(dir.path().join("src/components/ui")).unwrap();
+
+        fs::write(
+            dir.path().join("src/app/globals.css"),
+            r#"
+            /* comment with --ignored-token: #000; */
+            @theme inline {
+              --color-brand: #0f766e;
+              --font-sans: "Inter", sans-serif;
+              --radius-card: 12px;
+            }
+            :root {
+              --surface-base: oklch(0.98 0 0);
+              --spacing-unit: 4px;
+              --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.08);
+            }
+            "#,
+        )
+        .unwrap();
+
+        fs::write(
+            dir.path().join("DESIGN.md"),
+            "# Theme\nCalm operational workspace.",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("src/components/ui/data-table.tsx"),
+            "export function DataTable() { return null; }",
+        )
+        .unwrap();
+        fs::write(dir.path().join(".env.local"), "SECRET_TOKEN=nope").unwrap();
+
+        let contract = scan_design_contract(dir.path(), &[], &[], 512 * 1024)
+            .unwrap()
+            .expect("expected design contract");
+
+        assert!(contract
+            .theme_summary
+            .contains("Calm operational workspace"));
+        assert!(contract
+            .tokens
+            .iter()
+            .any(|t| t.name == "--color-brand" && t.category == DesignTokenCategory::Color));
+        assert!(contract
+            .tokens
+            .iter()
+            .any(|t| t.name == "--font-sans" && t.category == DesignTokenCategory::Font));
+        assert!(contract
+            .tokens
+            .iter()
+            .any(|t| t.name == "--radius-card" && t.category == DesignTokenCategory::Radius));
+        assert!(!contract.tokens.iter().any(|t| t.name == "--ignored-token"));
+        assert!(contract.components.iter().any(|c| c.name == "DataTable"));
+    }
+}

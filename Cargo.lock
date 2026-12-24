@@ -1729,6 +1729,7 @@ name = "routeloom-scanner-nextjs"
 version = "0.2.0"
 dependencies = [
  "blake3",
+ "chrono",
  "ignore",
  "oxc_allocator",
  "oxc_ast",

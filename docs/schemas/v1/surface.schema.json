@@ -46,6 +46,12 @@
       "type": "string",
       "format": "date-time"
     },
+    "direct_object_refs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ObjectId"
+      }
+    },
     "edges": {
       "default": [],
       "type": "array",
@@ -75,6 +81,16 @@
       "items": {
         "$ref": "#/definitions/ObjectId"
       }
+    },
+    "replaces_surface_id": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/SurfaceId"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "rev_hash": {
       "$ref": "#/definitions/RevHash"
