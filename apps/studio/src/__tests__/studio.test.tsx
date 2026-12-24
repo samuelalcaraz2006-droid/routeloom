@@ -53,6 +53,8 @@ const SAMPLE_SURFACE: Surface = {
     unauthorized: "missing",
   },
   edges: [],
+  signals: [],
+  dom_probe_findings: [],
   validated_refs: {},
   created_at: "2026-12-23T12:00:00Z",
   updated_at: "2026-12-23T12:00:00Z",
@@ -624,6 +626,7 @@ describe("RouteLoom Studio components", () => {
       updated_at: "2026-12-23T12:00:00Z",
       rev_hash: "bbbb2222",
       endpoints: ["GET /api/quotes"],
+      endpoint_audits: [],
       fields: [
         { name: "total_cents", field_type: "integer", required: true, notes: "Montant HT" },
       ],
@@ -916,6 +919,7 @@ describe("RouteLoom Studio components", () => {
       updated_at: "2026-12-23T12:00:00Z",
       rev_hash: "12345678",
       endpoints: ["GET /api/orders"],
+      endpoint_audits: [],
       fields: [],
       raw_policies: [
         {
@@ -1107,6 +1111,7 @@ describe("RouteLoom Studio components", () => {
       endpoints: [],
       fields: [],
       raw_policies: [],
+      endpoint_audits: [],
       rls_matrix: {},
       validated_refs: {},
     };
@@ -1154,6 +1159,7 @@ describe("RouteLoom Studio components", () => {
       updated_at: "2026-12-23T12:00:00Z",
       rev_hash: "abcd1234",
       endpoints: [],
+      endpoint_audits: [],
       fields: [],
       raw_policies: [],
       rls_matrix: {},
@@ -1196,6 +1202,7 @@ describe("RouteLoom Studio components", () => {
       updated_at: "2026-12-23T12:00:00Z",
       rev_hash: "abcd1234",
       endpoints: [],
+      endpoint_audits: [],
       fields: [],
       raw_policies: [],
       rls_matrix: {},
@@ -1243,6 +1250,7 @@ describe("RouteLoom Studio components", () => {
       updated_at: "2026-12-23T12:00:00Z",
       rev_hash: "abcd1234",
       endpoints: [],
+      endpoint_audits: [],
       fields: [],
       raw_policies: [],
       rls_matrix: {},
@@ -1350,6 +1358,7 @@ describe("RouteLoom Studio components", () => {
       updated_at: "2026-12-23T12:00:00Z",
       rev_hash: "bbbb0001",
       endpoints: [],
+      endpoint_audits: [],
       fields: [],
       raw_policies: [],
       rls_matrix: {

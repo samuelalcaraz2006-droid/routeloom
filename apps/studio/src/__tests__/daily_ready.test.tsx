@@ -34,6 +34,8 @@ function makeSurface(id: string, title: string, zone?: string): Surface {
       unauthorized: "na",
     },
     edges: [],
+    signals: [],
+    dom_probe_findings: [],
     validated_refs: {},
     created_at: "2026-12-24T09:00:00Z",
     updated_at: "2026-12-24T09:00:00Z",
@@ -51,6 +53,11 @@ const SAMPLE_READINESS: FeatureReadinessSummary[] = [
     rls_protected_objects: 2,
     total_objects: 2,
     readiness_score: 88,
+    is_sandbox: false,
+    sandbox_count: 0,
+    product_uncertainty: 12,
+    blast_radius_score: 40,
+    risk_tier: "low",
   },
   {
     zone: "clients",
@@ -61,6 +68,11 @@ const SAMPLE_READINESS: FeatureReadinessSummary[] = [
     rls_protected_objects: 1,
     total_objects: 2,
     readiness_score: 52,
+    is_sandbox: false,
+    sandbox_count: 0,
+    product_uncertainty: 48,
+    blast_radius_score: 55,
+    risk_tier: "medium",
   },
   {
     zone: "admin",
@@ -71,6 +83,11 @@ const SAMPLE_READINESS: FeatureReadinessSummary[] = [
     rls_protected_objects: 0,
     total_objects: 1,
     readiness_score: 20,
+    is_sandbox: false,
+    sandbox_count: 0,
+    product_uncertainty: 80,
+    blast_radius_score: 75,
+    risk_tier: "high",
   },
 ];
 
@@ -302,6 +319,8 @@ describe("Daily-ready Wave 2 integration", () => {
       surface_count: 3,
       markdown: "# Feature Contract: facturation",
       estimated_tokens: 420,
+      contract_hash: "0123456789abcdef",
+      task_tier: "tier2_multi_layer",
     });
 
     render(<SpecsExportView />);

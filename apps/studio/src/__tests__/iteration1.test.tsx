@@ -32,6 +32,8 @@ const SURF_A: Surface = {
     unauthorized: "na",
   },
   edges: [],
+  signals: [],
+  dom_probe_findings: [],
   validated_refs: {},
   created_at: "2026-12-24T08:00:00Z",
   updated_at: "2026-12-24T08:00:00Z",

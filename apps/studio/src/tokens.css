@@ -118,7 +118,7 @@
   --text-high-dark: var(--p-gray-50);
   --text-med-light: var(--p-gray-700);
   --text-med-dark: var(--p-gray-500);
-  --text-low-light: var(--p-gray-600);
+  --text-low-light: #5f6672;
   --text-low-dark: var(--p-gray-600);
   --text-base-light: var(--p-gray-400);
   --text-base-dark: var(--p-gray-700);
@@ -148,31 +148,31 @@
   --outline-high: var(--outline-high-light);
 
   /* Semantic Status — Light */
-  --brand-bg: var(--p-brand-500);
-  --brand-bg-hover: var(--p-brand-600);
+  --brand-bg: var(--p-brand-600);
+  --brand-bg-hover: var(--p-brand-700);
   --brand-tint: var(--p-brand-50);
   --brand-tint-strong: var(--p-brand-100);
   --brand-border: var(--p-brand-200);
   --brand-text: var(--p-brand-600);
   --brand-fg: #ffffff;
 
-  --success-bg: var(--p-success-500);
-  --success-bg-hover: var(--p-success-600);
+  --success-bg: var(--p-success-600);
+  --success-bg-hover: var(--p-success-700);
   --success-tint: var(--p-success-50);
   --success-border: var(--p-success-200);
   --success-text: var(--p-success-700);
   --success-fg: #ffffff;
 
-  --warning-bg: var(--p-warning-600);
-  --warning-bg-hover: var(--p-warning-700);
+  --warning-bg: var(--p-warning-700);
+  --warning-bg-hover: var(--p-warning-800);
   --warning-tint: var(--p-warning-50);
   --warning-border: rgba(228, 160, 0, 0.35);
-  --warning-text: var(--p-warning-700);
+  --warning-text: var(--p-warning-800);
   --warning-dot: var(--p-warning-600);
   --warning-fg: #ffffff;
 
-  --danger-bg: var(--p-danger-500);
-  --danger-bg-hover: var(--p-danger-600);
+  --danger-bg: var(--p-danger-600);
+  --danger-bg-hover: var(--p-danger-700);
   --danger-tint: var(--p-danger-50);
   --danger-border: var(--p-danger-200);
   --danger-text: var(--p-danger-600);

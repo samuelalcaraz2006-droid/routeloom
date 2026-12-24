@@ -267,9 +267,26 @@ impl McpServer {
             }
         }
         let graph = self.load_graph()?;
-        let contract = graph
+        let mut contract = graph
             .compile_page_contract(&surface_id)
             .map_err(|err| (-32602, err.to_string()))?;
+        let project_id = graph.snapshot().manifest.project.id.as_str().to_owned();
+        let stored_external = routeloom_server::PreviewProfileStore::for_project(&project_id)
+            .map_or_default(|p| {
+                routeloom_server::ExternalAuditStore::new_at(p.repo_dir()).load_findings()
+            });
+        if !stored_external.is_empty() {
+            let correlated = routeloom_graph::correlate_external_findings(
+                &graph,
+                Some(self.store.repo_root()),
+                stored_external,
+            );
+            contract.markdown = routeloom_graph::append_external_findings_to_markdown(
+                contract.markdown,
+                &surface_id,
+                &correlated,
+            );
+        }
         serde_json::to_value(contract).map_err(|err| (-32603, err.to_string()))
     }
 

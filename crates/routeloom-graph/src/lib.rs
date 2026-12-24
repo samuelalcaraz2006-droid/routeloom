@@ -27,8 +27,9 @@ pub use diff::compute_graph_diff;
 pub use error::GraphError;
 pub use external_audit::{
     append_external_findings_to_markdown, correlate_external_findings,
-    deterministic_external_finding_id, parse_axe_json, parse_external_audit, parse_knip_json,
-    parse_lighthouse_json, parse_sarif, MAX_EXTERNAL_FINDINGS,
+    deterministic_external_finding_id, is_ephemeral_routeloom_path, parse_axe_json,
+    parse_external_audit, parse_knip_json, parse_lighthouse_json, parse_sarif,
+    prioritize_and_cap_findings, MAX_EXTERNAL_FINDINGS, PER_TOOL_RESERVE_LIMIT,
 };
 pub use graph::{
     is_auth_surface, is_e2e_target_surface, is_public_convention_api_path, missing_states_for,

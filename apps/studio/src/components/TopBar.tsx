@@ -73,9 +73,9 @@ export function TopBar() {
           aria-hidden="true"
         />
 
-        <span className="truncate text-xs font-medium" style={{ color: "var(--text-med)" }}>
+        <h1 className="m-0 truncate text-xs font-medium" style={{ color: "var(--text-med)" }}>
           {ACTIVE_TAB_LABELS[activeTab]}
-        </span>
+        </h1>
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
@@ -160,7 +160,7 @@ export function TopBar() {
           className="gap-1.5"
         >
           <Search className="h-3.5 w-3.5" style={{ color: "var(--text-med)" }} aria-hidden="true" />
-          <span className="hidden items-center gap-0.5 sm:inline-flex">
+          <span className="hidden items-center gap-0.5 sm:inline-flex" aria-hidden="true">
             <Kbd>⌘</Kbd>
             <Kbd>K</Kbd>
           </span>

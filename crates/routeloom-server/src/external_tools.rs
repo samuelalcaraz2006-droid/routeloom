@@ -14,7 +14,8 @@ use axum::extract::{Query, State};
 use axum::Json;
 use rand::RngCore;
 use routeloom_graph::{
-    correlate_external_findings, parse_external_audit, ProductGraph, MAX_EXTERNAL_FINDINGS,
+    correlate_external_findings, parse_external_audit, prioritize_and_cap_findings, ProductGraph,
+    MAX_EXTERNAL_FINDINGS,
 };
 use routeloom_model::{
     AuditReport, DaemonEvent, ExternalAuditFinding, ExternalAuditFormat, ExternalToolRunOutcome,
@@ -174,8 +175,8 @@ impl ExternalAuditStore {
         for item in incoming {
             by_id.insert(item.id.clone(), item);
         }
-        let mut merged: Vec<ExternalAuditFinding> = by_id.into_values().collect();
-        merged.truncate(MAX_EXTERNAL_FINDINGS);
+        let merged =
+            prioritize_and_cap_findings(by_id.into_values().collect(), MAX_EXTERNAL_FINDINGS);
         write_findings_unlocked(&self.path, &merged)?;
         Ok(merged)
     }

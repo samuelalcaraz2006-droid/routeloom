@@ -404,7 +404,7 @@ async fn ai_config_test_grill_and_art_direction_routes_end_to_end() {
                 "provider_kind": "openai_compatible",
                 "base_url": format!("http://{addr}/v1"),
                 "model": "gpt-4o-mini",
-                "api_key_env": "sk-proj-raw-secret-123456"
+                "api_key_env": "sk-proj-raw-secret-123456" // gitleaks:allow (intentional negative test)
             })),
         ),
     )

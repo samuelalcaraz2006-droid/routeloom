@@ -39,6 +39,8 @@ const SANDBOX_SURFACE: Surface = {
   object_refs: [],
   direct_object_refs: [],
   edges: [],
+  signals: [],
+  dom_probe_findings: [],
   validated_refs: {},
   created_at: "2026-12-24T10:00:00Z",
   updated_at: "2026-12-24T10:00:00Z",
@@ -129,6 +131,8 @@ const SAMPLE_AUDIT_WITH_LINTS: AuditReport = {
   e2e_covered_surfaces: 0,
   e2e_target_surfaces: 0,
   untested_surface_ids: [],
+  external_findings: [],
+  external_tools_used: [],
   migration_lints: [
     {
       file: "supabase/migrations/20261224_drop_legacy.sql",

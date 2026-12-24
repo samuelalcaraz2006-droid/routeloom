@@ -14,6 +14,15 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     assetsInlineLimit: 0,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "react-vendor": ["react", "react-dom"],
+          xyflow: ["@xyflow/react"],
+          icons: ["lucide-react"],
+        },
+      },
+    },
   },
   test: {
     environment: "jsdom",

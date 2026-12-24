@@ -18,6 +18,78 @@ type SarifRuleMeta = (Option<String>, Option<String>, Vec<String>);
 /// Maximum number of deduplicated external findings retained per report.
 pub const MAX_EXTERNAL_FINDINGS: usize = 300;
 
+/// Maximum number of findings reserved per tool during priority truncation.
+pub const PER_TOOL_RESERVE_LIMIT: usize = 40;
+
+/// Returns `true` when `file_path` points inside ephemeral `.routeloom/local/` state.
+#[must_use]
+pub fn is_ephemeral_routeloom_path(file_path: &str) -> bool {
+    let norm = file_path.replace('\\', "/");
+    let trimmed = norm.strip_prefix("./").unwrap_or(&norm);
+    trimmed.starts_with(".routeloom/local/") || trimmed.contains("/.routeloom/local/")
+}
+
+/// Applies security-first, fair per-tool prioritization and caps findings at `limit`.
+///
+/// Filters out ephemeral `.routeloom/local/` files, reserves up to [`PER_TOOL_RESERVE_LIMIT`]
+/// top-priority items per distinct tool so noisy linters never evict security findings, then
+/// fills remaining slots globally in priority order.
+#[must_use]
+pub fn prioritize_and_cap_findings(
+    findings: Vec<ExternalAuditFinding>,
+    limit: usize,
+) -> Vec<ExternalAuditFinding> {
+    let mut filtered: Vec<ExternalAuditFinding> = findings
+        .into_iter()
+        .filter(|f| {
+            f.file_path
+                .as_deref()
+                .is_none_or(|fp| !is_ephemeral_routeloom_path(fp))
+        })
+        .collect();
+
+    let priority_cmp = |a: &ExternalAuditFinding, b: &ExternalAuditFinding| {
+        severity_rank(a.severity)
+            .cmp(&severity_rank(b.severity))
+            .then_with(|| (a.axis != "security").cmp(&(b.axis != "security")))
+            .then_with(|| {
+                let a_unlinked = a.surface_ids.is_empty() && a.object_ids.is_empty();
+                let b_unlinked = b.surface_ids.is_empty() && b.object_ids.is_empty();
+                a_unlinked.cmp(&b_unlinked)
+            })
+            .then_with(|| a.tool.cmp(&b.tool))
+            .then_with(|| a.file_path.cmp(&b.file_path))
+            .then_with(|| a.url.cmp(&b.url))
+            .then_with(|| a.rule_id.cmp(&b.rule_id))
+    };
+
+    filtered.sort_by(priority_cmp);
+
+    let mut per_tool_count: BTreeMap<String, usize> = BTreeMap::new();
+    let mut reserved = Vec::with_capacity(filtered.len().min(limit));
+    let mut overflow = Vec::new();
+
+    for item in filtered {
+        let count = per_tool_count.entry(item.tool.clone()).or_insert(0);
+        if *count < PER_TOOL_RESERVE_LIMIT && reserved.len() < limit {
+            *count += 1;
+            reserved.push(item);
+        } else {
+            overflow.push(item);
+        }
+    }
+
+    for item in overflow {
+        if reserved.len() >= limit {
+            break;
+        }
+        reserved.push(item);
+    }
+
+    reserved.sort_by(priority_cmp);
+    reserved
+}
+
 /// Computes a deterministic 16-hex-char BLAKE3 identifier for an external finding.
 #[must_use]
 pub fn deterministic_external_finding_id(
@@ -612,10 +684,11 @@ pub fn correlate_external_findings(
     let mut dedup: BTreeMap<String, ExternalAuditFinding> = BTreeMap::new();
     for mut finding in findings {
         if let Some(fp) = &finding.file_path {
-            finding.file_path = Some(strip_repo_root(
-                &normalize_relative_path(fp),
-                norm_root.as_deref(),
-            ));
+            let norm = strip_repo_root(&normalize_relative_path(fp), norm_root.as_deref());
+            if is_ephemeral_routeloom_path(&norm) {
+                continue;
+            }
+            finding.file_path = Some(norm);
         }
 
         let mut matched_surfaces: BTreeSet<SurfaceId> =
@@ -708,17 +781,8 @@ pub fn correlate_external_findings(
         }
     }
 
-    let mut out: Vec<ExternalAuditFinding> = dedup.into_values().collect();
-    out.sort_by(|a, b| {
-        severity_rank(a.severity)
-            .cmp(&severity_rank(b.severity))
-            .then_with(|| a.tool.cmp(&b.tool))
-            .then_with(|| a.file_path.cmp(&b.file_path))
-            .then_with(|| a.url.cmp(&b.url))
-            .then_with(|| a.rule_id.cmp(&b.rule_id))
-    });
-    out.truncate(MAX_EXTERNAL_FINDINGS);
-    out
+    let out: Vec<ExternalAuditFinding> = dedup.into_values().collect();
+    prioritize_and_cap_findings(out, MAX_EXTERNAL_FINDINGS)
 }
 
 /// Appends correlated external audit findings for `surface_id` to a Page Contract Markdown string.
@@ -1148,5 +1212,72 @@ mod tests {
             .violations
             .iter()
             .any(|v| v.kind == "external_security_error"));
+    }
+
+    #[test]
+    fn filters_ephemeral_routeloom_local_and_reserves_fair_slots_per_tool() {
+        let graph = sample_graph();
+        let make = |tool: &str, axis: &str, sev: DiagnosticSeverity, idx: usize, fp: &str| {
+            ExternalAuditFinding {
+                id: format!("ef_{tool}_{idx}"),
+                tool: tool.to_owned(),
+                format: ExternalAuditFormat::Sarif,
+                rule_id: format!("rule-{idx}"),
+                axis: axis.to_owned(),
+                severity: sev,
+                message: format!("finding {idx}"),
+                file_path: Some(fp.to_owned()),
+                line: Some(idx + 1),
+                url: None,
+                help_url: None,
+                surface_ids: Vec::new(),
+                object_ids: Vec::new(),
+                zones: Vec::new(),
+            }
+        };
+
+        let mut all = vec![make(
+            "gitleaks",
+            "security",
+            DiagnosticSeverity::Error,
+            999,
+            ".routeloom/local/daemon.json",
+        )];
+        for i in 0..350 {
+            all.push(make(
+                "oxlint",
+                "truth",
+                DiagnosticSeverity::Warning,
+                i,
+                "src/noisy.ts",
+            ));
+        }
+        for i in 0..5 {
+            all.push(make(
+                "gitleaks",
+                "security",
+                DiagnosticSeverity::Warning,
+                i,
+                "scripts/deploy.sh",
+            ));
+        }
+        for i in 0..26 {
+            all.push(make(
+                "osv-scanner",
+                "security",
+                DiagnosticSeverity::Warning,
+                i,
+                "pnpm-lock.yaml",
+            ));
+        }
+
+        let res = correlate_external_findings(&graph, None, all);
+        assert_eq!(res.len(), MAX_EXTERNAL_FINDINGS);
+        assert!(!res
+            .iter()
+            .any(|f| f.file_path.as_deref() == Some(".routeloom/local/daemon.json")));
+        assert_eq!(res.iter().filter(|f| f.tool == "gitleaks").count(), 5);
+        assert_eq!(res.iter().filter(|f| f.tool == "osv-scanner").count(), 26);
+        assert_eq!(res.iter().filter(|f| f.tool == "oxlint").count(), 269);
     }
 }

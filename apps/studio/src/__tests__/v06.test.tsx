@@ -119,6 +119,8 @@ describe("v0.6 Atelier DA Vivant", () => {
         e2e_target_surfaces: 1,
         untested_surface_ids: [],
         migration_lints: [],
+        external_findings: [],
+        external_tools_used: [],
         markdown_brief: "# Audit",
       },
       setToast: vi.fn(),

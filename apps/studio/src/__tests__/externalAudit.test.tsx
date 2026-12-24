@@ -193,4 +193,56 @@ describe("External open-source audit federation UI", () => {
     fireEvent.click(screen.getByRole("button", { name: /Effacer les imports externes/i }));
     await waitFor(() => expect(clearSpy).toHaveBeenCalledTimes(1));
   });
+
+  it("filters external findings by tool and correlated-only toggle", async () => {
+    useStudioStore.setState({
+      auditReport: {
+        ...BASE_AUDIT,
+        external_tools_used: ["gitleaks", "oxlint"],
+        external_findings: [
+          {
+            id: "ef_gl_1",
+            tool: "gitleaks",
+            format: "sarif",
+            rule_id: "generic-api-key",
+            axis: "security",
+            severity: "warning",
+            message: "Secret candidate",
+            file_path: "scripts/deploy.sh",
+            line: 5,
+            surface_ids: [],
+            object_ids: [],
+            zones: [],
+          },
+          {
+            id: "ef_ox_1",
+            tool: "oxlint",
+            format: "sarif",
+            rule_id: "unicorn/no-useless-spread",
+            axis: "truth",
+            severity: "warning",
+            message: "Useless spread",
+            file_path: "apps/web/src/app/(dashboard)/devis/page.tsx",
+            line: 10,
+            surface_ids: [SURFACE.id],
+            object_ids: [],
+            zones: ["sales"],
+          },
+        ],
+      },
+    });
+
+    render(<AuditView />);
+    expect(await screen.findByText("generic-api-key")).toBeTruthy();
+    expect(screen.getByText("unicorn/no-useless-spread")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /gitleaks \(1\)/i }));
+    expect(screen.getByText("generic-api-key")).toBeTruthy();
+    expect(screen.queryByText("unicorn/no-useless-spread")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Tous \(2\)/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Corrélés au graphe uniquement/i }));
+    expect(screen.queryByText("generic-api-key")).toBeNull();
+    expect(screen.getByText("unicorn/no-useless-spread")).toBeTruthy();
+  });
 });

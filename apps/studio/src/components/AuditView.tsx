@@ -90,6 +90,8 @@ export function AuditView() {
   const [importFormat, setImportFormat] = useState<ExternalAuditFormat>("sarif");
   const [runningTools, setRunningTools] = useState(false);
   const [importingExternal, setImportingExternal] = useState(false);
+  const [extToolFilter, setExtToolFilter] = useState<string>("all");
+  const [extCorrelatedOnly, setExtCorrelatedOnly] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -239,6 +241,26 @@ export function AuditView() {
   );
   const externalFindings = auditReport?.external_findings ?? [];
   const externalToolsUsed = auditReport?.external_tools_used ?? [];
+  const externalToolCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const f of externalFindings) {
+      counts.set(f.tool, (counts.get(f.tool) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [externalFindings]);
+  const filteredExternalFindings = useMemo(
+    () =>
+      externalFindings.filter((f) => {
+        if (extToolFilter !== "all" && f.tool !== extToolFilter) {
+          return false;
+        }
+        if (extCorrelatedOnly && f.surface_ids.length === 0 && f.object_ids.length === 0) {
+          return false;
+        }
+        return true;
+      }),
+    [externalFindings, extToolFilter, extCorrelatedOnly],
+  );
 
   const filteredActions = useMemo(() => {
     const items = auditReport?.action_items ?? [];
@@ -1326,8 +1348,61 @@ export function AuditView() {
             les binaires déjà installés sur votre machine.
           </p>
         ) : (
-          <ul className="space-y-2">
-            {externalFindings.slice(0, 40).map((f) => (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setExtToolFilter("all")}
+                aria-pressed={extToolFilter === "all"}
+                className="cursor-pointer rounded-[7px]"
+              >
+                <Chip
+                  tone={extToolFilter === "all" ? "brand" : "neutral"}
+                  mono
+                  className="px-2 py-0.5 text-[10px]"
+                >
+                  Tous ({externalFindings.length})
+                </Chip>
+              </button>
+              {externalToolCounts.map(([tool, count]) => (
+                <button
+                  key={tool}
+                  type="button"
+                  onClick={() => setExtToolFilter(tool)}
+                  aria-pressed={extToolFilter === tool}
+                  className="cursor-pointer rounded-[7px]"
+                >
+                  <Chip
+                    tone={extToolFilter === tool ? "brand" : "neutral"}
+                    mono
+                    className="px-2 py-0.5 text-[10px]"
+                  >
+                    {tool} ({count})
+                  </Chip>
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setExtCorrelatedOnly((v) => !v)}
+                aria-pressed={extCorrelatedOnly}
+                className="cursor-pointer rounded-[7px] ml-auto"
+              >
+                <Chip
+                  tone={extCorrelatedOnly ? "success" : "neutral"}
+                  className="px-2 py-0.5 text-[10px]"
+                >
+                  Corrélés au graphe uniquement
+                </Chip>
+              </button>
+            </div>
+
+            {filteredExternalFindings.length === 0 ? (
+              <p className="text-xs" style={{ color: "var(--text-low)" }}>
+                Aucun constat externe ne correspond aux filtres sélectionnés.
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {filteredExternalFindings.slice(0, 40).map((f) => (
               <li
                 key={f.id}
                 className="rounded-[12px] border p-3 text-xs space-y-1.5"
@@ -1412,7 +1487,9 @@ export function AuditView() {
                 )}
               </li>
             ))}
-          </ul>
+              </ul>
+            )}
+          </div>
         )}
       </section>
 
