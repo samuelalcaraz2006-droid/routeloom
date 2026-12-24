@@ -38,12 +38,12 @@ const TASK_TIER_META: Record<TaskTier, { label: string; tone: Tone }> = {
 function inferZoneTaskTier(
   zone: string,
   riskTier: string,
-  surfaces: Array<{ zone?: string; direct_object_refs: string[] }>,
+  surfaces: Array<{ zone?: string; direct_object_refs?: string[] }>,
 ): TaskTier {
   const zoneSurfaces = surfaces.filter((s) => (s.zone || "général") === zone);
   const uniqueObjects = new Set<string>();
   for (const s of zoneSurfaces) {
-    for (const ref of s.direct_object_refs) {
+    for (const ref of s.direct_object_refs ?? []) {
       uniqueObjects.add(ref);
     }
   }
