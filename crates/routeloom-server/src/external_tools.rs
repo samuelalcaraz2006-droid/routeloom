@@ -346,20 +346,20 @@ pub fn run_external_tool(
         ),
         "gitleaks" => {
             let out = tmp_dir.path().join("gitleaks.sarif");
-            (
-                vec![
-                    "detect".to_owned(),
-                    "--no-banner".to_owned(),
-                    "--report-format".to_owned(),
-                    "sarif".to_owned(),
-                    "--report-path".to_owned(),
-                    out.to_string_lossy().into_owned(),
-                    "--source".to_owned(),
-                    ".".to_owned(),
-                ],
-                Some(out),
-                ExternalAuditFormat::Sarif,
-            )
+            let mut cmd_args = if repo_root.join(".git").exists() {
+                vec!["detect".to_owned(), "--source".to_owned(), ".".to_owned()]
+            } else {
+                vec!["dir".to_owned(), ".".to_owned()]
+            };
+            cmd_args.extend([
+                "--no-banner".to_owned(),
+                "--redact".to_owned(),
+                "--report-format".to_owned(),
+                "sarif".to_owned(),
+                "--report-path".to_owned(),
+                out.to_string_lossy().into_owned(),
+            ]);
+            (cmd_args, Some(out), ExternalAuditFormat::Sarif)
         }
         "osv-scanner" => (
             vec![
