@@ -8,8 +8,9 @@ use routeloom_graph::{DiagnosticScope, DEFAULT_FOCUSED_PACK_BUDGET};
 
 use crate::commands::{
     format_check_sarif, run_check, run_compile, run_dev, run_init, run_mcp, run_pack_entity,
-    run_pack_focused, run_pack_ingestion, run_pack_macro, run_pack_page_contract, run_pack_page_ia,
-    run_proposal_stage, run_scan, CliError, CompileFormat,
+    run_pack_feature_contract, run_pack_focused, run_pack_ingestion, run_pack_macro,
+    run_pack_page_contract, run_pack_page_ia, run_proposal_stage, run_scan, CliError,
+    CompileFormat,
 };
 
 #[derive(Debug, Parser)]
@@ -207,6 +208,12 @@ enum PackCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Emit a ready-to-code multi-surface Markdown implementation brief for a product zone.
+    FeatureContract {
+        zone: String,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -251,6 +258,14 @@ fn dispatch_pack(root: &std::path::Path, command: PackCommand) -> Result<ExitCod
         }
         PackCommand::PageContract { surface_id, json } => {
             let contract = run_pack_page_contract(root, &surface_id)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&contract)?);
+            } else {
+                print!("{}", contract.markdown);
+            }
+        }
+        PackCommand::FeatureContract { zone, json } => {
+            let contract = run_pack_feature_contract(root, &zone)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&contract)?);
             } else {

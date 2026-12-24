@@ -351,3 +351,28 @@ pub struct PageImplementationContract {
     pub markdown: String,
     pub estimated_tokens: usize,
 }
+
+/// Aggregated readiness metrics for a product zone (feature area).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct FeatureReadinessSummary {
+    pub zone: String,
+    pub surface_count: usize,
+    pub intent_covered: usize,
+    pub states_covered_pct: usize,
+    pub wireframe_count: usize,
+    pub rls_protected_objects: usize,
+    pub total_objects: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub parity_avg: Option<usize>,
+    pub readiness_score: usize,
+}
+
+/// Self-contained multi-surface Markdown implementation contract for an entire product zone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct FeatureImplementationContract {
+    pub zone: String,
+    pub surface_count: usize,
+    pub markdown: String,
+    pub estimated_tokens: usize,
+}

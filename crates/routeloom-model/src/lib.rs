@@ -30,7 +30,7 @@ pub use ids::{
     DecisionId, EntityId, ObjectId, PersonaId, ProjectId, ProposalId, RelativePath, RuleId,
     ScenarioId, SurfaceId,
 };
-pub use layout::{CanvasLayout, CanvasNodeLayout};
+pub use layout::{CanvasLayout, CanvasNodeLayout, CanvasNote};
 pub use manifest::{
     AiConfig, BackendScannerConfig, DesignScannerConfig, Manifest, McpDefaultMode, NetworkPolicy,
     NextjsScannerConfig, ProjectMeta, ScannersConfig, SecurityConfig, SqlScannerConfig,
@@ -43,11 +43,12 @@ pub use proposal::{
 };
 pub use protocol::{
     BlastRadiusReport, CompiledBundle, ContextItem, ContextPriority, DaemonEvent, DiagnosticCode,
-    DiagnosticItem, DiagnosticReport, DiagnosticSeverity, EntityStatusSummary, FocusedContextPack,
-    GeneratedTicket, ImpactedNode, MacroDecisionEntry, MacroIndexPack, MacroObjectEntry,
-    MacroPersonaEntry, MacroRuleEntry, MacroScenarioEntry, MacroSurfaceEntry, PageCognitiveBudget,
-    PageGrillQuestion, PageIaBlueprint, PageImplementationContract, PageObjectRanking,
-    PageObjectRole, PagePersonaPreview, RedesignParityReport,
+    DiagnosticItem, DiagnosticReport, DiagnosticSeverity, EntityStatusSummary,
+    FeatureImplementationContract, FeatureReadinessSummary, FocusedContextPack, GeneratedTicket,
+    ImpactedNode, MacroDecisionEntry, MacroIndexPack, MacroObjectEntry, MacroPersonaEntry,
+    MacroRuleEntry, MacroScenarioEntry, MacroSurfaceEntry, PageCognitiveBudget, PageGrillQuestion,
+    PageIaBlueprint, PageImplementationContract, PageObjectRanking, PageObjectRole,
+    PagePersonaPreview, RedesignParityReport,
 };
 pub use rule::{BusinessRule, RuleSeverity};
 pub use scenario::{Scenario, ScenarioStep};
@@ -87,6 +88,14 @@ pub fn all_json_schemas() -> BTreeMap<&'static str, RootSchema> {
         (
             "page-implementation-contract",
             schema_for!(PageImplementationContract),
+        ),
+        (
+            "feature-readiness-summary",
+            schema_for!(FeatureReadinessSummary),
+        ),
+        (
+            "feature-implementation-contract",
+            schema_for!(FeatureImplementationContract),
         ),
     ])
 }

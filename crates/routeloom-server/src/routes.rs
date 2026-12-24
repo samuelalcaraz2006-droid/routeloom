@@ -12,12 +12,12 @@ use rand::RngCore;
 use routeloom_graph::{CompileOptions, DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET};
 use routeloom_model::{
     BusinessRule, CanvasLayout, CompiledBundle, DaemonEvent, Decision, DecisionId, DecisionStatus,
-    DesignContract, DomainObject, EntityId, ErrorCost, Fidelity, ObjectId, PageIaBlueprint,
-    PageImplementationContract, Persona, PersonaId, Proposal, ProposalId, ProposalKind,
-    ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef, RedesignParityReport, RevHash,
-    RuleId, Scenario, ScenarioId, Surface, SurfaceId, SurfaceKind, SurfaceStatus, TechComfort,
-    TrackerLink, TrackerProvider, TrackerTicketStatus, UsageFrequency, WireframeSpec,
-    SCHEMA_VERSION,
+    DesignContract, DomainObject, EntityId, ErrorCost, FeatureImplementationContract,
+    FeatureReadinessSummary, Fidelity, ObjectId, PageIaBlueprint, PageImplementationContract,
+    Persona, PersonaId, Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch,
+    ProposalState, ProposalTargetRef, RedesignParityReport, RevHash, RuleId, Scenario, ScenarioId,
+    Surface, SurfaceId, SurfaceKind, SurfaceStatus, TechComfort, TrackerLink, TrackerProvider,
+    TrackerTicketStatus, UsageFrequency, WireframeSpec, SCHEMA_VERSION,
 };
 use routeloom_ports::{DefaultTrackerExporter, TrackerPort};
 use routeloom_store::ProposalOrigin;
@@ -973,6 +973,26 @@ pub async fn get_surface_page_contract(
     let surface_id: SurfaceId = id_raw.parse()?;
     let guard = read_graph(&state)?;
     Ok(Json(guard.compile_page_contract(&surface_id)?))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FeatureContractQuery {
+    pub zone: String,
+}
+
+pub async fn get_readiness(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<FeatureReadinessSummary>>, ServerError> {
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.compute_feature_readiness()))
+}
+
+pub async fn get_feature_contract(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<FeatureContractQuery>,
+) -> Result<Json<FeatureImplementationContract>, ServerError> {
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.compile_feature_contract(&query.zone)?))
 }
 
 pub async fn list_proposals(

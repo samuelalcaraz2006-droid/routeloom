@@ -885,7 +885,7 @@ describe("RouteLoom Studio components", () => {
 
     useStudioStore.setState({
       surfaces: [appSurface, siteSurface, unclassifiedSurface],
-      layout: { nodes: {} },
+      layout: { nodes: {}, notes: [] },
     });
 
     render(<CanvasView />);

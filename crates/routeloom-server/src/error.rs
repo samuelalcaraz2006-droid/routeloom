@@ -51,7 +51,8 @@ impl ServerError {
             | Self::Graph(
                 routeloom_graph::GraphError::EntityNotFound(_)
                 | routeloom_graph::GraphError::DecisionNotFound(_)
-                | routeloom_graph::GraphError::SurfaceNotFound(_),
+                | routeloom_graph::GraphError::SurfaceNotFound(_)
+                | routeloom_graph::GraphError::ZoneNotFound(_),
             )
             | Self::Store(routeloom_store::StoreError::ProposalNotFound(_)) => {
                 StatusCode::NOT_FOUND

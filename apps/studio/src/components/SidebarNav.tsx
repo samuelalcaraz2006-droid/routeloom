@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import {
   BookOpen,
   Compass,
@@ -44,6 +45,18 @@ export function SidebarNav() {
   const setActiveTab = useStudioStore((s) => s.setActiveTab);
   const sidebarCollapsed = useStudioStore((s) => s.sidebarCollapsed);
   const toggleSidebar = useStudioStore((s) => s.toggleSidebar);
+  const navRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const activeEl = document.activeElement;
+    if (
+      activeEl instanceof HTMLButtonElement &&
+      navRef.current?.contains(activeEl) &&
+      activeEl.dataset.navTab !== activeTab
+    ) {
+      activeEl.blur();
+    }
+  }, [activeTab]);
 
   const surfaces = useStudioStore((s) => s.surfaces);
   const decisions = useStudioStore((s) => s.decisions);
@@ -166,7 +179,11 @@ export function SidebarNav() {
         borderColor: "var(--outline-med)",
       }}
     >
-      <nav aria-label="Vues principales" className="flex-1 space-y-4 overflow-y-auto px-2 py-3">
+      <nav
+        ref={navRef}
+        aria-label="Vues principales"
+        className="flex-1 space-y-4 overflow-y-auto px-2 py-3"
+      >
         {groups.map((group) => (
           <div key={group.title} className="space-y-1">
             {!sidebarCollapsed && (
@@ -185,11 +202,18 @@ export function SidebarNav() {
                   <li key={item.id}>
                     <button
                       type="button"
-                      onClick={() => setActiveTab(item.id)}
+                      data-nav-tab={item.id}
+                      onClick={(e) => {
+                        setActiveTab(item.id);
+                        e.currentTarget.blur();
+                      }}
+                      aria-current={active ? "page" : undefined}
                       aria-pressed={active}
                       aria-label={item.label}
                       title={sidebarCollapsed ? item.label : undefined}
-                      className={`flex w-full cursor-pointer items-center rounded-[10px] border text-xs font-medium transition-colors ${
+                      className={`relative flex w-full cursor-pointer items-center rounded-[10px] border text-xs transition-colors ${
+                        active ? "font-semibold" : "font-medium"
+                      } ${
                         sidebarCollapsed
                           ? "justify-center px-0 py-2"
                           : "justify-between gap-2 px-2.5 py-2"
@@ -200,6 +224,13 @@ export function SidebarNav() {
                         color: active ? "var(--brand-text)" : "var(--text-med)",
                       }}
                     >
+                      {active && !sidebarCollapsed && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-full"
+                          style={{ backgroundColor: "var(--p-brand-500)" }}
+                        />
+                      )}
                       <span className="flex min-w-0 items-center gap-2.5">
                         <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                         {!sidebarCollapsed && <span className="truncate">{item.label}</span>}

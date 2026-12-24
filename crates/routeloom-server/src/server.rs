@@ -111,6 +111,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/design", get(routes::get_design).put(routes::put_design))
         .route("/parity", get(routes::get_parity))
+        .route("/readiness", get(routes::get_readiness))
+        .route("/feature-contract", get(routes::get_feature_contract))
         .route("/layout/flow", post(routes::post_flow_layout))
         .route(
             "/surfaces/{id}/reconcile",

@@ -3,10 +3,10 @@ use std::collections::BTreeMap;
 use chrono::{TimeZone, Utc};
 use routeloom_model::{
     all_json_schemas, BindingConfidence, BindingOrigin, BusinessRule, CanvasLayout,
-    CanvasNodeLayout, CodeBinding, CompiledBundle, Decision, DecisionId, DecisionStatus,
-    DiagnosticReport, DomainObject, EdgeKind, EntityId, ErrorCost, Fidelity, GeneratedTicket,
-    Manifest, ObjectField, ObjectId, OffAppChannel, Persona, PersonaAccessLevel, PersonaId,
-    Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState,
+    CanvasNodeLayout, CanvasNote, CodeBinding, CompiledBundle, Decision, DecisionId,
+    DecisionStatus, DiagnosticReport, DomainObject, EdgeKind, EntityId, ErrorCost, Fidelity,
+    GeneratedTicket, Manifest, ObjectField, ObjectId, OffAppChannel, Persona, PersonaAccessLevel,
+    PersonaId, Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState,
     ProposalTargetRef, ReadingPriority, RelativePath, RevHash, RlsPermissions, RuleId,
     RuleSeverity, Scenario, ScenarioId, ScenarioStep, SqlPolicySummary, StateCoverage, Surface,
     SurfaceArchetype, SurfaceEdge, SurfaceId, SurfaceKind, SurfaceStateKey, SurfaceStates,
@@ -180,6 +180,68 @@ fn validates_off_app_channel_and_finite_layout_coordinates() {
         },
     );
     assert!(layout.validate().is_err());
+
+    let mut note_layout = CanvasLayout::default();
+    note_layout.notes.push(CanvasNote {
+        id: "   ".to_owned(),
+        x: 10.0,
+        y: 20.0,
+        text: "Empty id note".to_owned(),
+        color: "#fef08a".to_owned(),
+        zone: Some("quotes".to_owned()),
+        created_at: "2026-12-24T08:00:00Z".to_owned(),
+    });
+    assert!(note_layout.validate().is_err());
+
+    note_layout.notes[0].id = "note_1".to_owned();
+    note_layout.notes[0].y = f64::INFINITY;
+    assert!(note_layout.validate().is_err());
+}
+
+#[test]
+fn canvas_layout_with_nodes_and_notes_roundtrips_toml_cleanly() {
+    let surf_id = SurfaceId::try_from("surf_01j9srf0000000000000000099".to_owned()).unwrap();
+    let mut layout = CanvasLayout::default();
+    layout.nodes.insert(
+        EntityId::from(surf_id),
+        CanvasNodeLayout {
+            x: 120.5,
+            y: 240.0,
+            collapsed: false,
+            group: Some("billing".to_owned()),
+        },
+    );
+    layout.notes.push(CanvasNote {
+        id: "note_01".to_owned(),
+        x: 40.0,
+        y: -15.5,
+        text: "Verify empty state copy".to_owned(),
+        color: "#fef08a".to_owned(),
+        zone: Some("billing".to_owned()),
+        created_at: "2026-12-24T08:30:00Z".to_owned(),
+    });
+    layout.notes.push(CanvasNote {
+        id: "note_02".to_owned(),
+        x: 320.0,
+        y: 64.0,
+        text: "Unscoped sticky note".to_owned(),
+        color: "#bfdbfe".to_owned(),
+        zone: None,
+        created_at: "2026-12-24T08:31:00Z".to_owned(),
+    });
+
+    layout.validate().unwrap();
+    let serialized =
+        toml::to_string_pretty(&layout).expect("TOML serialize without ValueAfterTable");
+    let parsed: CanvasLayout = toml::from_str(&serialized).expect("TOML parse");
+    assert_eq!(layout, parsed);
+
+    // Empty notes field is skipped on serialization and defaults cleanly when absent.
+    let empty_notes = CanvasLayout::default();
+    let empty_toml = toml::to_string_pretty(&empty_notes).unwrap();
+    assert!(!empty_toml.contains("notes"));
+    let parsed_empty: CanvasLayout = toml::from_str("").unwrap();
+    assert_eq!(parsed_empty.notes, []);
 }
 
 #[test]
@@ -328,7 +390,7 @@ fn v06_proposal_patches_roundtrip_toml_without_value_after_table() {
 #[test]
 fn generates_all_json_schemas() {
     let schemas = all_json_schemas();
-    assert_eq!(schemas.len(), 20);
+    assert_eq!(schemas.len(), 22);
     for (name, schema) in schemas {
         let json = serde_json::to_string(&schema).unwrap();
         assert!(!json.is_empty(), "empty schema for {name}");

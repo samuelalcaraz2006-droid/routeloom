@@ -9,6 +9,8 @@ import type {
   DiagnosticReport,
   DomainObject,
   EntityStatusSummary,
+  FeatureImplementationContract,
+  FeatureReadinessSummary,
   FocusedContextPack,
   MacroIndexPack,
   PageIaBlueprint,
@@ -296,6 +298,11 @@ export const api = {
       body: JSON.stringify(design),
     }),
   fetchParity: () => requestJson<RedesignParityReport[]>("/api/parity"),
+  fetchReadiness: () => requestJson<FeatureReadinessSummary[]>("/api/readiness"),
+  fetchFeatureContract: (zone: string) =>
+    requestJson<FeatureImplementationContract>(
+      `/api/feature-contract?zone=${encodeURIComponent(zone)}`,
+    ),
   applyFlowLayout: (zone?: string) =>
     requestJson<CanvasLayout>("/api/layout/flow", {
       method: "POST",

@@ -65,6 +65,8 @@ export function SpecsExportView() {
   const updateTrackerLink = useStudioStore((s) => s.updateTrackerLink);
   const deleteTrackerLink = useStudioStore((s) => s.deleteTrackerLink);
   const surfaces = useStudioStore((s) => s.surfaces);
+  const featureReadiness = useStudioStore((s) => s.featureReadiness);
+  const copyFeatureContract = useStudioStore((s) => s.copyFeatureContract);
   const personas = useStudioStore((s) => s.personas);
   const decisions = useStudioStore((s) => s.decisions);
   const rules = useStudioStore((s) => s.rules);
@@ -388,7 +390,87 @@ export function SpecsExportView() {
       {/* Main Content */}
       <div className="flex-1 overflow-y-auto p-6">
         {subView === "spec" && (
-          <div className="mx-auto max-w-5xl space-y-4">
+          <div className="mx-auto max-w-5xl space-y-5">
+            {featureReadiness.length > 0 && (
+              <section
+                aria-label="Contrats de Feature par zone"
+                className="at-card space-y-3 rounded-[14px] p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2
+                      className="font-display text-sm font-semibold"
+                      style={{ color: "var(--text-high)" }}
+                    >
+                      Contrats de Feature par zone
+                    </h2>
+                    <p className="text-[11px]" style={{ color: "var(--text-med)" }}>
+                      Export multi-surfaces autonome (intention, états, wireframes, règles et RLS)
+                      prêt à coller dans un agent de code.
+                    </p>
+                  </div>
+                  <Chip tone="neutral" mono className="tabular-nums px-1.5 py-0 text-[10px]">
+                    {featureReadiness.length} zone{featureReadiness.length > 1 ? "s" : ""}
+                  </Chip>
+                </div>
+
+                <ul className="divide-y" style={{ borderColor: "var(--outline-low)" }}>
+                  {featureReadiness.map((item) => {
+                    const tone: Tone =
+                      item.readiness_score >= 80
+                        ? "success"
+                        : item.readiness_score >= 45
+                          ? "warning"
+                          : "danger";
+                    return (
+                      <li
+                        key={item.zone}
+                        className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs"
+                        style={{ borderColor: "var(--outline-low)" }}
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <code
+                              className="font-mono-code font-semibold"
+                              style={{ color: "var(--text-high)" }}
+                            >
+                              {item.zone}
+                            </code>
+                            <Chip tone={tone} mono className="tabular-nums px-1.5 py-0 text-[10px]">
+                              {item.readiness_score}%
+                            </Chip>
+                          </div>
+                          <div
+                            className="tabular-nums flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px]"
+                            style={{ color: "var(--text-med)" }}
+                          >
+                            <span>
+                              {item.surface_count} surface{item.surface_count > 1 ? "s" : ""}
+                            </span>
+                            <span>
+                              {item.intent_covered}/{item.surface_count} intentions
+                            </span>
+                            <span>{item.states_covered_pct}% états</span>
+                            <span>
+                              {item.wireframe_count} wireframe{item.wireframe_count > 1 ? "s" : ""}
+                            </span>
+                          </div>
+                        </div>
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          onClick={() => void copyFeatureContract(item.zone)}
+                        >
+                          <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Copier Contrat Feature</span>
+                        </Button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
+
             {compiledBundle ? (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2">

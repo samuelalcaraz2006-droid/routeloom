@@ -30,6 +30,9 @@ pub enum ModelError {
     #[error("non-finite coordinate for canvas node `{0}`")]
     NonFiniteCoordinate(String),
 
+    #[error("invalid canvas note: {0}")]
+    InvalidCanvasNote(String),
+
     #[error("serialization failed: {0}")]
     Serialization(String),
 }

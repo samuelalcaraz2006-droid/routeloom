@@ -3,6 +3,7 @@
 
 pub mod compiler;
 pub mod error;
+pub mod feature_contract;
 pub mod flow_layout;
 pub mod graph;
 pub mod packs;

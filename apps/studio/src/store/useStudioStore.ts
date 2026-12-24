@@ -3,12 +3,15 @@ import type {
   BlastRadiusReport,
   BusinessRule,
   CanvasLayout,
+  CanvasNote,
   CompiledBundle,
   DaemonEvent,
   Decision,
   DiagnosticReport,
   DomainObject,
   DesignContract,
+  FeatureImplementationContract,
+  FeatureReadinessSummary,
   PageIaBlueprint,
   PageImplementationContract,
   Persona,
@@ -50,6 +53,7 @@ export interface StudioState {
   objects: DomainObject[];
   design: DesignContract | null;
   parityReports: RedesignParityReport[];
+  featureReadiness: FeatureReadinessSummary[];
   trackerLinks: TrackerLink[];
   previewProfiles: PreviewProfile[];
   compiledBundle: CompiledBundle | null;
@@ -108,6 +112,9 @@ export interface StudioState {
 
   runScan: (apply?: boolean) => Promise<ScanResponse | null>;
   updateNodePosition: (id: string, x: number, y: number) => Promise<void>;
+  addCanvasNote: (note: CanvasNote) => Promise<void>;
+  updateCanvasNote: (id: string, patch: Partial<CanvasNote>) => Promise<void>;
+  deleteCanvasNote: (id: string) => Promise<void>;
   createSurface: (surface: Surface) => Promise<Surface>;
   updateSurface: (surface: Surface) => Promise<Surface>;
   deleteSurface: (id: string) => Promise<void>;
@@ -134,6 +141,8 @@ export interface StudioState {
   fetchPageIaPack: (surfaceId: string) => Promise<Record<string, unknown> | null>;
   fetchPageContract: (surfaceId: string) => Promise<PageImplementationContract | null>;
   copyPageContract: (surfaceId: string) => Promise<void>;
+  fetchFeatureContract: (zone: string) => Promise<FeatureImplementationContract | null>;
+  copyFeatureContract: (zone: string) => Promise<void>;
   applyFlowLayout: (zone?: string) => Promise<void>;
   saveDesignContract: (design: DesignContract) => Promise<DesignContract>;
   exportLinearDryRun: () => Promise<LinearExportResponse | null>;
@@ -158,7 +167,7 @@ export interface StudioState {
 const CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz";
 
 export function generateUlidId(
-  prefix: "dec" | "surf" | "prop" | "pers" | "scen" | "rm" | "obj" | "trk",
+  prefix: "dec" | "surf" | "prop" | "pers" | "scen" | "rm" | "obj" | "trk" | "note",
 ): string {
   // First char 0..7 keeps the 128-bit ULID valid.
   let out = "01j9";
@@ -185,6 +194,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   objects: [],
   design: null,
   parityReports: [],
+  featureReadiness: [],
   trackerLinks: [],
   previewProfiles: [],
   compiledBundle: null,
@@ -193,7 +203,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   focusedRuleId: null,
   statuses: {},
   missingRefs: [],
-  layout: { nodes: {} },
+  layout: { nodes: {}, notes: [] },
   proposals: [],
   diagnostics: null,
   activeTab: "canvas",
@@ -217,17 +227,21 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   loadAll: async () => {
     set({ loading: true, error: null });
     try {
-      const [graph, proposals, diagnostics, previewProfiles, parityReports] = await Promise.all([
-        api.fetchGraph(),
-        api.fetchProposals(),
-        api.fetchCheck("all"),
-        Promise.resolve()
-          .then(() => api.fetchPreviewProfiles())
-          .catch(() => [] as PreviewProfile[]),
-        Promise.resolve()
-          .then(() => api.fetchParity())
-          .catch(() => [] as RedesignParityReport[]),
-      ]);
+      const [graph, proposals, diagnostics, previewProfiles, parityReports, featureReadiness] =
+        await Promise.all([
+          api.fetchGraph(),
+          api.fetchProposals(),
+          api.fetchCheck("all"),
+          Promise.resolve()
+            .then(() => api.fetchPreviewProfiles())
+            .catch(() => [] as PreviewProfile[]),
+          Promise.resolve()
+            .then(() => api.fetchParity())
+            .catch(() => [] as RedesignParityReport[]),
+          Promise.resolve()
+            .then(() => api.fetchReadiness())
+            .catch(() => [] as FeatureReadinessSummary[]),
+        ]);
       const statuses: Record<string, StaleStatus> = {};
       for (const s of graph.statuses) {
         statuses[s.id] = s.stale;
@@ -241,11 +255,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         objects: graph.objects ?? [],
         design: graph.design ?? null,
         parityReports: Array.isArray(parityReports) ? parityReports : [],
+        featureReadiness: Array.isArray(featureReadiness) ? featureReadiness : [],
         trackerLinks: graph.tracker_links ?? [],
         previewProfiles: Array.isArray(previewProfiles) ? previewProfiles : [],
         statuses,
         missingRefs: graph.missing_refs,
-        layout: graph.layout,
+        layout: {
+          nodes: graph.layout?.nodes ?? {},
+          notes: graph.layout?.notes ?? [],
+        },
         proposals,
         diagnostics,
         loading: false,
@@ -260,12 +278,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   refreshGraph: async () => {
     try {
-      const [graph, diagnostics, parityReports] = await Promise.all([
+      const [graph, diagnostics, parityReports, featureReadiness] = await Promise.all([
         api.fetchGraph(),
         api.fetchCheck("all"),
         Promise.resolve()
           .then(() => api.fetchParity())
           .catch(() => [] as RedesignParityReport[]),
+        Promise.resolve()
+          .then(() => api.fetchReadiness())
+          .catch(() => [] as FeatureReadinessSummary[]),
       ]);
       const statuses: Record<string, StaleStatus> = {};
       for (const s of graph.statuses) {
@@ -280,10 +301,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         objects: graph.objects ?? [],
         design: graph.design ?? null,
         parityReports: Array.isArray(parityReports) ? parityReports : [],
+        featureReadiness: Array.isArray(featureReadiness) ? featureReadiness : [],
         trackerLinks: graph.tracker_links ?? [],
         statuses,
         missingRefs: graph.missing_refs,
-        layout: graph.layout,
+        layout: {
+          nodes: graph.layout?.nodes ?? {},
+          notes: graph.layout?.notes ?? [],
+        },
         diagnostics,
         error: null,
       });
@@ -428,12 +453,59 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           group: prev?.group,
         },
       },
+      notes: current.notes ?? [],
     };
     set({ layout: nextLayout });
     try {
       await api.saveLayout(nextLayout);
     } catch (err) {
       set({ error: err instanceof Error ? err.message : "Impossible d'enregistrer le layout" });
+    }
+  },
+
+  addCanvasNote: async (note) => {
+    const current = get().layout;
+    const nextLayout: CanvasLayout = {
+      nodes: current.nodes,
+      notes: [...(current.notes ?? []), note],
+    };
+    set({ layout: nextLayout });
+    try {
+      await api.saveLayout(nextLayout);
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : "Impossible d'ajouter la note" });
+    }
+  },
+
+  updateCanvasNote: async (id, patch) => {
+    const current = get().layout;
+    const nextLayout: CanvasLayout = {
+      nodes: current.nodes,
+      notes: (current.notes ?? []).map((note) =>
+        note.id === id ? { ...note, ...patch, id } : note,
+      ),
+    };
+    set({ layout: nextLayout });
+    try {
+      await api.saveLayout(nextLayout);
+    } catch (err) {
+      set({
+        error: err instanceof Error ? err.message : "Impossible de mettre à jour la note",
+      });
+    }
+  },
+
+  deleteCanvasNote: async (id) => {
+    const current = get().layout;
+    const nextLayout: CanvasLayout = {
+      nodes: current.nodes,
+      notes: (current.notes ?? []).filter((note) => note.id !== id),
+    };
+    set({ layout: nextLayout });
+    try {
+      await api.saveLayout(nextLayout);
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : "Impossible de supprimer la note" });
     }
   },
 
@@ -651,6 +723,33 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
     set({
       toast: `Contrat de Page copié (${contract.estimated_tokens} tokens).`,
+    });
+  },
+
+  fetchFeatureContract: async (zone) => {
+    try {
+      const contract = await api.fetchFeatureContract(zone);
+      set({ error: null });
+      return contract;
+    } catch (err) {
+      set({
+        error:
+          err instanceof Error ? err.message : "Échec du chargement du Contrat de Feature",
+      });
+      return null;
+    }
+  },
+
+  copyFeatureContract: async (zone) => {
+    const contract = await get().fetchFeatureContract(zone);
+    if (!contract) {
+      return;
+    }
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(contract.markdown);
+    }
+    set({
+      toast: `Contrat Feature « ${zone} » copié (${contract.estimated_tokens} tokens).`,
     });
   },
 

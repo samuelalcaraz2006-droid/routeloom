@@ -25,7 +25,7 @@ fn parse_resp(raw: Option<String>) -> Value {
 async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     let dir = init_fixture_repo();
 
-    // ReadOnly mode exposes 7 tools and blocks propose_change.
+    // ReadOnly mode exposes 9 tools and blocks propose_change.
     let mut ro = McpServer::new(dir.path(), McpMode::ReadOnly);
     let list_ro = parse_resp(
         ro.handle_line(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string())
@@ -33,7 +33,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     );
     assert_eq!(
         list_ro["result"]["tools"].as_array().expect("tools").len(),
-        8
+        9
     );
 
     let blocked = parse_resp(
@@ -59,7 +59,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     );
     assert_eq!(blocked["error"]["code"], -32602);
 
-    // Propose mode exposes 8 tools and rejects oversized / unknown fields / invalid off_app patch.
+    // Propose mode exposes 10 tools and rejects oversized / unknown fields / invalid off_app patch.
     let mut rw = McpServer::new(dir.path(), McpMode::Propose).with_rate_limit(3);
     let propose_tools = parse_resp(
         rw.handle_line(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string())
@@ -70,7 +70,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
             .as_array()
             .expect("tools")
             .len(),
-        9
+        10
     );
 
     let unknown = parse_resp(
@@ -539,5 +539,82 @@ async fn mcp_bridge_relays_read_page_ia_pack_to_compact_pack_route() {
     );
     assert!(content["instructions"].is_string());
 
+    running.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn mcp_read_feature_contract_standalone_and_bridged() {
+    let dir = init_fixture_repo();
+    let store = RepoStore::new(dir.path());
+    let mut surface = seed_orders_surface(&store);
+    surface.zone = Some("app/orders".to_owned());
+    store.save_surface(&mut surface).expect("update zone");
+
+    // Standalone call handles zones containing `/`.
+    let mut mcp = McpServer::new(dir.path(), McpMode::ReadOnly);
+    let standalone = parse_resp(
+        mcp.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "read_feature_contract",
+                    "arguments": { "zone": "app/orders" }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    );
+    assert_eq!(standalone["result"]["isError"], false);
+    assert_eq!(
+        standalone["result"]["structuredContent"]["zone"],
+        "app/orders"
+    );
+    assert!(standalone["result"]["structuredContent"]["markdown"]
+        .as_str()
+        .expect("md")
+        .contains("Orders"));
+
+    // Unknown zone fails cleanly with -32602.
+    let missing = parse_resp(
+        mcp.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "read_feature_contract",
+                    "arguments": { "zone": "nope" }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    );
+    assert_eq!(missing["error"]["code"], -32602);
+
+    // Bridged call relays through the live daemon with query encoding.
+    let mut cfg = ServerConfig::new(dir.path());
+    cfg.port = 0;
+    let running = spawn_server(cfg).await.expect("spawn daemon");
+    let bridged = parse_resp(
+        mcp.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "read_feature_contract",
+                    "arguments": { "zone": "app/orders" }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    );
+    assert_eq!(bridged["result"]["isError"], false);
+    assert_eq!(bridged["result"]["structuredContent"]["zone"], "app/orders");
     running.shutdown().await.expect("shutdown");
 }

@@ -14,8 +14,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use crate::bridge::LoopbackBridge;
 use crate::tools::{
     tool_definitions, validate_proposal_patch, McpMode, ProposeChangeParams, ReadContextPackParams,
-    ReadDiagnosticsParams, ReadEntityParams, ReadIngestionPackParams, ReadMacroIndexParams,
-    ReadPageContractParams, ReadPageIaPackParams, SimulateBlastRadiusParams,
+    ReadDiagnosticsParams, ReadEntityParams, ReadFeatureContractParams, ReadIngestionPackParams,
+    ReadMacroIndexParams, ReadPageContractParams, ReadPageIaPackParams, SimulateBlastRadiusParams,
 };
 
 /// Hard maximum incoming JSON-RPC request size (`64 KiB`).
@@ -169,6 +169,7 @@ impl McpServer {
             "read_ingestion_pack" => self.call_read_ingestion_pack(args).await,
             "read_page_ia_pack" => self.call_read_page_ia_pack(args).await,
             "read_page_contract" => self.call_read_page_contract(args).await,
+            "read_feature_contract" => self.call_read_feature_contract(args).await,
             "read_context_pack" => self.call_read_context_pack(args).await,
             "read_entity" => self.call_read_entity(args).await,
             "read_diagnostics" => self.call_read_diagnostics(args).await,
@@ -263,6 +264,29 @@ impl McpServer {
         let graph = self.load_graph()?;
         let contract = graph
             .compile_page_contract(&surface_id)
+            .map_err(|err| (-32602, err.to_string()))?;
+        serde_json::to_value(contract).map_err(|err| (-32603, err.to_string()))
+    }
+
+    async fn call_read_feature_contract(&self, args: Value) -> Result<Value, (i64, String)> {
+        let params: ReadFeatureContractParams = parse_args(args)?;
+        let zone = params.zone.trim();
+        if zone.is_empty() {
+            return Err((-32602, "zone cannot be empty".to_owned()));
+        }
+
+        if let Some(bridge) = LoopbackBridge::connect_if_alive(&self.store).await {
+            let encoded = encode_query_component(zone);
+            let uri = format!("/api/feature-contract?zone={encoded}");
+            if let Ok((status, val)) = bridge.request(Method::GET, &uri, None).await {
+                if status.is_success() {
+                    return Ok(val);
+                }
+            }
+        }
+        let graph = self.load_graph()?;
+        let contract = graph
+            .compile_feature_contract(zone)
             .map_err(|err| (-32602, err.to_string()))?;
         serde_json::to_value(contract).map_err(|err| (-32603, err.to_string()))
     }
@@ -450,6 +474,19 @@ impl McpServer {
 
 fn parse_args<T: DeserializeOwned>(args: Value) -> Result<T, (i64, String)> {
     serde_json::from_value(args).map_err(|err| (-32602, format!("invalid parameters: {err}")))
+}
+
+fn encode_query_component(input: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
 }
 
 fn rpc_result(id: &Value, result: &Value) -> String {

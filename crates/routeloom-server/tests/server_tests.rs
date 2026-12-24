@@ -2015,3 +2015,94 @@ async fn delete_surface_and_decision_remove_entities_and_layout() {
     assert_eq!(graph["surfaces"].as_array().expect("surfaces").len(), 0);
     assert_eq!(graph["decisions"].as_array().expect("decisions").len(), 0);
 }
+
+#[tokio::test]
+async fn readiness_feature_contract_and_canvas_notes_roundtrip() {
+    let (_dir, state, router) = setup_repo();
+
+    let mut v1 = make_surface("surf_01j9fc00000000000000000101", "Billing", None);
+    v1.zone = Some("app".to_owned());
+    v1.summary = "Manage billing subscriptions".to_owned();
+    v1.code_binding = Some(routeloom_model::CodeBinding {
+        route_pattern: "/app/billing".to_owned(),
+        entry_file: "app/billing/page.tsx".parse().expect("entry"),
+        fingerprint: "11111111".to_owned(),
+        origin: routeloom_model::BindingOrigin::ScannerNextjs,
+        confidence: routeloom_model::BindingConfidence::Exact,
+    });
+
+    let mut v2 = make_surface("surf_01j9fc00000000000000000102", "Billing V2", None);
+    v2.zone = Some("app/v2".to_owned());
+    v2.summary = "Discovered route /app/v2/billing".to_owned();
+    v2.replaces_surface_id = Some(v1.id.clone());
+    v2.code_binding = Some(routeloom_model::CodeBinding {
+        route_pattern: "/app/v2/billing".to_owned(),
+        entry_file: "app/v2/billing/page.tsx".parse().expect("entry"),
+        fingerprint: "22222222".to_owned(),
+        origin: routeloom_model::BindingOrigin::ScannerNextjs,
+        confidence: routeloom_model::BindingConfidence::Exact,
+    });
+
+    state.store.save_surface(&mut v1).expect("save v1");
+    state.store.save_surface(&mut v2).expect("save v2");
+    state.reload_graph().expect("reload");
+
+    // GET /api/readiness returns both zones with scores and parity avg.
+    let (status, _, readiness) =
+        send(&router, authed_req(Method::GET, "/api/readiness", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let zones = readiness.as_array().expect("zones array");
+    assert_eq!(zones.len(), 2);
+    let app_zone = zones.iter().find(|z| z["zone"] == "app").expect("app");
+    assert_eq!(app_zone["intent_covered"], 1);
+    assert!(app_zone["parity_avg"].is_number());
+    let v2_zone = zones
+        .iter()
+        .find(|z| z["zone"] == "app/v2")
+        .expect("app/v2");
+    assert_eq!(v2_zone["intent_covered"], 0);
+
+    // GET /api/feature-contract?zone=app/v2 handles slash in zone cleanly.
+    let (status, _, contract) = send(
+        &router,
+        authed_req(Method::GET, "/api/feature-contract?zone=app%2Fv2", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(contract["zone"], "app/v2");
+    assert_eq!(contract["surface_count"], 1);
+    assert!(contract["markdown"]
+        .as_str()
+        .expect("md")
+        .contains("Billing V2"));
+
+    // Unknown zone returns 404.
+    let (status, _, _) = send(
+        &router,
+        authed_req(Method::GET, "/api/feature-contract?zone=missing", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // PUT /api/layout persists CanvasNote sticky notes cleanly.
+    let mut layout = CanvasLayout::default();
+    layout.notes.push(routeloom_model::CanvasNote {
+        id: "note_1".to_owned(),
+        x: 50.0,
+        y: 80.0,
+        text: "Check empty state".to_owned(),
+        color: "#fef08a".to_owned(),
+        zone: Some("app/v2".to_owned()),
+        created_at: "2026-12-24T08:30:00Z".to_owned(),
+    });
+    let (status, _, saved) = send(
+        &router,
+        authed_req(Method::PUT, "/api/layout", Some(json!(layout))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["notes"][0]["id"], "note_1");
+
+    let (_, _, graph) = send(&router, authed_req(Method::GET, "/api/graph", None)).await;
+    assert_eq!(graph["layout"]["notes"][0]["text"], "Check empty state");
+}

@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import {
   ArrowRight,
   CheckCheck,
+  ClipboardCopy,
   GitCompareArrows,
   LayoutGrid,
   Map as MapIcon,
@@ -22,6 +23,8 @@ export function CockpitView() {
   const objects = useStudioStore((s) => s.objects);
   const proposals = useStudioStore((s) => s.proposals);
   const parityReports = useStudioStore((s) => s.parityReports);
+  const featureReadiness = useStudioStore((s) => s.featureReadiness);
+  const copyFeatureContract = useStudioStore((s) => s.copyFeatureContract);
   const design = useStudioStore((s) => s.design);
 
   const setActiveTab = useStudioStore((s) => s.setActiveTab);
@@ -68,6 +71,11 @@ export function CockpitView() {
           );
     return { withIntent, stateRate, missing, rlsEnabled, avgParity };
   }, [surfaces, objects, parityReports]);
+
+  const readinessByZone = useMemo(
+    () => new Map(featureReadiness.map((r) => [r.zone, r])),
+    [featureReadiness],
+  );
 
   const zones = useMemo(() => {
     const map = new Map<string, { count: number; missing: number; withIntent: number }>();
@@ -351,29 +359,80 @@ export function CockpitView() {
             Explorer par zone ({zones.length})
           </h2>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-            {zones.map(([zone, stat]) => (
-              <button
-                key={zone}
-                type="button"
-                onClick={() => openCanvasZone(zone)}
-                className="at-card flex cursor-pointer flex-col gap-1.5 rounded-[12px] p-3.5 text-left transition-colors hover:border-[var(--brand-border)]"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <code className="font-mono-code truncate text-xs font-semibold" style={{ color: "var(--text-high)" }}>
-                    {zone}
-                  </code>
-                  <Chip tone="neutral" mono className="tabular-nums px-1.5 py-0 text-[10px]">
-                    {stat.count}
-                  </Chip>
+            {zones.map(([zone, stat]) => {
+              const readiness = readinessByZone.get(zone);
+              const readinessTone =
+                readiness && readiness.readiness_score >= 80
+                  ? "success"
+                  : readiness && readiness.readiness_score >= 45
+                    ? "warning"
+                    : "danger";
+              return (
+                <div
+                  key={zone}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openCanvasZone(zone)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      openCanvasZone(zone);
+                    }
+                  }}
+                  className="at-card flex cursor-pointer flex-col gap-2 rounded-[12px] p-3.5 text-left transition-colors hover:border-[var(--brand-border)]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <code
+                      className="font-mono-code truncate text-xs font-semibold"
+                      style={{ color: "var(--text-high)" }}
+                    >
+                      {zone}
+                    </code>
+                    <Chip tone="neutral" mono className="tabular-nums px-1.5 py-0 text-[10px]">
+                      {stat.count}
+                    </Chip>
+                  </div>
+                  <div
+                    className="flex items-center justify-between text-[11px]"
+                    style={{ color: "var(--text-med)" }}
+                  >
+                    <span>
+                      {stat.withIntent}/{stat.count} documentées
+                    </span>
+                    {stat.missing > 0 && (
+                      <span style={{ color: "var(--warning-text)" }}>{stat.missing} trous</span>
+                    )}
+                  </div>
+                  <div
+                    className="mt-auto flex flex-wrap items-center justify-between gap-1.5 border-t pt-2"
+                    style={{ borderColor: "var(--outline-low)" }}
+                  >
+                    {readiness ? (
+                      <Chip
+                        tone={readinessTone}
+                        mono
+                        className="tabular-nums px-1.5 py-0 text-[10px]"
+                      >
+                        Prêt à coder · {readiness.readiness_score}%
+                      </Chip>
+                    ) : (
+                      <span />
+                    )}
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void copyFeatureContract(zone);
+                      }}
+                    >
+                      <ClipboardCopy className="h-3 w-3" aria-hidden="true" />
+                      <span>Contrat Feature</span>
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex items-center justify-between text-[11px]" style={{ color: "var(--text-med)" }}>
-                  <span>{stat.withIntent}/{stat.count} documentées</span>
-                  {stat.missing > 0 && (
-                    <span style={{ color: "var(--warning-text)" }}>{stat.missing} trous</span>
-                  )}
-                </div>
-              </button>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}

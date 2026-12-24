@@ -1,0 +1,64 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "FeatureReadinessSummary",
+  "description": "Aggregated readiness metrics for a product zone (feature area).",
+  "type": "object",
+  "required": [
+    "intent_covered",
+    "readiness_score",
+    "rls_protected_objects",
+    "states_covered_pct",
+    "surface_count",
+    "total_objects",
+    "wireframe_count",
+    "zone"
+  ],
+  "properties": {
+    "intent_covered": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "parity_avg": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "readiness_score": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "rls_protected_objects": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "states_covered_pct": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "surface_count": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "total_objects": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "wireframe_count": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "zone": {
+      "type": "string"
+    }
+  }
+}

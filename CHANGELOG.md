@@ -8,6 +8,23 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce pr
 
 ### Added
 
+- **Canvas spatial 2D & notes adhésives persistantes (`routeloom-model`, `apps/studio`)** :
+  - Connexions interactives entre cartes (`ConnectionMode.Loose`, poignées `state:<key>` agrandies, `onConnect` persistant les transitions `navigation`), édition/suppression via `CanvasEdgePopover` et raccourcis `Delete`/`Backspace`/`Escape`.
+  - Cadres de zone non interactifs (`CanvasZoneFrame`) en vue `Toutes`, `<MiniMap />` dimensionnée et lisible (81+ nœuds), recherche rapide **« Aller à une page… »**, auto-`fitView` et pile locale Annuler/Rétablir (`⌘Z`/`⌘⇧Z`, `Ctrl+Z`/`Ctrl+Shift+Z`, max 20 entrées).
+  - Notes adhésives `CanvasNote` persistées dans `.routeloom/canvas/layout.toml` (exclues de `rev_hash`) avec bouton **`+ Note`** centré sur la vue, édition texte/couleur (`amber`/`blue`/`green`/`rose`), suppression et filtrage par zone.
+- **Atelier Wireframe visuel & Grill-me interactif (`apps/studio`)** :
+  - Rendu maquette basse-fidélité des 10 blocs sémantiques (`BlockVisualCard`), coque navigateur/mobile avec toggle **`Desktop` / `Mobile`**, simulation des 5 états (`Normal`, `Vide`, `Chargement`, `Erreur`, `Non autorisé`), réorganisation glisser-déposer (`P1/P2/P3`), layout `Split` sans troncature et inspecteur latéral `BlockInspectorPanel`.
+  - Panneau `InteractiveGrillPanel` permettant de transformer chaque réponse en 1 clic en `Décision` (`DEC-XXX`), `Règle métier` (`RM-XXX`), mise à jour d'`Intention` ou ajout d'un `bloc P2` avec badges de confirmation inline.
+- **Onboarding guidé Day-0 (`WelcomeView.tsx`)** :
+  - Action **« Générer un parcours initial (3 écrans reliés) »** créant `DEC-001`, 1 Persona et 3 Surfaces fantômes reliées (`Entrée → Liste → Détail`) disposées de gauche à droite sur le Canvas.
+- **Score de préparation & Contrats de Feature multi-surfaces (`routeloom-model`, `routeloom-graph`, `routeloom-server`, `routeloom-mcp`, `routeloom-cli`, `apps/studio`)** :
+  - Nouveaux contrats `FeatureReadinessSummary` et `FeatureImplementationContract` (22 schémas JSON au total) exposés en HTTP (`GET /api/readiness`, `GET /api/feature-contract?zone=<zone>`), CLI (`routeloom pack feature-contract <zone> [--json]`) et MCP (`read_feature_contract`).
+  - Badges **`Prêt à coder · XX%`** et bouton **`Contrat Feature`** sans navigation sur les cartes de zone du `Cockpit`, plus section **`Contrats de Feature par zone`** dans `SpecsExportView`.
+
+### Fixed
+
+- Favicon SVG inline (`data:image/svg+xml`) dans `apps/studio/index.html` pour éliminer l'erreur console HTTP 404 sur `/favicon.ico` (compatible CSP `img-src 'self' data:`), et corrections d'ergonomie en revue live (dimensionnement `<MiniMap />`, placement `+ Note`, hauteur minimale `InteractiveGrillPanel` et empilement `P3` en mode `Split`).
+
 - **Canvas orienté flux & sous-zones agnostiques (`routeloom-scanner-nextjs`, `routeloom-graph`, `routeloom-server`, `apps/studio`)** :
   - Détection post-scan générique de sous-zones (`refine_subzones`) lorsqu'un sous-préfixe statique regroupe une sous-application distincte (`>= 4` pages, `>= 3` enfants statiques distincts, `>= 4` pages sœurs restantes), sans aucun nom codé en dur.
   - Layout topologique déterministe gauche → droite par bande de zone (`compute_flow_layout`, `POST /api/layout/flow`) et bouton **« Réorganiser en flux »** dans le Canvas.

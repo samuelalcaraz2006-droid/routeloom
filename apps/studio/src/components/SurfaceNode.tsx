@@ -150,11 +150,15 @@ export function SurfaceNode({ data, selected }: NodeProps) {
       <Handle
         type="target"
         position={Position.Left}
+        isConnectable
+        title="Déposer un lien ici"
+        className="transition-transform duration-150 hover:scale-125"
         style={{
           background: "var(--surface-s0)",
-          border: "2px solid var(--outline-high)",
-          width: 9,
-          height: 9,
+          border: "2px solid var(--p-brand-500)",
+          width: 11,
+          height: 11,
+          boxShadow: "0 0 0 2px var(--surface-s0)",
         }}
       />
 
@@ -330,13 +334,17 @@ export function SurfaceNode({ data, selected }: NodeProps) {
           id={`state:${key}`}
           type="source"
           position={Position.Right}
+          isConnectable
+          title={`Tirer pour relier depuis « ${STATE_LABELS[key]} »`}
+          className="transition-transform duration-150 hover:scale-125"
           style={{
             top: `${20 + index * 15}%`,
-            width: 8,
-            height: 8,
-            opacity: mode === "focus" ? 1 : 0.45,
+            width: 10,
+            height: 10,
+            opacity: mode === "focus" ? 1 : 0.72,
             background: stateDotColor(surface.states[key]),
             border: "2px solid var(--surface-s0)",
+            boxShadow: "0 0 0 1px var(--outline-med)",
           }}
         />
       ))}

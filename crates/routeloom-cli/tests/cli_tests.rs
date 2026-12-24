@@ -204,7 +204,7 @@ fn cli_mcp_stdio_and_proposal_stage_work_end_to_end() {
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "routeloom-mcp");
     assert_eq!(
         lines[1]["result"]["tools"].as_array().expect("tools").len(),
-        8
+        9
     );
 
     // Emit a proposal in Propose mode, then stage it via `routeloom proposal stage --all`.
@@ -414,4 +414,22 @@ fn cli_check_security_sarif_and_compile_out_dir_and_stdout() {
         gaps_json["issues"].as_array().expect("issues").len()
             <= linear_json["issues"].as_array().expect("issues").len()
     );
+
+    // 7. `pack feature-contract` emits raw Markdown and structured JSON.
+    let fc_json = run_json(
+        temp.path(),
+        &["pack", "feature-contract", "non-classé", "--json"],
+    );
+    assert_eq!(fc_json["zone"], "non-classé");
+    assert_eq!(fc_json["surface_count"], 1);
+    let fc_md = Command::new(bin())
+        .arg("--root")
+        .arg(temp.path())
+        .args(["pack", "feature-contract", "non-classé"])
+        .output()
+        .expect("run pack feature-contract");
+    assert!(fc_md.status.success());
+    let fc_text = String::from_utf8(fc_md.stdout).expect("utf8 feature contract");
+    assert!(fc_text.contains("# Contrat de Fonctionnalité — non-classé"));
+    assert!(fc_text.contains("Quotes"));
 }

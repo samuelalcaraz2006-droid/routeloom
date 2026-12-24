@@ -1,5 +1,12 @@
 import { useState } from "react";
-import { ArrowLeft, ArrowRight, CheckCircle2, Compass, ScanSearch } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  Compass,
+  ScanSearch,
+  Sparkles,
+} from "lucide-react";
 import { generateUlidId, useStudioStore } from "../store/useStudioStore";
 import { Button, Chip, FeatureIcon, InfoNote } from "./ui";
 
@@ -33,10 +40,13 @@ const GRILL_STEPS = [
 
 export function WelcomeView() {
   const createDecision = useStudioStore((s) => s.createDecision);
+  const createPersona = useStudioStore((s) => s.createPersona);
   const createSurface = useStudioStore((s) => s.createSurface);
+  const updateNodePosition = useStudioStore((s) => s.updateNodePosition);
   const runScan = useStudioStore((s) => s.runScan);
   const lastScanResult = useStudioStore((s) => s.lastScanResult);
   const setActiveTab = useStudioStore((s) => s.setActiveTab);
+  const setToast = useStudioStore((s) => s.setToast);
 
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({
@@ -47,8 +57,155 @@ export function WelcomeView() {
     rule: "",
   });
   const [submitting, setSubmitting] = useState(false);
+  const [generatingStarter, setGeneratingStarter] = useState(false);
 
   const current = GRILL_STEPS[step];
+
+  async function handleGenerateStarterFlow() {
+    setGeneratingStarter(true);
+    try {
+      const now = new Date().toISOString();
+      const decision = await createDecision({
+        id: generateUlidId("dec"),
+        code: "DEC-001",
+        title: answers.promise.trim() || "Parcours initial en 3 étapes",
+        status: "active",
+        statement:
+          answers.rule.trim() ||
+          answers.promise.trim() ||
+          "Guider l'utilisateur de l'entrée vers la liste puis le détail.",
+        rationale:
+          "Généré depuis l'onboarding Day-0 (3 écrans reliés gauche → droite).",
+        alternatives_rejected: [],
+        depends_on: [],
+        origin: "human",
+        reviewed_by: "human",
+        created_at: now,
+        updated_at: now,
+        rev_hash: "00000000",
+        validated_refs: {},
+      });
+
+      const entryId = generateUlidId("surf");
+      const listId = generateUlidId("surf");
+      const detailId = generateUlidId("surf");
+      const validated = { [decision.id]: decision.rev_hash };
+
+      const baseStates = {
+        normal: "draft" as const,
+        empty: "missing" as const,
+        loading: "missing" as const,
+        error: "missing" as const,
+        unauthorized: "missing" as const,
+      };
+
+      const detail = await createSurface({
+        id: detailId,
+        title: "Détail",
+        summary: "Vue détaillée d'un élément sélectionné depuis la liste.",
+        kind: "page",
+        fidelity: "intention",
+        status: "ghost",
+        zone: "parcours-initial",
+        external_entry: false,
+        object_refs: [],
+        direct_object_refs: [],
+        states: baseStates,
+        edges: [],
+        validated_refs: validated,
+        created_at: now,
+        updated_at: now,
+        rev_hash: "00000000",
+      });
+
+      const list = await createSurface({
+        id: listId,
+        title: "Liste",
+        summary: "Vue principale listant les éléments à parcourir et filtrer.",
+        kind: "page",
+        fidelity: "intention",
+        status: "ghost",
+        zone: "parcours-initial",
+        external_entry: false,
+        object_refs: [],
+        direct_object_refs: [],
+        states: baseStates,
+        edges: [
+          {
+            target_id: detail.id,
+            kind: "navigation",
+            trigger: "Ouvrir un élément",
+            from_state: "normal",
+            to_state: "normal",
+            preserves_context: false,
+          },
+        ],
+        validated_refs: validated,
+        created_at: now,
+        updated_at: now,
+        rev_hash: "00000000",
+      });
+
+      const entry = await createSurface({
+        id: entryId,
+        title: "Entrée",
+        summary:
+          answers.promise.trim() ||
+          "Point d'entrée guidant l'utilisateur vers la liste principale.",
+        kind: "page",
+        fidelity: "intention",
+        status: "ghost",
+        zone: "parcours-initial",
+        external_entry: true,
+        object_refs: [],
+        direct_object_refs: [],
+        states: baseStates,
+        edges: [
+          {
+            target_id: list.id,
+            kind: "navigation",
+            trigger: "Accéder à la liste",
+            from_state: "normal",
+            to_state: "normal",
+            preserves_context: false,
+          },
+        ],
+        validated_refs: validated,
+        created_at: now,
+        updated_at: now,
+        rev_hash: "00000000",
+      });
+
+      await createPersona({
+        id: generateUlidId("pers"),
+        name: answers.user.trim() || "Utilisateur principal",
+        role: "Membre",
+        plan: "Standard",
+        context: "Parcours quotidien depuis l'écran d'entrée jusqu'au détail.",
+        frequency: "daily",
+        tech_comfort: "medium",
+        error_cost: "medium",
+        created_at: now,
+        updated_at: now,
+        rev_hash: "00000000",
+        surface_access: {
+          [entry.id]: "allowed",
+          [list.id]: "allowed",
+          [detail.id]: "allowed",
+        },
+        validated_refs: validated,
+      });
+
+      await updateNodePosition(entry.id, 80, 140);
+      await updateNodePosition(list.id, 440, 140);
+      await updateNodePosition(detail.id, 800, 140);
+
+      setToast("Parcours initial généré (DEC-001, 1 persona, 3 écrans reliés).");
+      setActiveTab("canvas");
+    } finally {
+      setGeneratingStarter(false);
+    }
+  }
 
   async function handleFinishGrill(e: React.FormEvent) {
     e.preventDefault();
@@ -309,6 +466,38 @@ export function WelcomeView() {
           </div>
         </section>
       </div>
+
+      <section
+        className="at-card flex flex-wrap items-center justify-between gap-4 rounded-[16px] p-5"
+        aria-label="Parcours initial rapide"
+      >
+        <div className="min-w-0 space-y-1">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 shrink-0" style={{ color: "var(--brand-text)" }} aria-hidden="true" />
+            <h2 className="font-display text-sm font-semibold" style={{ color: "var(--text-high)" }}>
+              Démarrage instantané Day-0
+            </h2>
+          </div>
+          <p className="text-xs" style={{ color: "var(--text-med)" }}>
+            Crée <code className="font-mono-code">DEC-001</code>, 1 persona et 3 écrans reliés (
+            <span className="font-medium">Entrée → Liste → Détail</span>) disposés de gauche à
+            droite sur le Canvas.
+          </p>
+        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={generatingStarter || submitting}
+          onClick={() => void handleGenerateStarterFlow()}
+        >
+          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>
+            {generatingStarter
+              ? "Génération..."
+              : "Générer un parcours initial (3 écrans reliés)"}
+          </span>
+        </Button>
+      </section>
     </div>
   );
 }

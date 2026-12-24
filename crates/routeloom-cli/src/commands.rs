@@ -274,6 +274,15 @@ pub fn run_pack_page_contract(
     Ok(graph.compile_page_contract(&parsed_id)?)
 }
 
+pub fn run_pack_feature_contract(
+    root: &Path,
+    zone: &str,
+) -> Result<routeloom_model::FeatureImplementationContract, CliError> {
+    let store = RepoStore::new(root);
+    let graph = ProductGraph::from_snapshot(store.load_snapshot()?);
+    Ok(graph.compile_feature_contract(zone)?)
+}
+
 /// Output format selected for `routeloom compile`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompileFormat {

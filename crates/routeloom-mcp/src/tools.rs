@@ -33,6 +33,12 @@ pub struct ReadPageContractParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ReadFeatureContractParams {
+    pub zone: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ReadContextPackParams {
     pub target_id: String,
     #[serde(default)]
@@ -147,6 +153,11 @@ pub fn tool_definitions(mode: McpMode) -> Value {
             "name": "read_page_contract",
             "description": "Returns a self-contained Markdown implementation brief ready for a coding agent (route, P1/P2/P3 layout, direct domain objects, RLS matrix, business rules, missing states, and Design System tokens).",
             "inputSchema": schema_for!(ReadPageContractParams),
+        }),
+        json!({
+            "name": "read_feature_contract",
+            "description": "Returns a self-contained multi-surface Markdown implementation brief for an entire product zone (readiness metrics, surfaces, outgoing business edges, wireframe blocks, direct domain objects, RLS matrix, business rules, missing states, parity gaps, and Design System tokens).",
+            "inputSchema": schema_for!(ReadFeatureContractParams),
         }),
         json!({
             "name": "read_context_pack",
