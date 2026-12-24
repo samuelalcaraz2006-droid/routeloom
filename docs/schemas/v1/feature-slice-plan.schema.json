@@ -1,0 +1,80 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "FeatureSlicePlan",
+  "description": "Dependency-aware slicing plan partitioning a feature zone into parallelizable waves.",
+  "type": "object",
+  "required": [
+    "markdown",
+    "total_surfaces",
+    "waves",
+    "zone"
+  ],
+  "properties": {
+    "markdown": {
+      "type": "string"
+    },
+    "total_surfaces": {
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0.0
+    },
+    "waves": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/SliceWave"
+      }
+    },
+    "zone": {
+      "type": "string"
+    }
+  },
+  "definitions": {
+    "SliceWave": {
+      "description": "Ordered execution wave of surfaces that can be implemented together safely.",
+      "type": "object",
+      "required": [
+        "parallel_safe",
+        "rationale",
+        "shared_objects",
+        "surface_ids",
+        "titles",
+        "wave_index"
+      ],
+      "properties": {
+        "parallel_safe": {
+          "type": "boolean"
+        },
+        "rationale": {
+          "type": "string"
+        },
+        "shared_objects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "surface_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SurfaceId"
+          }
+        },
+        "titles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "wave_index": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        }
+      }
+    },
+    "SurfaceId": {
+      "description": "Immutable identifier for a Surface (`surf_<ulid>`).",
+      "type": "string"
+    }
+  }
+}

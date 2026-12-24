@@ -7,10 +7,10 @@ use clap::{Parser, Subcommand, ValueEnum};
 use routeloom_graph::{DiagnosticScope, DEFAULT_FOCUSED_PACK_BUDGET};
 
 use crate::commands::{
-    format_check_sarif, run_audit, run_check, run_compile, run_dev, run_diff, run_init, run_mcp,
-    run_pack_entity, run_pack_feature_contract, run_pack_focused, run_pack_ingestion,
-    run_pack_macro, run_pack_page_contract, run_pack_page_ia, run_probe_import, run_proposal_stage,
-    run_scan, CliError, CompileFormat,
+    format_check_sarif, run_audit, run_check, run_compile, run_dev, run_diff, run_diff_ratchet,
+    run_init, run_mcp, run_pack_entity, run_pack_feature_contract, run_pack_focused,
+    run_pack_ingestion, run_pack_macro, run_pack_page_contract, run_pack_page_ia, run_probe_import,
+    run_proposal_stage, run_scan, run_slice, run_verify_contract, CliError, CompileFormat,
 };
 
 #[derive(Debug, Parser)]
@@ -110,9 +110,34 @@ enum Commands {
         /// Base Git ref to compare against.
         #[arg(default_value = "HEAD")]
         base_ref: String,
+        /// Strict CI mode (exits non-zero when `--ratchet` fails).
+        #[arg(long)]
+        ci: bool,
+        /// Evaluate the anti-regression ratchet gate against `base_ref`.
+        #[arg(long)]
+        ratchet: bool,
         /// Output format (`text`, `md`, or `json`).
         #[arg(long, value_enum, default_value_t = ReportFormatArg::Text)]
         format: ReportFormatArg,
+    },
+    /// Verify whether a previously issued contract hash matches the current graph.
+    VerifyContract {
+        /// Target Surface ID (`surf_*`) or feature zone name.
+        target: String,
+        /// Previously issued 16-char BLAKE3 contract hash prefix.
+        #[arg(long)]
+        base_hash: String,
+        /// Emit structured JSON instead of Markdown.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Partition active surfaces of a feature zone into collision-free parallelizable waves.
+    Slice {
+        /// Product zone name.
+        zone: String,
+        /// Emit structured JSON instead of Markdown.
+        #[arg(long)]
+        json: bool,
     },
     /// Import automated DOM/viewport probe findings into matching surfaces.
     Probe {
@@ -525,11 +550,50 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        Commands::Diff { base_ref, format } => {
-            let diff = run_diff(&cli.root, &base_ref)?;
-            match format {
-                ReportFormatArg::Json => println!("{}", serde_json::to_string_pretty(&diff)?),
-                ReportFormatArg::Md | ReportFormatArg::Text => println!("{}", diff.markdown),
+        Commands::Diff {
+            base_ref,
+            ci,
+            ratchet,
+            format,
+        } => {
+            if ratchet {
+                let report = run_diff_ratchet(&cli.root, &base_ref)?;
+                match format {
+                    ReportFormatArg::Json => println!("{}", serde_json::to_string_pretty(&report)?),
+                    ReportFormatArg::Md | ReportFormatArg::Text => print!("{}", report.markdown),
+                }
+                if ci && !report.passed {
+                    return Ok(ExitCode::FAILURE);
+                }
+                Ok(ExitCode::SUCCESS)
+            } else {
+                let diff = run_diff(&cli.root, &base_ref)?;
+                match format {
+                    ReportFormatArg::Json => println!("{}", serde_json::to_string_pretty(&diff)?),
+                    ReportFormatArg::Md | ReportFormatArg::Text => println!("{}", diff.markdown),
+                }
+                Ok(ExitCode::SUCCESS)
+            }
+        }
+        Commands::VerifyContract {
+            target,
+            base_hash,
+            json,
+        } => {
+            let report = run_verify_contract(&cli.root, &target, &base_hash)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print!("{}", report.delta_markdown);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Commands::Slice { zone, json } => {
+            let plan = run_slice(&cli.root, &zone)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&plan)?);
+            } else {
+                print!("{}", plan.markdown);
             }
             Ok(ExitCode::SUCCESS)
         }

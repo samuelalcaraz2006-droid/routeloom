@@ -15,7 +15,7 @@ pub const UNCLASSIFIED_ZONE: &str = "non-classé";
 
 const CANONICAL_STATE_COUNT: usize = 5;
 
-fn zone_key_of(surface: &Surface) -> &str {
+pub(crate) fn zone_key_of(surface: &Surface) -> &str {
     surface
         .zone
         .as_deref()
@@ -49,7 +49,7 @@ fn has_wireframe(surface: &Surface) -> bool {
         .is_some_and(|wf| !wf.blocks.is_empty())
 }
 
-fn direct_object_ids_of(surface: &Surface) -> BTreeSet<ObjectId> {
+pub(crate) fn direct_object_ids_of(surface: &Surface) -> BTreeSet<ObjectId> {
     let source = if surface.direct_object_refs.is_empty() {
         &surface.object_refs
     } else {
@@ -185,12 +185,24 @@ impl ProductGraph {
         // 7. Design System tokens, primitives & Living Art Direction summary.
         self.write_feature_design_section(&mut md, target_zone);
 
+        let shared_objects = self
+            .surfaces()
+            .values()
+            .filter(|s| !zone_surface_ids.contains(&s.id) && s.status != SurfaceStatus::Deprecated)
+            .flat_map(direct_object_ids_of)
+            .filter(|oid| direct_obj_ids.contains(oid))
+            .collect::<BTreeSet<_>>()
+            .len();
+        let task_tier = crate::ratchet::classify_feature_task_tier(&surfaces, shared_objects);
         let estimated_tokens = crate::packs::estimate_tokens(&md);
+        let contract_hash = crate::ratchet::compute_contract_hash(&md);
         Ok(FeatureImplementationContract {
             zone: target_zone.to_owned(),
             surface_count: surfaces.len(),
             markdown: md,
             estimated_tokens,
+            contract_hash,
+            task_tier,
         })
     }
 

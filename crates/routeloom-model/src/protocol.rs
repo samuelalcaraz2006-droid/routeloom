@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -344,6 +346,16 @@ pub struct RedesignParityReport {
     pub missing_outgoing_vs_target: Vec<String>,
 }
 
+/// Implementation complexity tier controlling governance and verification strictness.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskTier {
+    Tier1Scoped,
+    #[default]
+    Tier2MultiLayer,
+    Tier3Architecture,
+}
+
 /// Self-contained Markdown implementation brief ready to paste into a coding agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct PageImplementationContract {
@@ -354,6 +366,10 @@ pub struct PageImplementationContract {
     pub route_pattern: Option<String>,
     pub markdown: String,
     pub estimated_tokens: usize,
+    #[serde(default)]
+    pub contract_hash: String,
+    #[serde(default)]
+    pub task_tier: TaskTier,
 }
 
 /// Aggregated readiness metrics for a product zone (feature area).
@@ -389,6 +405,10 @@ pub struct FeatureImplementationContract {
     pub surface_count: usize,
     pub markdown: String,
     pub estimated_tokens: usize,
+    #[serde(default)]
+    pub contract_hash: String,
+    #[serde(default)]
+    pub task_tier: TaskTier,
 }
 
 /// Static WCAG 2.1 contrast check between two CSS color tokens.
@@ -532,4 +552,95 @@ pub struct GraphDiffReport {
     pub warnings_delta: i32,
     pub score_delta: i32,
     pub markdown: String,
+}
+
+/// Freshness verification report comparing a previously issued contract hash against current state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct ContractVerifyReport {
+    pub target: String,
+    pub base_hash: String,
+    pub current_hash: String,
+    pub up_to_date: bool,
+    pub delta_summary: Vec<String>,
+    pub delta_markdown: String,
+}
+
+/// Single regression or anti-cheating violation emitted by the ratchet gate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct RatchetViolation {
+    pub kind: String,
+    pub severity: DiagnosticSeverity,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub file: Option<String>,
+}
+
+/// Anti-regression ratchet report comparing current repository health against a base Git ref.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct RatchetReport {
+    pub base_ref: String,
+    pub passed: bool,
+    pub base_score: i32,
+    pub current_score: i32,
+    pub violations: Vec<RatchetViolation>,
+    pub markdown: String,
+}
+
+/// Ordered execution wave of surfaces that can be implemented together safely.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct SliceWave {
+    pub wave_index: usize,
+    pub parallel_safe: bool,
+    pub surface_ids: Vec<SurfaceId>,
+    pub titles: Vec<String>,
+    pub shared_objects: Vec<String>,
+    pub rationale: String,
+}
+
+/// Dependency-aware slicing plan partitioning a feature zone into parallelizable waves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct FeatureSlicePlan {
+    pub zone: String,
+    pub total_surfaces: usize,
+    pub waves: Vec<SliceWave>,
+    pub markdown: String,
+}
+
+/// Single recorded `AgentOps` execution telemetry entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct AgentOpsRun {
+    pub id: String,
+    pub task_tier: TaskTier,
+    pub target: String,
+    pub one_shot: bool,
+    pub iterations: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub failure_reason: Option<String>,
+    pub timestamp: DateTime<Utc>,
+}
+
+/// Aggregated `AgentOps` effectiveness metrics across recorded implementation runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct AgentOpsMetrics {
+    pub total_runs: usize,
+    pub one_shot_count: usize,
+    pub one_shot_rate_pct: u8,
+    pub by_tier: BTreeMap<String, usize>,
+    pub top_failure_reasons: Vec<String>,
+    pub recent_runs: Vec<AgentOpsRun>,
+}
+
+/// Structured A/B architectural duel request proposing two alternatives and a winner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct ProposalDuelRequest {
+    pub title: String,
+    pub code: String,
+    pub option_a_title: String,
+    pub option_a_statement: String,
+    pub option_b_title: String,
+    pub option_b_statement: String,
+    pub winner: String,
+    pub rationale: String,
 }

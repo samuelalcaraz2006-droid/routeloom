@@ -15,8 +15,8 @@ use crate::bridge::LoopbackBridge;
 use crate::tools::{
     tool_definitions, validate_proposal_patch, McpMode, ProposeChangeParams, ReadAuditReportParams,
     ReadContextPackParams, ReadDiagnosticsParams, ReadEntityParams, ReadFeatureContractParams,
-    ReadIngestionPackParams, ReadMacroIndexParams, ReadPageContractParams, ReadPageIaPackParams,
-    SimulateBlastRadiusParams,
+    ReadFeatureSlicesParams, ReadIngestionPackParams, ReadMacroIndexParams, ReadPageContractParams,
+    ReadPageIaPackParams, SimulateBlastRadiusParams, VerifyContractParams,
 };
 
 /// Hard maximum incoming JSON-RPC request size (`64 KiB`).
@@ -171,6 +171,8 @@ impl McpServer {
             "read_page_ia_pack" => self.call_read_page_ia_pack(args).await,
             "read_page_contract" => self.call_read_page_contract(args).await,
             "read_feature_contract" => self.call_read_feature_contract(args).await,
+            "read_feature_slices" => self.call_read_feature_slices(args),
+            "verify_contract" => self.call_verify_contract(args),
             "read_audit_report" => self.call_read_audit_report(args).await,
             "read_context_pack" => self.call_read_context_pack(args).await,
             "read_entity" => self.call_read_entity(args).await,
@@ -291,6 +293,46 @@ impl McpServer {
             .compile_feature_contract(zone)
             .map_err(|err| (-32602, err.to_string()))?;
         serde_json::to_value(contract).map_err(|err| (-32603, err.to_string()))
+    }
+
+    fn call_read_feature_slices(&self, args: Value) -> Result<Value, (i64, String)> {
+        let params: ReadFeatureSlicesParams = parse_args(args)?;
+        let zone = params.zone.trim();
+        if zone.is_empty() {
+            return Err((-32602, "zone cannot be empty".to_owned()));
+        }
+        let graph = self.load_graph()?;
+        let plan = graph
+            .compute_feature_slices(zone)
+            .map_err(|err| (-32602, err.to_string()))?;
+        serde_json::to_value(plan).map_err(|err| (-32603, err.to_string()))
+    }
+
+    fn call_verify_contract(&self, args: Value) -> Result<Value, (i64, String)> {
+        let params: VerifyContractParams = parse_args(args)?;
+        let target = params.target.trim();
+        if target.is_empty() {
+            return Err((-32602, "target cannot be empty".to_owned()));
+        }
+        let base_hash = params.base_hash.trim();
+        if base_hash.is_empty() {
+            return Err((-32602, "base_hash cannot be empty".to_owned()));
+        }
+        let graph = self.load_graph()?;
+        let (current_hash, markdown) = if let Ok(surface_id) = target.parse::<SurfaceId>() {
+            let contract = graph
+                .compile_page_contract(&surface_id)
+                .map_err(|err| (-32602, err.to_string()))?;
+            (contract.contract_hash, contract.markdown)
+        } else {
+            let contract = graph
+                .compile_feature_contract(target)
+                .map_err(|err| (-32602, err.to_string()))?;
+            (contract.contract_hash, contract.markdown)
+        };
+        let report =
+            routeloom_graph::ratchet::verify_contract(target, base_hash, &current_hash, &markdown);
+        serde_json::to_value(report).map_err(|err| (-32603, err.to_string()))
     }
 
     async fn call_read_audit_report(&self, args: Value) -> Result<Value, (i64, String)> {

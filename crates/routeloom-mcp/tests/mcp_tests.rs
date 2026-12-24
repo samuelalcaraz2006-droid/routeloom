@@ -25,7 +25,7 @@ fn parse_resp(raw: Option<String>) -> Value {
 async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     let dir = init_fixture_repo();
 
-    // ReadOnly mode exposes 10 tools and blocks propose_change.
+    // ReadOnly mode exposes 12 tools and blocks propose_change.
     let mut ro = McpServer::new(dir.path(), McpMode::ReadOnly);
     let list_ro = parse_resp(
         ro.handle_line(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string())
@@ -33,7 +33,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     );
     assert_eq!(
         list_ro["result"]["tools"].as_array().expect("tools").len(),
-        10
+        12
     );
 
     let blocked = parse_resp(
@@ -59,7 +59,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     );
     assert_eq!(blocked["error"]["code"], -32602);
 
-    // Propose mode exposes 11 tools and rejects oversized / unknown fields / invalid off_app patch.
+    // Propose mode exposes 13 tools and rejects oversized / unknown fields / invalid off_app patch.
     let mut rw = McpServer::new(dir.path(), McpMode::Propose).with_rate_limit(3);
     let propose_tools = parse_resp(
         rw.handle_line(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string())
@@ -70,7 +70,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
             .as_array()
             .expect("tools")
             .len(),
-        11
+        13
     );
 
     let unknown = parse_resp(
@@ -619,4 +619,101 @@ async fn mcp_read_feature_contract_standalone_and_bridged() {
     assert_eq!(bridged["result"]["isError"], false);
     assert_eq!(bridged["result"]["structuredContent"]["zone"], "app/orders");
     running.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn mcp_verify_contract_and_read_feature_slices() {
+    let dir = init_fixture_repo();
+    let store = RepoStore::new(dir.path());
+    let mut surface = seed_orders_surface(&store);
+    surface.zone = Some("orders".to_owned());
+    store.save_surface(&mut surface).expect("update zone");
+
+    let mut mcp = McpServer::new(dir.path(), McpMode::ReadOnly);
+
+    // Fetch current feature contract hash.
+    let fc = parse_resp(
+        mcp.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "read_feature_contract",
+                    "arguments": { "zone": "orders" }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    );
+    let hash = fc["result"]["structuredContent"]["contract_hash"]
+        .as_str()
+        .expect("contract_hash")
+        .to_owned();
+    assert_eq!(hash.len(), 16);
+
+    // verify_contract matches current hash.
+    let ok = parse_resp(
+        mcp.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "verify_contract",
+                    "arguments": { "target": "orders", "base_hash": hash }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    );
+    assert_eq!(ok["result"]["isError"], false);
+    assert_eq!(ok["result"]["structuredContent"]["up_to_date"], true);
+
+    // verify_contract flags outdated hash on surface ID.
+    let stale = parse_resp(
+        mcp.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "verify_contract",
+                    "arguments": { "target": surface.id.as_str(), "base_hash": "deadbeefdeadbeef" }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    );
+    assert_eq!(stale["result"]["isError"], false);
+    assert_eq!(stale["result"]["structuredContent"]["up_to_date"], false);
+
+    // read_feature_slices returns wave plan.
+    let slices = parse_resp(
+        mcp.handle_line(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "read_feature_slices",
+                    "arguments": { "zone": "orders" }
+                }
+            })
+            .to_string(),
+        )
+        .await,
+    );
+    assert_eq!(slices["result"]["isError"], false);
+    assert_eq!(slices["result"]["structuredContent"]["total_surfaces"], 1);
+    assert_eq!(
+        slices["result"]["structuredContent"]["waves"]
+            .as_array()
+            .expect("waves")
+            .len(),
+        1
+    );
 }

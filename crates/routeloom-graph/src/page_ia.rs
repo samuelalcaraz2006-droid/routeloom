@@ -193,7 +193,9 @@ impl ProductGraph {
             let _ = writeln!(md, "- **Zone** : `{zone}`");
         }
         let _ = writeln!(md, "- **Archétype** : `{:?}`", bp.inferred_archetype);
+        let task_tier = crate::ratchet::classify_page_task_tier(surface, self);
         let _ = writeln!(md, "- **Fidélité** : `{:?}`", surface.fidelity);
+        let _ = writeln!(md, "- **Palier de tâche** : `{task_tier:?}`");
         if let Some(target_id) = &surface.replaces_surface_id {
             if let Some(target) = self.surface(target_id) {
                 let target_route = target
@@ -397,12 +399,15 @@ impl ProductGraph {
         }
 
         let estimated_tokens = crate::packs::estimate_tokens(&md);
+        let contract_hash = crate::ratchet::compute_contract_hash(&md);
         Ok(PageImplementationContract {
             surface_id: surface.id.clone(),
             surface_title: surface.title.clone(),
             route_pattern: bp.route_pattern,
             markdown: md,
             estimated_tokens,
+            contract_hash,
+            task_tier,
         })
     }
 

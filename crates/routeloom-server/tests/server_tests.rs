@@ -2522,3 +2522,192 @@ async fn v06_registries_dom_probe_signals_and_contract_injection() {
     let amd = admin_contract["markdown"].as_str().expect("admin md");
     assert!(!amd.contains(">= 48 px"));
 }
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn phase4_agent_ops_duel_slice_ratchet_and_contract_verify() {
+    let (dir, state, router) = setup_repo();
+
+    // 1. AgentOps starts empty and records runs off-repo.
+    let (status, _, initial_ops) =
+        send(&router, authed_req(Method::GET, "/api/agent-ops", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(initial_ops["total_runs"], 0);
+    assert_eq!(initial_ops["one_shot_rate_pct"], 0);
+
+    let (status, _, after_first) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/agent-ops/runs",
+            Some(json!({
+                "task_tier": "tier1_scoped",
+                "target": "billing",
+                "one_shot": true,
+                "iterations": 1
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(after_first["total_runs"], 1);
+    assert_eq!(after_first["one_shot_count"], 1);
+    assert_eq!(after_first["one_shot_rate_pct"], 100);
+    assert!(state.agent_ops.path().ends_with("agent-ops.json"));
+    assert!(
+        !state.agent_ops.path().starts_with(dir.path()),
+        "agent-ops.json must be persisted strictly off-repo"
+    );
+
+    let (status, _, after_second) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/agent-ops/runs",
+            Some(json!({
+                "task_tier": "tier2_multi_layer",
+                "target": "billing",
+                "one_shot": false,
+                "iterations": 3,
+                "failure_reason": "rls_missing"
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(after_second["total_runs"], 2);
+    assert_eq!(after_second["one_shot_rate_pct"], 50);
+    assert_eq!(after_second["top_failure_reasons"][0], "rls_missing");
+    assert_eq!(after_second["by_tier"]["tier1_scoped"], 1);
+    assert_eq!(after_second["by_tier"]["tier2_multi_layer"], 1);
+
+    // 2. Proposal Duel creates an active Decision with losing option in alternatives_rejected.
+    let (status, _, bad_duel) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/proposals/duel",
+            Some(json!({
+                "title": "Cache strategy",
+                "code": "ADR-099",
+                "option_a_title": "In-memory",
+                "option_a_statement": "Keep graph in RwLock",
+                "option_b_title": "External Redis",
+                "option_b_statement": "Sync via Redis",
+                "winner": "c",
+                "rationale": "invalid winner"
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(bad_duel["error"].as_str().is_some());
+
+    let mut events_rx = state.events_tx.subscribe();
+    let (status, _, duel_dec) = send(
+        &router,
+        authed_req(
+            Method::POST,
+            "/api/proposals/duel",
+            Some(json!({
+                "title": "Cache strategy",
+                "code": "ADR-099",
+                "option_a_title": "In-memory",
+                "option_a_statement": "Keep graph in RwLock",
+                "option_b_title": "External Redis",
+                "option_b_statement": "Sync via Redis",
+                "winner": "a",
+                "rationale": "Local-first zero-infra constraint"
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(duel_dec["status"], "active");
+    assert_eq!(duel_dec["code"], "ADR-099");
+    assert_eq!(duel_dec["statement"], "Keep graph in RwLock");
+    assert_eq!(
+        duel_dec["alternatives_rejected"][0],
+        "External Redis: Sync via Redis"
+    );
+    let emitted = events_rx.try_recv().expect("GraphUpdated event emitted");
+    assert_eq!(routeloom_server::event_name(&emitted), "graph.updated");
+
+    // 3. Seed two surfaces in zone `billing` sharing an object, then verify /api/slice.
+    let mut obj = make_object("obj_01j90000000000000000000701", "Invoice", BTreeMap::new());
+    state.store.save_object(&mut obj).expect("save obj");
+
+    let mut s1 = make_surface("surf_01j9srf0000000000000000701", "Invoices List", None);
+    s1.zone = Some("billing".to_owned());
+    s1.direct_object_refs = vec![obj.id.clone()];
+    let mut s2 = make_surface("surf_01j9srf0000000000000000702", "Invoice Detail", None);
+    s2.zone = Some("billing".to_owned());
+    s2.direct_object_refs = vec![obj.id.clone()];
+    state.store.save_surface(&mut s1).expect("save s1");
+    state.store.save_surface(&mut s2).expect("save s2");
+    state.reload_graph().expect("reload");
+
+    let (status, _, slice_plan) = send(
+        &router,
+        authed_req(Method::GET, "/api/slice?zone=billing", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(slice_plan["zone"], "billing");
+    assert_eq!(slice_plan["total_surfaces"], 2);
+    assert_ne!(slice_plan["waves"].as_array().unwrap().len(), 0);
+
+    // 4. Verify /api/ratchet?base=HEAD works cleanly even without a Git snapshot.
+    let (status, _, ratchet) = send(
+        &router,
+        authed_req(Method::GET, "/api/ratchet?base=HEAD", None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ratchet["base_ref"], "HEAD");
+    assert!(ratchet["passed"].is_boolean());
+    assert!(ratchet["markdown"].as_str().is_some());
+
+    // 5. Verify /api/contracts/verify for both surface ID and zone name.
+    let (status, _, page_contract) = send(
+        &router,
+        authed_req(
+            Method::GET,
+            &format!("/api/surfaces/{}/page-contract", s1.id),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let current_hash = page_contract["contract_hash"]
+        .as_str()
+        .expect("contract_hash");
+    assert_ne!(current_hash, "");
+
+    let (status, _, verify_ok) = send(
+        &router,
+        authed_req(
+            Method::GET,
+            &format!(
+                "/api/contracts/verify?target={}&base_hash={current_hash}",
+                s1.id
+            ),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(verify_ok["up_to_date"], true);
+
+    let (status, _, verify_stale) = send(
+        &router,
+        authed_req(
+            Method::GET,
+            "/api/contracts/verify?target=billing&base_hash=deadbeef00000000",
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(verify_stale["up_to_date"], false);
+}

@@ -39,6 +39,19 @@ pub struct ReadFeatureContractParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ReadFeatureSlicesParams {
+    pub zone: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VerifyContractParams {
+    pub target: String,
+    pub base_hash: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ReadAuditReportParams {
     #[serde(default)]
     pub format: Option<String>,
@@ -165,6 +178,16 @@ pub fn tool_definitions(mode: McpMode) -> Value {
             "name": "read_feature_contract",
             "description": "Returns a self-contained multi-surface Markdown implementation brief for an entire product zone (readiness metrics, surfaces, outgoing business edges, wireframe blocks, direct domain objects, RLS matrix, business rules, missing states, parity gaps, and Design System tokens).",
             "inputSchema": schema_for!(ReadFeatureContractParams),
+        }),
+        json!({
+            "name": "read_feature_slices",
+            "description": "Partitions active surfaces of a product zone into collision-free parallelizable implementation waves based on shared direct domain objects and direct transitions.",
+            "inputSchema": schema_for!(ReadFeatureSlicesParams),
+        }),
+        json!({
+            "name": "verify_contract",
+            "description": "Verifies whether a previously issued contract hash (`base_hash`) for a Surface ID (`surf_*`) or zone name is still up to date against the current product graph.",
+            "inputSchema": schema_for!(VerifyContractParams),
         }),
         json!({
             "name": "read_audit_report",

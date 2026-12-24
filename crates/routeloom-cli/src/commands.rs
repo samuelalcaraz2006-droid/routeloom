@@ -323,6 +323,65 @@ pub fn run_diff(root: &Path, base_ref: &str) -> Result<routeloom_model::GraphDif
     }
 }
 
+pub fn run_diff_ratchet(
+    root: &Path,
+    base_ref: &str,
+) -> Result<routeloom_model::RatchetReport, CliError> {
+    let store = RepoStore::new(root);
+    let head = ProductGraph::from_snapshot(store.load_snapshot()?);
+    if let Some(base_snap) = routeloom_store::load_snapshot_from_git_ref(root, base_ref)? {
+        let base = ProductGraph::from_snapshot(base_snap);
+        Ok(routeloom_graph::ratchet::evaluate_ratchet(
+            base_ref,
+            &base,
+            &head,
+            Some(root),
+        ))
+    } else {
+        // No baseline snapshot at `base_ref`: compare head against itself so static
+        // repository checks still run without emitting a false score regression.
+        let mut report =
+            routeloom_graph::ratchet::evaluate_ratchet(base_ref, &head, &head, Some(root));
+        report.markdown = format!(
+            "_Note: no `.routeloom/manifest.toml` snapshot found at Git ref `{base_ref}`; baseline set to current score._\n\n{}",
+            report.markdown
+        );
+        Ok(report)
+    }
+}
+
+pub fn run_verify_contract(
+    root: &Path,
+    target: &str,
+    base_hash: &str,
+) -> Result<routeloom_model::ContractVerifyReport, CliError> {
+    let trimmed_target = target.trim();
+    if trimmed_target.is_empty() {
+        return Err(CliError::Usage("target cannot be empty".to_owned()));
+    }
+    let store = RepoStore::new(root);
+    let graph = ProductGraph::from_snapshot(store.load_snapshot()?);
+    let (current_hash, markdown) = if let Ok(surface_id) = trimmed_target.parse::<SurfaceId>() {
+        let contract = graph.compile_page_contract(&surface_id)?;
+        (contract.contract_hash, contract.markdown)
+    } else {
+        let contract = graph.compile_feature_contract(trimmed_target)?;
+        (contract.contract_hash, contract.markdown)
+    };
+    Ok(routeloom_graph::ratchet::verify_contract(
+        trimmed_target,
+        base_hash,
+        &current_hash,
+        &markdown,
+    ))
+}
+
+pub fn run_slice(root: &Path, zone: &str) -> Result<routeloom_model::FeatureSlicePlan, CliError> {
+    let store = RepoStore::new(root);
+    let graph = ProductGraph::from_snapshot(store.load_snapshot()?);
+    Ok(graph.compute_feature_slices(zone)?)
+}
+
 /// Output format selected for `routeloom compile`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompileFormat {

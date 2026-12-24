@@ -204,7 +204,7 @@ fn cli_mcp_stdio_and_proposal_stage_work_end_to_end() {
     assert_eq!(lines[0]["result"]["serverInfo"]["name"], "routeloom-mcp");
     assert_eq!(
         lines[1]["result"]["tools"].as_array().expect("tools").len(),
-        10
+        12
     );
 
     // Emit a proposal in Propose mode, then stage it via `routeloom proposal stage --all`.
@@ -524,6 +524,58 @@ fn cli_probe_import_matches_route_pattern_and_surface_flag() {
 
     let snap2 = store.load_snapshot().expect("reload 2");
     assert_eq!(snap2.surfaces[&s1.id].dom_probe_findings.len(), 2);
+}
+
+#[test]
+fn cli_verify_contract_slice_and_diff_ratchet() {
+    let temp = TempDir::new().expect("tempdir");
+    run_json(temp.path(), &["init", "--name", "phase4-cli", "--json"]);
+
+    let store = RepoStore::new(temp.path());
+    let mut s1 = make_surface_with_route("surf_01j9p4c0000000000000000001", "Quotes", "/quotes");
+    s1.zone = Some("sales".to_owned());
+    store.save_surface(&mut s1).expect("save s1");
+
+    // 1. Contract includes non-empty blake3 hash & task tier.
+    let fc = run_json(
+        temp.path(),
+        &["pack", "feature-contract", "sales", "--json"],
+    );
+    let hash = fc["contract_hash"].as_str().expect("contract_hash");
+    assert_eq!(hash.len(), 16);
+    assert!(fc["task_tier"].is_string());
+
+    // 2. verify-contract reports up_to_date for matching hash and false for stale hash.
+    let vc_ok = run_json(
+        temp.path(),
+        &["verify-contract", "sales", "--base-hash", hash, "--json"],
+    );
+    assert_eq!(vc_ok["up_to_date"], true);
+
+    let vc_stale = run_json(
+        temp.path(),
+        &[
+            "verify-contract",
+            s1.id.as_str(),
+            "--base-hash",
+            "0000000000000000",
+            "--json",
+        ],
+    );
+    assert_eq!(vc_stale["up_to_date"], false);
+
+    // 3. slice returns wave plan JSON.
+    let slice = run_json(temp.path(), &["slice", "sales", "--json"]);
+    assert_eq!(slice["zone"], "sales");
+    assert_eq!(slice["total_surfaces"], 1);
+    assert_eq!(slice["waves"][0]["parallel_safe"], true);
+
+    // 4. diff --ratchet runs cleanly even before first git commit.
+    let ratchet = run_json(
+        temp.path(),
+        &["diff", "HEAD", "--ratchet", "--format", "json"],
+    );
+    assert_eq!(ratchet["passed"], true);
 }
 
 fn make_surface_with_route(id: &str, title: &str, route: &str) -> routeloom_model::Surface {

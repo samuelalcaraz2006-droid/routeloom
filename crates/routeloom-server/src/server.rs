@@ -119,6 +119,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/parity", get(routes::get_parity))
         .route("/audit", get(routes::get_audit))
         .route("/diff", get(routes::get_diff))
+        .route("/ratchet", get(routes::get_ratchet))
+        .route("/slice", get(routes::get_slice))
+        .route("/contracts/verify", get(routes::get_verify_contract))
+        .route("/agent-ops", get(routes::get_agent_ops))
+        .route("/agent-ops/runs", post(routes::post_agent_ops_run))
         .route("/readiness", get(routes::get_readiness))
         .route("/wave-digests", get(routes::get_wave_digests))
         .route("/zones/promote", post(routes::post_promote_zone))
@@ -154,6 +159,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/proposals",
             get(routes::list_proposals).post(routes::create_proposal),
         )
+        .route("/proposals/duel", post(routes::post_proposal_duel))
         .route("/proposals/{id}/accept", post(routes::post_accept_proposal))
         .route("/proposals/{id}/reject", post(routes::post_reject_proposal))
         .route("/proposals/{id}/stage", post(routes::post_stage_proposal))

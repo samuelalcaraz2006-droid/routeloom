@@ -10,17 +10,21 @@ use axum::Json;
 use chrono::{DateTime, Utc};
 use rand::RngCore;
 use routeloom_graph::{
-    compute_graph_diff, CompileOptions, DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET,
+    compute_graph_diff,
+    ratchet::{evaluate_ratchet, verify_contract},
+    CompileOptions, DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET,
 };
 use routeloom_model::{
-    ApprovedRegistryEntry, AuditReport, BusinessRule, CanvasLayout, CompiledBundle, DaemonEvent,
-    Decision, DecisionId, DecisionStatus, DesignContract, DomProbeFinding, DomainObject, EntityId,
-    ErrorCost, FeatureImplementationContract, FeatureReadinessSummary, Fidelity, GraphDiffReport,
-    ObjectId, PageIaBlueprint, PageImplementationContract, Persona, PersonaId, Proposal,
-    ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
-    RedesignParityReport, RevHash, RuleId, Scenario, ScenarioId, Surface, SurfaceId, SurfaceKind,
-    SurfaceSignal, SurfaceStatus, TechComfort, TrackerLink, TrackerProvider, TrackerTicketStatus,
-    UsageFrequency, UserPreferences, WaveDigestItem, WireframeSpec, SCHEMA_VERSION,
+    AgentOpsMetrics, AgentOpsRun, ApprovedRegistryEntry, AuditReport, BusinessRule, CanvasLayout,
+    CompiledBundle, ContractVerifyReport, DaemonEvent, Decision, DecisionId, DecisionStatus,
+    DesignContract, DomProbeFinding, DomainObject, EntityId, ErrorCost,
+    FeatureImplementationContract, FeatureReadinessSummary, FeatureSlicePlan, Fidelity,
+    GraphDiffReport, ObjectId, PageIaBlueprint, PageImplementationContract, Persona, PersonaId,
+    Proposal, ProposalDuelRequest, ProposalId, ProposalKind, ProposalLens, ProposalPatch,
+    ProposalState, ProposalTargetRef, RatchetReport, RedesignParityReport, RevHash, RuleId,
+    Scenario, ScenarioId, Surface, SurfaceId, SurfaceKind, SurfaceSignal, SurfaceStatus, TaskTier,
+    TechComfort, TrackerLink, TrackerProvider, TrackerTicketStatus, UsageFrequency,
+    UserPreferences, WaveDigestItem, WireframeSpec, SCHEMA_VERSION,
 };
 use routeloom_ports::{DefaultTrackerExporter, SqlScanOptions, TrackerPort};
 use routeloom_store::{load_snapshot_from_git_ref, ProposalOrigin};
@@ -1267,6 +1271,196 @@ pub async fn get_feature_contract(
 ) -> Result<Json<FeatureImplementationContract>, ServerError> {
     let guard = read_graph(&state)?;
     Ok(Json(guard.compile_feature_contract(&query.zone)?))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SliceQuery {
+    pub zone: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VerifyContractQuery {
+    pub target: String,
+    #[serde(default)]
+    pub base_hash: String,
+}
+
+const fn default_one() -> u32 {
+    1
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RecordAgentOpsRunRequest {
+    #[serde(default)]
+    pub id: String,
+    pub task_tier: TaskTier,
+    pub target: String,
+    pub one_shot: bool,
+    #[serde(default = "default_one")]
+    pub iterations: u32,
+    #[serde(default)]
+    pub failure_reason: Option<String>,
+    #[serde(default)]
+    pub timestamp: Option<DateTime<Utc>>,
+}
+
+pub async fn get_agent_ops(State(state): State<Arc<AppState>>) -> Json<AgentOpsMetrics> {
+    Json(state.agent_ops.load_metrics())
+}
+
+pub async fn post_agent_ops_run(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<RecordAgentOpsRunRequest>,
+) -> Result<Json<AgentOpsMetrics>, ServerError> {
+    let run = AgentOpsRun {
+        id: req.id,
+        task_tier: req.task_tier,
+        target: req.target,
+        one_shot: req.one_shot,
+        iterations: req.iterations,
+        failure_reason: req.failure_reason,
+        timestamp: req.timestamp.unwrap_or_else(Utc::now),
+    };
+    Ok(Json(state.agent_ops.record_run(run)?))
+}
+
+pub async fn post_proposal_duel(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ProposalDuelRequest>,
+) -> Result<Json<Decision>, ServerError> {
+    let title = req.title.trim();
+    let code = req.code.trim();
+    let first_title = req.option_a_title.trim();
+    let first_stmt = req.option_a_statement.trim();
+    let second_title = req.option_b_title.trim();
+    let second_stmt = req.option_b_statement.trim();
+    if title.is_empty()
+        || code.is_empty()
+        || first_title.is_empty()
+        || first_stmt.is_empty()
+        || second_title.is_empty()
+        || second_stmt.is_empty()
+    {
+        return Err(ServerError::BadRequest(
+            "proposal duel title, code, and both options must be non-empty".to_owned(),
+        ));
+    }
+
+    let winner_norm = req.winner.trim().to_ascii_lowercase();
+    let (winning_statement, rejected_entry) = match winner_norm.as_str() {
+        "a" | "option_a" => (
+            first_stmt.to_owned(),
+            format!("{second_title}: {second_stmt}"),
+        ),
+        "b" | "option_b" => (
+            second_stmt.to_owned(),
+            format!("{first_title}: {first_stmt}"),
+        ),
+        other => {
+            return Err(ServerError::BadRequest(format!(
+                "invalid duel winner `{other}`: expected `a` or `b`"
+            )));
+        }
+    };
+
+    let now = Utc::now();
+    let mut decision = Decision {
+        id: DecisionId::generate(),
+        code: code.to_owned(),
+        title: title.to_owned(),
+        status: DecisionStatus::Active,
+        statement: winning_statement,
+        rationale: req.rationale.trim().to_owned(),
+        alternatives_rejected: vec![rejected_entry],
+        superseded_by: None,
+        depends_on: Vec::new(),
+        origin: "proposal-duel".to_owned(),
+        reviewed_by: Some("human".to_owned()),
+        created_at: now,
+        updated_at: now,
+        rev_hash: "00000000".parse()?,
+        validated_refs: BTreeMap::new(),
+    };
+    state.store.save_decision(&mut decision)?;
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(decision))
+}
+
+pub async fn get_slice(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<SliceQuery>,
+) -> Result<Json<FeatureSlicePlan>, ServerError> {
+    let zone = query.zone.trim();
+    if zone.is_empty() {
+        return Err(ServerError::BadRequest("zone cannot be empty".to_owned()));
+    }
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.compute_feature_slices(zone)?))
+}
+
+pub async fn get_ratchet(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<DiffQuery>,
+) -> Result<Json<RatchetReport>, ServerError> {
+    let base_ref = query
+        .base
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("HEAD")
+        .to_owned();
+
+    let repo_root = state.store.repo_root();
+    let guard = read_graph(&state)?;
+    let (base_graph, missing_note) = match load_snapshot_from_git_ref(repo_root, &base_ref) {
+        Ok(Some(snap)) => (ProductGraph::from_snapshot(snap), None),
+        Ok(None) => (
+            ProductGraph::from_snapshot(guard.snapshot().clone()),
+            Some(format!(
+                "Note : aucun snapshot `.routeloom/` trouvé sur `{base_ref}` ; vérification effectuée sur l'état courant uniquement."
+            )),
+        ),
+        Err(err) => (
+            ProductGraph::from_snapshot(guard.snapshot().clone()),
+            Some(format!(
+                "Note : référence Git `{base_ref}` indisponible ({err}) ; vérification effectuée sur l'état courant uniquement."
+            )),
+        ),
+    };
+
+    let mut report = evaluate_ratchet(&base_ref, &base_graph, &guard, Some(repo_root));
+    if let Some(note) = missing_note {
+        report.markdown = format!("{note}\n\n{}", report.markdown);
+    }
+    Ok(Json(report))
+}
+
+pub async fn get_verify_contract(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<VerifyContractQuery>,
+) -> Result<Json<ContractVerifyReport>, ServerError> {
+    let target = query.target.trim();
+    if target.is_empty() {
+        return Err(ServerError::BadRequest("target cannot be empty".to_owned()));
+    }
+    let base_hash = query.base_hash.trim();
+    let guard = read_graph(&state)?;
+
+    let (current_hash, markdown) = if let Ok(surface_id) = target.parse::<SurfaceId>() {
+        let contract = guard.compile_page_contract(&surface_id)?;
+        (contract.contract_hash, contract.markdown)
+    } else {
+        let contract = guard.compile_feature_contract(target)?;
+        (contract.contract_hash, contract.markdown)
+    };
+
+    Ok(Json(verify_contract(
+        target,
+        base_hash,
+        &current_hash,
+        &markdown,
+    )))
 }
 
 pub async fn list_proposals(

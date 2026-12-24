@@ -1,5 +1,7 @@
 //! Hardened loopback HTTP/SSE daemon for RouteLoom (`axum 0.8`).
 
+pub mod agent_ops;
+pub mod ai_providers;
 pub mod daemon_info;
 pub mod design_registries;
 pub mod error;
@@ -13,6 +15,12 @@ pub mod state;
 pub mod studio_assets;
 pub mod user_prefs;
 
+pub use agent_ops::{compute_metrics, AgentOpsStore, MAX_AGENT_OPS_RUNS};
+pub use ai_providers::{
+    build_cli_command, ensure_ai_allowed, validate_cli_runner_config, validate_openai_base_url,
+    validate_openai_config, CliRunnerConfig, CliRunnerProvider, OpenAiCompatibleConfig,
+    OpenAiCompatibleProvider, ValidatedBaseUrl, DEFAULT_CLI_TIMEOUT, DEFAULT_HTTP_TIMEOUT,
+};
 pub use daemon_info::{
     generate_session_token, read_daemon_info, write_daemon_info, DaemonInfo, DaemonInfoGuard,
 };

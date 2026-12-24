@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, CheckCheck, Eye, GitPullRequestArrow, Info, X } from "lucide-react";
+import { Check, CheckCheck, Eye, GitPullRequestArrow, Info, Scale, X } from "lucide-react";
 import { archetypeLabel } from "../data/wireframeCatalog";
 import type { ProposalPatch, Surface } from "../generated";
-import type { ProposalListItem } from "../api/client";
+import { api, type ProposalListItem } from "../api/client";
 import { useStudioStore } from "../store/useStudioStore";
 import { Button, Chip, InfoNote, Kbd, SocraticGuardDialog } from "./ui";
 
@@ -195,6 +195,8 @@ export function ProposalsDrawer() {
   const acceptAllPersonaDrafts = useStudioStore((s) => s.acceptAllPersonaDrafts);
   const rejectProposal = useStudioStore((s) => s.rejectProposal);
   const stageProposal = useStudioStore((s) => s.stageProposal);
+  const refreshGraph = useStudioStore((s) => s.refreshGraph);
+  const setToast = useStudioStore((s) => s.setToast);
   const selectEntity = useStudioStore((s) => s.selectEntity);
   const setActiveTab = useStudioStore((s) => s.setActiveTab);
 
@@ -203,7 +205,63 @@ export function ProposalsDrawer() {
   const [focusedIndex, setFocusedIndex] = useState(0);
   const [acceptingAll, setAcceptingAll] = useState(false);
   const [pendingReject, setPendingReject] = useState<ProposalListItem | null>(null);
+  const [duelOpen, setDuelOpen] = useState(false);
+  const [duelSubmitting, setDuelSubmitting] = useState(false);
+  const [duelError, setDuelError] = useState<string | null>(null);
+  const [duelTitle, setDuelTitle] = useState("");
+  const [duelCode, setDuelCode] = useState("");
+  const [duelOptionATitle, setDuelOptionATitle] = useState("");
+  const [duelOptionAStatement, setDuelOptionAStatement] = useState("");
+  const [duelOptionBTitle, setDuelOptionBTitle] = useState("");
+  const [duelOptionBStatement, setDuelOptionBStatement] = useState("");
+  const [duelWinner, setDuelWinner] = useState<"a" | "b">("a");
+  const [duelRationale, setDuelRationale] = useState("");
   const active = pending[focusedIndex] ?? pending[0] ?? null;
+
+  async function handleSubmitDuel(e: React.FormEvent) {
+    e.preventDefault();
+    if (
+      !duelTitle.trim() ||
+      !duelCode.trim() ||
+      !duelOptionATitle.trim() ||
+      !duelOptionAStatement.trim() ||
+      !duelOptionBTitle.trim() ||
+      !duelOptionBStatement.trim()
+    ) {
+      return;
+    }
+    setDuelSubmitting(true);
+    setDuelError(null);
+    try {
+      const created = await api.submitProposalDuel({
+        title: duelTitle.trim(),
+        code: duelCode.trim().toUpperCase(),
+        option_a_title: duelOptionATitle.trim(),
+        option_a_statement: duelOptionAStatement.trim(),
+        option_b_title: duelOptionBTitle.trim(),
+        option_b_statement: duelOptionBStatement.trim(),
+        winner: duelWinner,
+        rationale: duelRationale.trim(),
+      });
+      await refreshGraph();
+      setToast(
+        `ADR ${created.code} créé via duel (${created.alternatives_rejected.length} alternative rejetée enregistrée).`,
+      );
+      setDuelTitle("");
+      setDuelCode("");
+      setDuelOptionATitle("");
+      setDuelOptionAStatement("");
+      setDuelOptionBTitle("");
+      setDuelOptionBStatement("");
+      setDuelWinner("a");
+      setDuelRationale("");
+      setDuelOpen(false);
+    } catch (err) {
+      setDuelError(err instanceof Error ? err.message : "Échec de la création de l'ADR duel.");
+    } finally {
+      setDuelSubmitting(false);
+    }
+  }
 
   const requestReject = useCallback(
     (prop: ProposalListItem) => {
@@ -302,6 +360,149 @@ export function ProposalsDrawer() {
       </div>
 
       <div className="flex-1 space-y-3 overflow-y-auto p-4">
+        <div className="space-y-2">
+          <Button
+            variant={duelOpen ? "primary" : "secondary"}
+            size="xs"
+            aria-expanded={duelOpen}
+            onClick={() => setDuelOpen((prev) => !prev)}
+            className="w-full justify-center"
+          >
+            <Scale className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Duel de Propositions</span>
+          </Button>
+
+          {duelOpen && (
+            <form
+              onSubmit={(e) => void handleSubmitDuel(e)}
+              aria-label="Formulaire Duel de Propositions"
+              className="space-y-2.5 rounded-[12px] border p-3 text-xs"
+              style={{
+                backgroundColor: "var(--surface-s1)",
+                borderColor: "var(--outline-med)",
+              }}
+            >
+              <div className="text-[11px] font-semibold" style={{ color: "var(--text-high)" }}>
+                Arbitrer deux options → ADR avec alternative rejetée
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  aria-label="Code ADR du duel"
+                  required
+                  value={duelCode}
+                  onChange={(e) => setDuelCode(e.target.value)}
+                  placeholder="ADR-014"
+                  className="at-input font-mono-code px-2 py-1.5 text-[11px]"
+                />
+                <input
+                  aria-label="Titre du duel"
+                  required
+                  value={duelTitle}
+                  onChange={(e) => setDuelTitle(e.target.value)}
+                  placeholder="Titre de la décision"
+                  className="at-input col-span-2 px-2 py-1.5 text-[11px]"
+                />
+              </div>
+
+              <div
+                className="space-y-1.5 rounded-[8px] border p-2"
+                style={{
+                  backgroundColor: "var(--surface-s0)",
+                  borderColor: duelWinner === "a" ? "var(--brand-border)" : "var(--outline-low)",
+                }}
+              >
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold">
+                  <input
+                    type="radio"
+                    name="duel-winner"
+                    value="a"
+                    checked={duelWinner === "a"}
+                    onChange={() => setDuelWinner("a")}
+                  />
+                  <span>Option A (gagnante)</span>
+                </label>
+                <input
+                  aria-label="Option A — titre"
+                  required
+                  value={duelOptionATitle}
+                  onChange={(e) => setDuelOptionATitle(e.target.value)}
+                  placeholder="Titre option A"
+                  className="at-input w-full px-2 py-1 text-[11px]"
+                />
+                <textarea
+                  aria-label="Option A — énoncé"
+                  required
+                  rows={2}
+                  value={duelOptionAStatement}
+                  onChange={(e) => setDuelOptionAStatement(e.target.value)}
+                  placeholder="Énoncé de l'option A"
+                  className="at-input w-full px-2 py-1 text-[11px]"
+                />
+              </div>
+
+              <div
+                className="space-y-1.5 rounded-[8px] border p-2"
+                style={{
+                  backgroundColor: "var(--surface-s0)",
+                  borderColor: duelWinner === "b" ? "var(--brand-border)" : "var(--outline-low)",
+                }}
+              >
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold">
+                  <input
+                    type="radio"
+                    name="duel-winner"
+                    value="b"
+                    checked={duelWinner === "b"}
+                    onChange={() => setDuelWinner("b")}
+                  />
+                  <span>Option B (gagnante)</span>
+                </label>
+                <input
+                  aria-label="Option B — titre"
+                  required
+                  value={duelOptionBTitle}
+                  onChange={(e) => setDuelOptionBTitle(e.target.value)}
+                  placeholder="Titre option B"
+                  className="at-input w-full px-2 py-1 text-[11px]"
+                />
+                <textarea
+                  aria-label="Option B — énoncé"
+                  required
+                  rows={2}
+                  value={duelOptionBStatement}
+                  onChange={(e) => setDuelOptionBStatement(e.target.value)}
+                  placeholder="Énoncé de l'option B"
+                  className="at-input w-full px-2 py-1 text-[11px]"
+                />
+              </div>
+
+              <textarea
+                aria-label="Justification du duel"
+                rows={2}
+                value={duelRationale}
+                onChange={(e) => setDuelRationale(e.target.value)}
+                placeholder="Justification du choix retenu"
+                className="at-input w-full px-2 py-1.5 text-[11px]"
+              />
+
+              {duelError && (
+                <p className="text-[11px]" style={{ color: "var(--danger-text)" }}>
+                  {duelError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2">
+                <Button variant="ghost" size="xs" type="button" onClick={() => setDuelOpen(false)}>
+                  Annuler
+                </Button>
+                <Button variant="primary" size="xs" type="submit" disabled={duelSubmitting}>
+                  {duelSubmitting ? "Création..." : "Créer l'ADR"}
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
+
         {pendingPersonaDrafts.length >= 2 && (
           <Button
             variant="success"

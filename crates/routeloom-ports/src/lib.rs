@@ -1,11 +1,13 @@
 //! Framework-agnostic port traits and data transfer objects for RouteLoom (`ADR-0012`).
 
+pub mod ai;
 pub mod error;
 pub mod ingestion;
 pub mod reconcile;
 pub mod scanner;
 pub mod tracker;
 
+pub use ai::{AiProviderPort, AiRequest, AiResponse};
 pub use error::PortError;
 pub use ingestion::{
     DiscoveredObject, DiscoveredRlsPolicy, DiscoveredRole, DomainScannerPort, SqlScanOptions,

@@ -13,6 +13,8 @@ pub mod invariants;
 pub mod packs;
 pub mod page_ia;
 pub mod parity;
+pub mod ratchet;
+pub mod slice;
 
 pub use compiler::CompileOptions;
 pub use contrast::{compute_design_contrasts, contrast_ratio, parse_css_color, Rgb};

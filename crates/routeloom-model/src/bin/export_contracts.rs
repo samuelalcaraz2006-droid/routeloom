@@ -3,12 +3,13 @@ use std::fs;
 use std::path::PathBuf;
 
 use routeloom_model::{
-    all_json_schemas, ApprovedRegistryEntry, AuditReport, BlastRadiusReport, BusinessRule,
-    CanvasLayout, CompiledBundle, DaemonEvent, Decision, DesignContract, DiagnosticReport,
-    DomainObject, EntityStatusSummary, FeatureImplementationContract, FeatureReadinessSummary,
-    FocusedContextPack, GraphDiffReport, MacroIndexPack, Manifest, PageIaBlueprint,
-    PageImplementationContract, Persona, Proposal, RedesignParityReport, Scenario, Surface,
-    TrackerLinksFile, UserPreferences, WaveDigestItem,
+    all_json_schemas, AgentOpsMetrics, ApprovedRegistryEntry, AuditReport, BlastRadiusReport,
+    BusinessRule, CanvasLayout, CompiledBundle, ContractVerifyReport, DaemonEvent, Decision,
+    DesignContract, DiagnosticReport, DomainObject, EntityStatusSummary,
+    FeatureImplementationContract, FeatureReadinessSummary, FeatureSlicePlan, FocusedContextPack,
+    GraphDiffReport, MacroIndexPack, Manifest, PageIaBlueprint, PageImplementationContract,
+    Persona, Proposal, ProposalDuelRequest, RatchetReport, RedesignParityReport, Scenario, Surface,
+    TaskTier, TrackerLinksFile, UserPreferences, WaveDigestItem,
 };
 use ts_rs::TS;
 
@@ -78,6 +79,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     GraphDiffReport::export_all_to(&ts_dir)?;
     UserPreferences::export_all_to(&ts_dir)?;
     WaveDigestItem::export_all_to(&ts_dir)?;
+    ContractVerifyReport::export_all_to(&ts_dir)?;
+    RatchetReport::export_all_to(&ts_dir)?;
+    FeatureSlicePlan::export_all_to(&ts_dir)?;
+    AgentOpsMetrics::export_all_to(&ts_dir)?;
+    ProposalDuelRequest::export_all_to(&ts_dir)?;
+    TaskTier::export_all_to(&ts_dir)?;
 
     // Emit a deterministic barrel file re-exporting all generated types.
     let mut stems = Vec::new();

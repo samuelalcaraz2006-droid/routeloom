@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -6,15 +6,30 @@ import {
   Check,
   Copy,
   DatabaseZap,
+  Gauge,
   GitCompareArrows,
+  Lock,
+  Plus,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
 import { api } from "../api/client";
-import type { AuditActionItem, GraphDiffReport } from "../generated";
+import type {
+  AgentOpsMetrics,
+  AuditActionItem,
+  GraphDiffReport,
+  RatchetReport,
+  TaskTier,
+} from "../generated";
 import { useStudioStore, type ActiveTab } from "../store/useStudioStore";
 import { Button, Chip, InfoNote, PedagogyTip, type Tone } from "./ui";
+
+const TIER_LABELS: Record<string, { label: string; tone: Tone }> = {
+  tier1_scoped: { label: "Tier 1 Cadré", tone: "success" },
+  tier2_multi_layer: { label: "Tier 2 Multi-couches", tone: "brand" },
+  tier3_architecture: { label: "Tier 3 Architecture", tone: "warning" },
+};
 
 function scoreTone(score: number): Tone {
   if (score >= 80) return "success";
@@ -53,6 +68,74 @@ export function AuditView() {
   const [diffOpen, setDiffOpen] = useState(false);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffReport, setDiffReport] = useState<GraphDiffReport | null>(null);
+  const [ratchetLoading, setRatchetLoading] = useState(false);
+  const [ratchetReport, setRatchetReport] = useState<RatchetReport | null>(null);
+  const [agentOps, setAgentOps] = useState<AgentOpsMetrics | null>(null);
+  const [runTarget, setRunTarget] = useState("");
+  const [runTier, setRunTier] = useState<TaskTier>("tier2_multi_layer");
+  const [runOneShot, setRunOneShot] = useState(true);
+  const [runIterations, setRunIterations] = useState(1);
+  const [runFailureReason, setRunFailureReason] = useState("");
+  const [savingRun, setSavingRun] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .fetchAgentOps()
+      .then((metrics) => {
+        if (active) {
+          setAgentOps(metrics);
+        }
+      })
+      .catch(() => {
+        // Optional endpoint when daemon is not running in unit tests.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleRunRatchet() {
+    setRatchetLoading(true);
+    try {
+      const report = await api.fetchRatchet("HEAD");
+      setRatchetReport(report);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Cliquet anti-triche indisponible");
+    } finally {
+      setRatchetLoading(false);
+    }
+  }
+
+  async function handleRecordAgentOpsRun(e: React.FormEvent) {
+    e.preventDefault();
+    const target = runTarget.trim();
+    if (!target) {
+      return;
+    }
+    setSavingRun(true);
+    try {
+      const updated = await api.recordAgentOpsRun({
+        id: `run_${Date.now()}`,
+        task_tier: runTier,
+        target,
+        one_shot: runOneShot,
+        iterations: Math.max(1, Number(runIterations) || 1),
+        failure_reason: !runOneShot && runFailureReason.trim() ? runFailureReason.trim() : undefined,
+        timestamp: new Date().toISOString(),
+      });
+      setAgentOps(updated);
+      setRunTarget("");
+      setRunFailureReason("");
+      setRunIterations(1);
+      setRunOneShot(true);
+      setToast("Run AgentOps enregistré localement.");
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Impossible d'enregistrer le run AgentOps.");
+    } finally {
+      setSavingRun(false);
+    }
+  }
 
   const surfaceById = useMemo(
     () => new Map(surfaces.map((s) => [s.id, s])),
@@ -231,6 +314,275 @@ export function AuditView() {
           )}
         </section>
       )}
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <section
+          aria-label="Cliquet Anti-Triche"
+          className="at-card space-y-3 rounded-[16px] p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Lock className="h-4 w-4" style={{ color: "var(--text-med)" }} aria-hidden="true" />
+              <h2 className="font-display text-sm font-semibold">
+                Cliquet Anti-Triche (<code className="font-mono-code text-xs">diff --ratchet</code>)
+              </h2>
+              {ratchetReport && (
+                <Chip
+                  tone={ratchetReport.passed ? "success" : "danger"}
+                  dot
+                  className="px-1.5 py-0 text-[10px]"
+                >
+                  {ratchetReport.passed ? "passed" : "blocked"}
+                </Chip>
+              )}
+            </div>
+            <Button
+              variant="secondary"
+              size="xs"
+              disabled={ratchetLoading}
+              onClick={() => void handleRunRatchet()}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{ratchetLoading ? "Vérification..." : "Lancer le cliquet"}</span>
+            </Button>
+          </div>
+
+          {!ratchetReport ? (
+            <p className="text-xs" style={{ color: "var(--text-med)" }}>
+              Compare le score et les garde-fous sécurité (RLS, gardes API, tests skippés) face à{" "}
+              <code className="font-mono-code text-[11px]">HEAD</code>.
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <Chip tone="neutral" mono className="tabular-nums px-2 py-0.5 text-[11px]">
+                  {ratchetReport.base_score} → {ratchetReport.current_score}
+                </Chip>
+                {(() => {
+                  const delta = ratchetReport.current_score - ratchetReport.base_score;
+                  const deltaTone: Tone = delta > 0 ? "success" : delta < 0 ? "danger" : "neutral";
+                  const deltaLabel = delta > 0 ? `+${delta}` : `${delta}`;
+                  return (
+                    <Chip tone={deltaTone} mono className="tabular-nums px-2 py-0.5 text-[11px]">
+                      Δ {deltaLabel}
+                    </Chip>
+                  );
+                })()}
+                <span className="text-[11px]" style={{ color: "var(--text-low)" }}>
+                  Base : <code className="font-mono-code">{ratchetReport.base_ref}</code>
+                </span>
+              </div>
+
+              {ratchetReport.violations.length === 0 ? (
+                <InfoNote
+                  tone="success"
+                  icon={<ShieldCheck className="h-4 w-4" />}
+                  title="Aucune régression ni contournement détecté"
+                />
+              ) : (
+                <ul className="space-y-1.5">
+                  {ratchetReport.violations.map((v, idx) => (
+                    <li
+                      key={`${v.kind}:${v.file ?? idx}:${idx}`}
+                      className="space-y-1 rounded-[10px] border p-2.5 text-[11px]"
+                      style={{
+                        backgroundColor: "var(--surface-s1)",
+                        borderColor: "var(--outline-low)",
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Chip tone={severityTone(v.severity)} dot className="px-1.5 py-0 text-[10px]">
+                          {v.severity}
+                        </Chip>
+                        <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+                          {v.kind}
+                        </Chip>
+                        {v.file && (
+                          <code
+                            className="font-mono-code text-[10px]"
+                            style={{ color: "var(--text-low)" }}
+                          >
+                            {v.file}
+                          </code>
+                        )}
+                      </div>
+                      <p style={{ color: "var(--text-high)" }}>{v.message}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </section>
+
+        <section
+          aria-label="Métriques AgentOps locales"
+          className="at-card space-y-3 rounded-[16px] p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Gauge className="h-4 w-4" style={{ color: "var(--text-med)" }} aria-hidden="true" />
+              <h2 className="font-display text-sm font-semibold">Métriques AgentOps locales</h2>
+            </div>
+            {agentOps && (
+              <Chip
+                tone={scoreTone(agentOps.one_shot_rate_pct)}
+                mono
+                className="tabular-nums px-2 py-0 text-[10px]"
+              >
+                One-Shot {agentOps.one_shot_rate_pct}%
+              </Chip>
+            )}
+          </div>
+
+          {agentOps ? (
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                <div
+                  className="rounded-[10px] border px-3 py-2"
+                  style={{
+                    backgroundColor: "var(--surface-s1)",
+                    borderColor: "var(--outline-low)",
+                  }}
+                >
+                  <div className="text-[10px]" style={{ color: "var(--text-low)" }}>
+                    One-Shot Rate
+                  </div>
+                  <div
+                    className="font-display tabular-nums text-lg font-bold"
+                    style={{ color: "var(--text-high)" }}
+                  >
+                    {agentOps.one_shot_rate_pct}%
+                  </div>
+                </div>
+                <div
+                  className="rounded-[10px] border px-3 py-2"
+                  style={{
+                    backgroundColor: "var(--surface-s1)",
+                    borderColor: "var(--outline-low)",
+                  }}
+                >
+                  <div className="text-[10px]" style={{ color: "var(--text-low)" }}>
+                    Total runs
+                  </div>
+                  <div
+                    className="font-display tabular-nums text-lg font-bold"
+                    style={{ color: "var(--text-high)" }}
+                  >
+                    {agentOps.total_runs}
+                    <span
+                      className="ml-1.5 text-[11px] font-normal"
+                      style={{ color: "var(--text-med)" }}
+                    >
+                      ({agentOps.one_shot_count} one-shot)
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {Object.keys(agentOps.by_tier).length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {Object.entries(agentOps.by_tier).map(([tier, count]) => {
+                    const meta = TIER_LABELS[tier] ?? { label: tier, tone: "neutral" as Tone };
+                    return (
+                      <Chip
+                        key={tier}
+                        tone={meta.tone}
+                        mono
+                        className="tabular-nums px-1.5 py-0 text-[10px]"
+                      >
+                        {meta.label}: {count ?? 0}
+                      </Chip>
+                    );
+                  })}
+                </div>
+              )}
+
+              {agentOps.top_failure_reasons.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-[10px] font-semibold uppercase" style={{ color: "var(--text-low)" }}>
+                    Principales causes d'échec
+                  </div>
+                  <ul className="space-y-0.5 text-[11px]" style={{ color: "var(--text-med)" }}>
+                    {agentOps.top_failure_reasons.map((reason) => (
+                      <li key={reason} className="truncate">
+                        • {reason}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-xs" style={{ color: "var(--text-med)" }}>
+              Aucun historique AgentOps chargé. Enregistrez un run ci-dessous pour démarrer le suivi
+              local.
+            </p>
+          )}
+
+          <form
+            onSubmit={(e) => void handleRecordAgentOpsRun(e)}
+            className="grid grid-cols-1 gap-2 border-t pt-3 sm:grid-cols-2"
+            style={{ borderColor: "var(--outline-low)" }}
+          >
+            <input
+              aria-label="Cible du run AgentOps"
+              required
+              value={runTarget}
+              onChange={(e) => setRunTarget(e.target.value)}
+              placeholder="Cible (ex: zone:facturation)"
+              className="at-input px-2.5 py-1.5 text-xs"
+            />
+            <select
+              aria-label="Tier du run AgentOps"
+              value={runTier}
+              onChange={(e) => setRunTier(e.target.value as TaskTier)}
+              className="at-input px-2.5 py-1.5 text-xs"
+            >
+              <option value="tier1_scoped">Tier 1 Cadré</option>
+              <option value="tier2_multi_layer">Tier 2 Multi-couches</option>
+              <option value="tier3_architecture">Tier 3 Architecture</option>
+            </select>
+            <div className="flex items-center gap-3">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px]">
+                <input
+                  type="checkbox"
+                  checked={runOneShot}
+                  onChange={(e) => setRunOneShot(e.target.checked)}
+                />
+                <span>One-shot</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-[11px]">
+                <span style={{ color: "var(--text-med)" }}>Itér.</span>
+                <input
+                  aria-label="Itérations AgentOps"
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={runIterations}
+                  onChange={(e) => setRunIterations(Number(e.target.value))}
+                  className="at-input w-14 px-2 py-1 text-xs"
+                />
+              </label>
+            </div>
+            {!runOneShot && (
+              <input
+                aria-label="Raison d'échec AgentOps"
+                value={runFailureReason}
+                onChange={(e) => setRunFailureReason(e.target.value)}
+                placeholder="Raison d'échec (optionnel)"
+                className="at-input px-2.5 py-1.5 text-xs"
+              />
+            )}
+            <div className="flex justify-end sm:col-span-2">
+              <Button type="submit" variant="secondary" size="xs" disabled={savingRun}>
+                <Plus className="h-3 w-3" aria-hidden="true" />
+                <span>{savingRun ? "Enregistrement..." : "Enregistrer le run"}</span>
+              </Button>
+            </div>
+          </form>
+        </section>
+      </div>
 
       <section aria-label="Scores par axe" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {auditReport.axes.map((axis) => {

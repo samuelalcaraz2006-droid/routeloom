@@ -1668,6 +1668,7 @@ dependencies = [
 name = "routeloom-graph"
 version = "0.2.0"
 dependencies = [
+ "blake3",
  "chrono",
  "petgraph",
  "routeloom-model",

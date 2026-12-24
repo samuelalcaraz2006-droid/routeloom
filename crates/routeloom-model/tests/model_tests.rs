@@ -2,19 +2,21 @@ use std::collections::BTreeMap;
 
 use chrono::{TimeZone, Utc};
 use routeloom_model::{
-    all_json_schemas, ApprovedRegistryEntry, ArtDirectionBrief, BindingConfidence, BindingOrigin,
-    BusinessRule, CanvasLayout, CanvasNodeLayout, CanvasNote, CodeBinding, CompiledBundle,
-    Decision, DecisionId, DecisionStatus, DesignComponentRef, DesignContract, DesignToken,
-    DesignTokenCategory, DiagnosticReport, DomProbeFinding, DomainObject, EdgeKind, EntityId,
-    ErrorCost, ExpressivenessLevel, Fidelity, FieldConstraints, GeneratedTicket,
+    all_json_schemas, AgentOpsMetrics, AgentOpsRun, ApprovedRegistryEntry, ArtDirectionBrief,
+    BindingConfidence, BindingOrigin, BusinessRule, CanvasLayout, CanvasNodeLayout, CanvasNote,
+    CodeBinding, CompiledBundle, ContractVerifyReport, Decision, DecisionId, DecisionStatus,
+    DesignComponentRef, DesignContract, DesignToken, DesignTokenCategory, DiagnosticReport,
+    DiagnosticSeverity, DomProbeFinding, DomainObject, EdgeKind, EntityId, ErrorCost,
+    ExpressivenessLevel, FeatureSlicePlan, Fidelity, FieldConstraints, GeneratedTicket,
     LifecycleTransition, Manifest, MotionProfile, ObjectField, ObjectId, ObjectLifecycle,
-    OffAppChannel, Persona, PersonaAccessLevel, PersonaId, Proposal, ProposalId, ProposalKind,
-    ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef, ReadingPriority, RelativePath,
-    RevHash, RlsPermissions, RuleId, RuleSeverity, Scenario, ScenarioId, ScenarioStep,
-    SqlPolicySummary, StateCoverage, Surface, SurfaceArchetype, SurfaceEdge, SurfaceId,
-    SurfaceKind, SurfaceSignal, SurfaceStateKey, SurfaceStates, SurfaceStatus, TechComfort,
-    TrackerLink, TrackerLinksFile, TrackerProvider, TrackerTicketStatus, UsageFrequency,
-    WireframeBlock, WireframeSpec,
+    OffAppChannel, Persona, PersonaAccessLevel, PersonaId, Proposal, ProposalDuelRequest,
+    ProposalId, ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
+    RatchetReport, RatchetViolation, ReadingPriority, RelativePath, RevHash, RlsPermissions,
+    RuleId, RuleSeverity, Scenario, ScenarioId, ScenarioStep, SliceWave, SqlPolicySummary,
+    StateCoverage, Surface, SurfaceArchetype, SurfaceEdge, SurfaceId, SurfaceKind, SurfaceSignal,
+    SurfaceStateKey, SurfaceStates, SurfaceStatus, TaskTier, TechComfort, TrackerLink,
+    TrackerLinksFile, TrackerProvider, TrackerTicketStatus, UsageFrequency, WireframeBlock,
+    WireframeSpec,
 };
 
 fn sample_decision() -> Decision {
@@ -395,7 +397,7 @@ fn v06_proposal_patches_roundtrip_toml_without_value_after_table() {
 #[test]
 fn generates_all_json_schemas() {
     let schemas = all_json_schemas();
-    assert_eq!(schemas.len(), 27);
+    assert_eq!(schemas.len(), 31);
     for (name, schema) in schemas {
         let json = serde_json::to_string(&schema).unwrap();
         assert!(!json.is_empty(), "empty schema for {name}");
@@ -896,4 +898,92 @@ fn v06_surface_signals_and_dom_probes_roundtrip_toml() {
         toml::to_string_pretty(&surface).expect("Surface TOML without ValueAfterTable");
     let surface_parsed: Surface = toml::from_str(&surface_toml).expect("Surface parse");
     assert_eq!(surface, surface_parsed);
+}
+
+#[test]
+fn phase4_governance_contracts_roundtrip_json() {
+    let ts = Utc.with_ymd_and_hms(2026, 12, 24, 11, 0, 0).unwrap();
+
+    let ratchet = RatchetReport {
+        base_ref: "origin/main".to_owned(),
+        passed: false,
+        base_score: 84,
+        current_score: 81,
+        violations: vec![RatchetViolation {
+            kind: "score_drop".to_owned(),
+            severity: DiagnosticSeverity::Error,
+            message: "Score dropped from 84 to 81".to_owned(),
+            file: Some("src/app/quotes/page.tsx".to_owned()),
+        }],
+        markdown: "# Ratchet\n".to_owned(),
+    };
+    let ratchet_json = serde_json::to_string(&ratchet).unwrap();
+    let ratchet_parsed: RatchetReport = serde_json::from_str(&ratchet_json).unwrap();
+    assert_eq!(ratchet, ratchet_parsed);
+
+    let slice_plan = FeatureSlicePlan {
+        zone: "quotes".to_owned(),
+        total_surfaces: 2,
+        waves: vec![SliceWave {
+            wave_index: 0,
+            parallel_safe: true,
+            surface_ids: vec![SurfaceId::generate(), SurfaceId::generate()],
+            titles: vec!["Quotes list".to_owned(), "Quote settings".to_owned()],
+            shared_objects: vec!["Quote".to_owned()],
+            rationale: "Disjoint UI bindings".to_owned(),
+        }],
+        markdown: "# Slice Plan\n".to_owned(),
+    };
+    let slice_json = serde_json::to_string(&slice_plan).unwrap();
+    let slice_parsed: FeatureSlicePlan = serde_json::from_str(&slice_json).unwrap();
+    assert_eq!(slice_plan, slice_parsed);
+
+    let metrics = AgentOpsMetrics {
+        total_runs: 4,
+        one_shot_count: 3,
+        one_shot_rate_pct: 75,
+        by_tier: BTreeMap::from([
+            ("tier1_scoped".to_owned(), 2),
+            ("tier2_multi_layer".to_owned(), 2),
+        ]),
+        top_failure_reasons: vec!["missing_state".to_owned()],
+        recent_runs: vec![AgentOpsRun {
+            id: "run_01".to_owned(),
+            task_tier: TaskTier::Tier1Scoped,
+            target: "quotes".to_owned(),
+            one_shot: true,
+            iterations: 1,
+            failure_reason: None,
+            timestamp: ts,
+        }],
+    };
+    let metrics_json = serde_json::to_string(&metrics).unwrap();
+    let metrics_parsed: AgentOpsMetrics = serde_json::from_str(&metrics_json).unwrap();
+    assert_eq!(metrics, metrics_parsed);
+
+    let verify = ContractVerifyReport {
+        target: "quotes".to_owned(),
+        base_hash: "aaaa1111".to_owned(),
+        current_hash: "bbbb2222".to_owned(),
+        up_to_date: false,
+        delta_summary: vec!["+1 missing state".to_owned()],
+        delta_markdown: "## Delta\n".to_owned(),
+    };
+    let verify_json = serde_json::to_string(&verify).unwrap();
+    let verify_parsed: ContractVerifyReport = serde_json::from_str(&verify_json).unwrap();
+    assert_eq!(verify, verify_parsed);
+
+    let duel = ProposalDuelRequest {
+        title: "Drawer vs Modal".to_owned(),
+        code: "DEC-042".to_owned(),
+        option_a_title: "Drawer".to_owned(),
+        option_a_statement: "Keep list context".to_owned(),
+        option_b_title: "Modal".to_owned(),
+        option_b_statement: "Force focus".to_owned(),
+        winner: "option_a".to_owned(),
+        rationale: "Preserves filters".to_owned(),
+    };
+    let duel_json = serde_json::to_string(&duel).unwrap();
+    let duel_parsed: ProposalDuelRequest = serde_json::from_str(&duel_json).unwrap();
+    assert_eq!(duel, duel_parsed);
 }

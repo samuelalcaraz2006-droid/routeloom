@@ -50,15 +50,17 @@ pub use proposal::{
     Proposal, ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
 };
 pub use protocol::{
-    ApiEndpointSummary, AuditActionItem, AuditAxisScore, AuditReport, BlastRadiusReport,
-    CompiledBundle, ContextItem, ContextPriority, ContrastCheckResult, DaemonEvent, DiagnosticCode,
-    DiagnosticItem, DiagnosticReport, DiagnosticSeverity, EntityStatusSummary,
-    FeatureImplementationContract, FeatureReadinessSummary, FocusedContextPack, GeneratedTicket,
+    AgentOpsMetrics, AgentOpsRun, ApiEndpointSummary, AuditActionItem, AuditAxisScore, AuditReport,
+    BlastRadiusReport, CompiledBundle, ContextItem, ContextPriority, ContractVerifyReport,
+    ContrastCheckResult, DaemonEvent, DiagnosticCode, DiagnosticItem, DiagnosticReport,
+    DiagnosticSeverity, EntityStatusSummary, FeatureImplementationContract,
+    FeatureReadinessSummary, FeatureSlicePlan, FocusedContextPack, GeneratedTicket,
     GraphDiffReport, GuidanceProfile, ImpactedNode, MacroDecisionEntry, MacroIndexPack,
     MacroObjectEntry, MacroPersonaEntry, MacroRuleEntry, MacroScenarioEntry, MacroSurfaceEntry,
     MigrationLintFinding, PageCognitiveBudget, PageGrillQuestion, PageIaBlueprint,
     PageImplementationContract, PageObjectRanking, PageObjectRole, PagePersonaPreview,
-    RedesignParityReport, UserPreferences, WaveDigestItem,
+    ProposalDuelRequest, RatchetReport, RatchetViolation, RedesignParityReport, SliceWave,
+    TaskTier, UserPreferences, WaveDigestItem,
 };
 pub use rule::{BusinessRule, RuleSeverity};
 pub use scenario::{Scenario, ScenarioStep};
@@ -116,5 +118,9 @@ pub fn all_json_schemas() -> BTreeMap<&'static str, RootSchema> {
         ("graph-diff-report", schema_for!(GraphDiffReport)),
         ("user-preferences", schema_for!(UserPreferences)),
         ("wave-digest-item", schema_for!(WaveDigestItem)),
+        ("contract-verify-report", schema_for!(ContractVerifyReport)),
+        ("ratchet-report", schema_for!(RatchetReport)),
+        ("feature-slice-plan", schema_for!(FeatureSlicePlan)),
+        ("agent-ops-metrics", schema_for!(AgentOpsMetrics)),
     ])
 }

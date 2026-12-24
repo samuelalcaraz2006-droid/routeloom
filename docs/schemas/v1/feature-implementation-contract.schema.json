@@ -10,6 +10,10 @@
     "zone"
   ],
   "properties": {
+    "contract_hash": {
+      "default": "",
+      "type": "string"
+    },
     "estimated_tokens": {
       "type": "integer",
       "format": "uint",
@@ -23,8 +27,27 @@
       "format": "uint",
       "minimum": 0.0
     },
+    "task_tier": {
+      "default": "tier2_multi_layer",
+      "allOf": [
+        {
+          "$ref": "#/definitions/TaskTier"
+        }
+      ]
+    },
     "zone": {
       "type": "string"
+    }
+  },
+  "definitions": {
+    "TaskTier": {
+      "description": "Implementation complexity tier controlling governance and verification strictness.",
+      "type": "string",
+      "enum": [
+        "tier1_scoped",
+        "tier2_multi_layer",
+        "tier3_architecture"
+      ]
     }
   }
 }

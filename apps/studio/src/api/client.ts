@@ -1,10 +1,13 @@
 import type {
+  AgentOpsMetrics,
+  AgentOpsRun,
   ApprovedRegistryEntry,
   AuditReport,
   BlastRadiusReport,
   BusinessRule,
   CanvasLayout,
   CompiledBundle,
+  ContractVerifyReport,
   DaemonEvent,
   Decision,
   DesignContract,
@@ -14,6 +17,7 @@ import type {
   EntityStatusSummary,
   FeatureImplementationContract,
   FeatureReadinessSummary,
+  FeatureSlicePlan,
   FocusedContextPack,
   GraphDiffReport,
   MacroIndexPack,
@@ -21,6 +25,8 @@ import type {
   PageImplementationContract,
   Persona,
   Proposal,
+  ProposalDuelRequest,
+  RatchetReport,
   RedesignParityReport,
   Scenario,
   Surface,
@@ -340,6 +346,25 @@ export const api = {
     }),
   fetchDiff: (base = "HEAD") =>
     requestJson<GraphDiffReport>(`/api/diff?base=${encodeURIComponent(base)}`),
+  fetchRatchet: (base = "HEAD") =>
+    requestJson<RatchetReport>(`/api/ratchet?base=${encodeURIComponent(base)}`),
+  fetchSlicePlan: (zone: string) =>
+    requestJson<FeatureSlicePlan>(`/api/slice?zone=${encodeURIComponent(zone)}`),
+  verifyContract: (target: string, baseHash: string) =>
+    requestJson<ContractVerifyReport>(
+      `/api/contracts/verify?target=${encodeURIComponent(target)}&base_hash=${encodeURIComponent(baseHash)}`,
+    ),
+  fetchAgentOps: () => requestJson<AgentOpsMetrics>("/api/agent-ops"),
+  recordAgentOpsRun: (run: AgentOpsRun) =>
+    requestJson<AgentOpsMetrics>("/api/agent-ops/runs", {
+      method: "POST",
+      body: JSON.stringify(run),
+    }),
+  submitProposalDuel: (req: ProposalDuelRequest) =>
+    requestJson<Decision>("/api/proposals/duel", {
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
   fetchReadiness: () => requestJson<FeatureReadinessSummary[]>("/api/readiness"),
   fetchFeatureContract: (zone: string) =>
     requestJson<FeatureImplementationContract>(

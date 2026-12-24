@@ -7,15 +7,48 @@ import {
   Download,
   ExternalLink,
   FileCode2,
+  Layers,
   ListChecks,
   Plus,
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import type { TrackerTicketStatus } from "../generated";
+import { api } from "../api/client";
+import type {
+  FeatureSlicePlan,
+  TaskTier,
+  TrackerTicketStatus,
+} from "../generated";
 import { generateUlidId, useStudioStore } from "../store/useStudioStore";
 import { SpecReadableView } from "./SpecReadableView";
 import { Button, Chip, InfoNote, type Tone } from "./ui";
+
+const TASK_TIER_META: Record<TaskTier, { label: string; tone: Tone }> = {
+  tier1_scoped: { label: "Tier 1 Cadré", tone: "success" },
+  tier2_multi_layer: { label: "Tier 2 Multi-couches", tone: "brand" },
+  tier3_architecture: { label: "Tier 3 Architecture", tone: "warning" },
+};
+
+function inferZoneTaskTier(
+  zone: string,
+  riskTier: string,
+  surfaces: Array<{ zone?: string; direct_object_refs: string[] }>,
+): TaskTier {
+  const zoneSurfaces = surfaces.filter((s) => (s.zone || "général") === zone);
+  const uniqueObjects = new Set<string>();
+  for (const s of zoneSurfaces) {
+    for (const ref of s.direct_object_refs) {
+      uniqueObjects.add(ref);
+    }
+  }
+  if (riskTier === "high" || uniqueObjects.size >= 6) {
+    return "tier3_architecture";
+  }
+  if (zoneSurfaces.length <= 2 && uniqueObjects.size <= 2) {
+    return "tier1_scoped";
+  }
+  return "tier2_multi_layer";
+}
 
 type SubView = "spec" | "roadmap" | "traceability";
 type SpecDisplayMode = "readable" | "markdown";
@@ -66,7 +99,7 @@ export function SpecsExportView() {
   const deleteTrackerLink = useStudioStore((s) => s.deleteTrackerLink);
   const surfaces = useStudioStore((s) => s.surfaces);
   const featureReadiness = useStudioStore((s) => s.featureReadiness);
-  const copyFeatureContract = useStudioStore((s) => s.copyFeatureContract);
+  const fetchFeatureContract = useStudioStore((s) => s.fetchFeatureContract);
   const personas = useStudioStore((s) => s.personas);
   const decisions = useStudioStore((s) => s.decisions);
   const rules = useStudioStore((s) => s.rules);
@@ -80,6 +113,57 @@ export function SpecsExportView() {
   const [compiling, setCompiling] = useState(false);
   const [copyingPack, setCopyingPack] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [contractMetaByZone, setContractMetaByZone] = useState<
+    Record<string, { contract_hash?: string; task_tier?: TaskTier }>
+  >({});
+  const [slicePlansByZone, setSlicePlansByZone] = useState<Record<string, FeatureSlicePlan>>({});
+  const [sliceOpenByZone, setSliceOpenByZone] = useState<Record<string, boolean>>({});
+  const [sliceLoadingZone, setSliceLoadingZone] = useState<string | null>(null);
+
+  async function handleCopyZoneContract(zone: string) {
+    const contract = await fetchFeatureContract(zone);
+    if (!contract) {
+      return;
+    }
+    setContractMetaByZone((prev) => ({
+      ...prev,
+      [zone]: {
+        contract_hash: contract.contract_hash || undefined,
+        task_tier: contract.task_tier || undefined,
+      },
+    }));
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(contract.markdown);
+    }
+    const hashSuffix = contract.contract_hash ? ` · #${contract.contract_hash.slice(0, 8)}` : "";
+    setToast(
+      `Contrat Feature « ${zone} » copié (${contract.estimated_tokens} tokens${hashSuffix}).`,
+    );
+  }
+
+  async function handleToggleSlice(zone: string) {
+    const currentlyOpen = Boolean(sliceOpenByZone[zone]);
+    if (currentlyOpen) {
+      setSliceOpenByZone((prev) => ({ ...prev, [zone]: false }));
+      return;
+    }
+    setSliceOpenByZone((prev) => ({ ...prev, [zone]: true }));
+    if (slicePlansByZone[zone]) {
+      return;
+    }
+    setSliceLoadingZone(zone);
+    try {
+      const plan = await api.fetchSlicePlan(zone);
+      setSlicePlansByZone((prev) => ({ ...prev, [zone]: plan }));
+    } catch (err) {
+      setToast(
+        err instanceof Error ? err.message : `Impossible de calculer les vagues de « ${zone} ».`,
+      );
+      setSliceOpenByZone((prev) => ({ ...prev, [zone]: false }));
+    } finally {
+      setSliceLoadingZone((curr) => (curr === zone ? null : curr));
+    }
+  }
 
   const entityOptions = useMemo(
     () => [
@@ -422,48 +506,217 @@ export function SpecsExportView() {
                         : item.readiness_score >= 45
                           ? "warning"
                           : "danger";
+                    const loadedMeta = contractMetaByZone[item.zone];
+                    const effectiveTier =
+                      loadedMeta?.task_tier ??
+                      inferZoneTaskTier(item.zone, item.risk_tier, surfaces);
+                    const tierMeta = TASK_TIER_META[effectiveTier] ?? TASK_TIER_META.tier2_multi_layer;
+                    const sliceOpen = Boolean(sliceOpenByZone[item.zone]);
+                    const slicePlan = slicePlansByZone[item.zone];
+                    const isLoadingSlice = sliceLoadingZone === item.zone;
+
                     return (
                       <li
                         key={item.zone}
-                        className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs"
+                        className="space-y-2.5 py-2.5 text-xs"
                         style={{ borderColor: "var(--outline-low)" }}
                       >
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <code
-                              className="font-mono-code font-semibold"
-                              style={{ color: "var(--text-high)" }}
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <code
+                                className="font-mono-code font-semibold"
+                                style={{ color: "var(--text-high)" }}
+                              >
+                                {item.zone}
+                              </code>
+                              <Chip tone={tone} mono className="tabular-nums px-1.5 py-0 text-[10px]">
+                                {item.readiness_score}%
+                              </Chip>
+                              <Chip tone={tierMeta.tone} className="px-1.5 py-0 text-[10px]">
+                                {tierMeta.label}
+                              </Chip>
+                              {loadedMeta?.contract_hash && (
+                                <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+                                  #{loadedMeta.contract_hash.slice(0, 12)}
+                                </Chip>
+                              )}
+                            </div>
+                            <div
+                              className="tabular-nums flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px]"
+                              style={{ color: "var(--text-med)" }}
                             >
-                              {item.zone}
-                            </code>
-                            <Chip tone={tone} mono className="tabular-nums px-1.5 py-0 text-[10px]">
-                              {item.readiness_score}%
-                            </Chip>
+                              <span>
+                                {item.surface_count} surface{item.surface_count > 1 ? "s" : ""}
+                              </span>
+                              <span>
+                                {item.intent_covered}/{item.surface_count} intentions
+                              </span>
+                              <span>{item.states_covered_pct}% états</span>
+                              <span>
+                                {item.wireframe_count} wireframe{item.wireframe_count > 1 ? "s" : ""}
+                              </span>
+                            </div>
                           </div>
-                          <div
-                            className="tabular-nums flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px]"
-                            style={{ color: "var(--text-med)" }}
-                          >
-                            <span>
-                              {item.surface_count} surface{item.surface_count > 1 ? "s" : ""}
-                            </span>
-                            <span>
-                              {item.intent_covered}/{item.surface_count} intentions
-                            </span>
-                            <span>{item.states_covered_pct}% états</span>
-                            <span>
-                              {item.wireframe_count} wireframe{item.wireframe_count > 1 ? "s" : ""}
-                            </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              variant={sliceOpen ? "primary" : "secondary"}
+                              size="xs"
+                              aria-expanded={sliceOpen}
+                              disabled={isLoadingSlice}
+                              onClick={() => void handleToggleSlice(item.zone)}
+                            >
+                              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>
+                                {isLoadingSlice ? "Calcul..." : "Vagues parallèles (Slice)"}
+                              </span>
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="xs"
+                              onClick={() => void handleCopyZoneContract(item.zone)}
+                            >
+                              <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Copier Contrat Feature</span>
+                            </Button>
                           </div>
                         </div>
-                        <Button
-                          variant="secondary"
-                          size="xs"
-                          onClick={() => void copyFeatureContract(item.zone)}
-                        >
-                          <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Copier Contrat Feature</span>
-                        </Button>
+
+                        {sliceOpen && (
+                          <div
+                            className="space-y-2 rounded-[10px] border p-3"
+                            style={{
+                              backgroundColor: "var(--surface-s1)",
+                              borderColor: "var(--outline-low)",
+                            }}
+                          >
+                            {isLoadingSlice && !slicePlan ? (
+                              <p className="text-[11px]" style={{ color: "var(--text-med)" }}>
+                                Analyse des dépendances et objets partagés...
+                              </p>
+                            ) : slicePlan ? (
+                              <>
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span
+                                      className="text-[11px] font-semibold"
+                                      style={{ color: "var(--text-high)" }}
+                                    >
+                                      Plan de vagues — {slicePlan.zone}
+                                    </span>
+                                    <Chip
+                                      tone="neutral"
+                                      mono
+                                      className="tabular-nums px-1.5 py-0 text-[10px]"
+                                    >
+                                      {slicePlan.waves.length} vague
+                                      {slicePlan.waves.length > 1 ? "s" : ""} ·{" "}
+                                      {slicePlan.total_surfaces} surface
+                                      {slicePlan.total_surfaces > 1 ? "s" : ""}
+                                    </Chip>
+                                  </div>
+                                  <Button
+                                    variant="ghost"
+                                    size="xs"
+                                    onClick={() => {
+                                      if (
+                                        typeof navigator !== "undefined" &&
+                                        navigator.clipboard?.writeText
+                                      ) {
+                                        void navigator.clipboard.writeText(slicePlan.markdown);
+                                      }
+                                      setToast(`Plan Slice « ${slicePlan.zone} » copié.`);
+                                    }}
+                                  >
+                                    <ClipboardCopy className="h-3 w-3" aria-hidden="true" />
+                                    <span>Copier MD</span>
+                                  </Button>
+                                </div>
+
+                                {slicePlan.waves.length === 0 ? (
+                                  <p className="text-[11px]" style={{ color: "var(--text-med)" }}>
+                                    Aucune surface active à découper dans cette zone.
+                                  </p>
+                                ) : (
+                                  <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                                    {slicePlan.waves.map((wave) => {
+                                      const displayIndex =
+                                        slicePlan.waves[0]?.wave_index === 0
+                                          ? wave.wave_index + 1
+                                          : wave.wave_index;
+                                      const labels =
+                                        wave.titles.length > 0 ? wave.titles : wave.surface_ids;
+                                      return (
+                                        <div
+                                          key={wave.wave_index}
+                                          className="space-y-1.5 rounded-[8px] border p-2.5"
+                                          style={{
+                                            backgroundColor: "var(--surface-s0)",
+                                            borderColor: "var(--outline-low)",
+                                          }}
+                                        >
+                                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                            <span
+                                              className="text-[11px] font-semibold"
+                                              style={{ color: "var(--text-high)" }}
+                                            >
+                                              Vague {displayIndex}
+                                            </span>
+                                            <Chip
+                                              tone={wave.parallel_safe ? "success" : "warning"}
+                                              className="px-1.5 py-0 text-[10px]"
+                                            >
+                                              {wave.parallel_safe
+                                                ? "Parallèle OK"
+                                                : "Séquentiel requis"}
+                                            </Chip>
+                                          </div>
+                                          <div className="flex flex-wrap gap-1">
+                                            {labels.map((label, idx) => (
+                                              <Chip
+                                                key={`${wave.surface_ids[idx] ?? label}-${idx}`}
+                                                tone="brand"
+                                                className="px-1.5 py-0 text-[10px]"
+                                              >
+                                                {label}
+                                              </Chip>
+                                            ))}
+                                          </div>
+                                          {wave.shared_objects.length > 0 && (
+                                            <div
+                                              className="flex flex-wrap items-center gap-1 text-[10px]"
+                                              style={{ color: "var(--text-low)" }}
+                                            >
+                                              <span>Objets partagés :</span>
+                                              {wave.shared_objects.map((obj) => (
+                                                <Chip
+                                                  key={obj}
+                                                  tone="neutral"
+                                                  mono
+                                                  className="px-1 py-0 text-[10px]"
+                                                >
+                                                  {obj}
+                                                </Chip>
+                                              ))}
+                                            </div>
+                                          )}
+                                          {wave.rationale && (
+                                            <p
+                                              className="text-[10px] leading-snug"
+                                              style={{ color: "var(--text-med)" }}
+                                            >
+                                              {wave.rationale}
+                                            </p>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </>
+                            ) : null}
+                          </div>
+                        )}
                       </li>
                     );
                   })}

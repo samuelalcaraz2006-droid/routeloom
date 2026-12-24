@@ -1,0 +1,76 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "RatchetReport",
+  "description": "Anti-regression ratchet report comparing current repository health against a base Git ref.",
+  "type": "object",
+  "required": [
+    "base_ref",
+    "base_score",
+    "current_score",
+    "markdown",
+    "passed",
+    "violations"
+  ],
+  "properties": {
+    "base_ref": {
+      "type": "string"
+    },
+    "base_score": {
+      "type": "integer",
+      "format": "int32"
+    },
+    "current_score": {
+      "type": "integer",
+      "format": "int32"
+    },
+    "markdown": {
+      "type": "string"
+    },
+    "passed": {
+      "type": "boolean"
+    },
+    "violations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/RatchetViolation"
+      }
+    }
+  },
+  "definitions": {
+    "DiagnosticSeverity": {
+      "description": "Severity level for deterministic diagnostics (`routeloom check`).",
+      "type": "string",
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ]
+    },
+    "RatchetViolation": {
+      "description": "Single regression or anti-cheating violation emitted by the ratchet gate.",
+      "type": "object",
+      "required": [
+        "kind",
+        "message",
+        "severity"
+      ],
+      "properties": {
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/definitions/DiagnosticSeverity"
+        }
+      }
+    }
+  }
+}

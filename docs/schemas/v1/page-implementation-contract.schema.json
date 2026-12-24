@@ -10,6 +10,10 @@
     "surface_title"
   ],
   "properties": {
+    "contract_hash": {
+      "default": "",
+      "type": "string"
+    },
     "estimated_tokens": {
       "type": "integer",
       "format": "uint",
@@ -29,12 +33,29 @@
     },
     "surface_title": {
       "type": "string"
+    },
+    "task_tier": {
+      "default": "tier2_multi_layer",
+      "allOf": [
+        {
+          "$ref": "#/definitions/TaskTier"
+        }
+      ]
     }
   },
   "definitions": {
     "SurfaceId": {
       "description": "Immutable identifier for a Surface (`surf_<ulid>`).",
       "type": "string"
+    },
+    "TaskTier": {
+      "description": "Implementation complexity tier controlling governance and verification strictness.",
+      "type": "string",
+      "enum": [
+        "tier1_scoped",
+        "tier2_multi_layer",
+        "tier3_architecture"
+      ]
     }
   }
 }
