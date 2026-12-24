@@ -127,6 +127,137 @@ pub fn run_signals_import(root: &Path, file: &Path) -> Result<SignalIngestRespon
     Ok(ingest_signals_into_store(&store, &snapshot, &req)?)
 }
 
+pub fn run_signals_import_playwright(
+    root: &Path,
+    file: &Path,
+    format: &str,
+) -> Result<routeloom_server::PlaywrightImportResponse, CliError> {
+    let raw = fs::read_to_string(file)?;
+    let parsed = routeloom_server::parse_ci_test_report(format, &raw).map_err(CliError::Usage)?;
+    let store = RepoStore::new(root);
+    let snapshot = store.load_snapshot()?;
+    let graph = ProductGraph::from_snapshot(snapshot.clone());
+
+    let mut items = Vec::new();
+    for case in &parsed.cases {
+        let severity = match case.status.as_str() {
+            "failed" => "error",
+            "flaky" | "skipped" => "warning",
+            _ => continue,
+        };
+        let summary = case.error_message.as_deref().map_or_else(
+            || format!("[{}] {}", case.status.to_uppercase(), case.title),
+            |err| format!("[{}] {}: {err}", case.status.to_uppercase(), case.title),
+        );
+        items.push(routeloom_server::SignalIngestItem {
+            route_pattern: case.route_hints.first().cloned(),
+            surface_id: None,
+            rule_code: case.rule_codes.first().cloned(),
+            scenario_code: case.scenario_codes.first().cloned(),
+            severity: severity.to_owned(),
+            summary,
+            count: 1,
+            cost_cents: None,
+        });
+    }
+
+    let sig_res = ingest_signals_into_store(
+        &store,
+        &snapshot,
+        &SignalIngestRequest {
+            source: "ci".to_owned(),
+            items,
+        },
+    )?;
+    let ext = routeloom_graph::test_report_to_external_findings(&graph, Some(root), &parsed);
+    let external_findings_added = ext.len();
+    if !ext.is_empty() {
+        if let Some(ext_store) = open_external_audit_store(root) {
+            let _ = ext_store.merge_findings(ext)?;
+        }
+    }
+
+    Ok(routeloom_server::PlaywrightImportResponse {
+        runner: parsed.runner,
+        total_tests: parsed.total_tests,
+        passed: parsed.passed,
+        failed: parsed.failed,
+        flaky: parsed.flaky,
+        skipped: parsed.skipped,
+        signals_ingested: sig_res.signals_ingested,
+        updated_surfaces: sig_res.updated_surfaces,
+        unmatched_count: sig_res.unmatched_count,
+        external_findings_added,
+        surface_ids: sig_res.surface_ids,
+    })
+}
+
+pub fn run_signals_pull_sentry(
+    root: &Path,
+    base_url: &str,
+    org: &str,
+    project: &str,
+    token_env: &str,
+    dry_run: bool,
+) -> Result<routeloom_server::SentryPullResponse, CliError> {
+    let rt = tokio::runtime::Runtime::new()?;
+    let preview_items = rt.block_on(routeloom_server::pull_sentry_issues(
+        base_url, org, project, token_env, false,
+    ))?;
+    let issues_fetched = preview_items.len();
+
+    if dry_run {
+        return Ok(routeloom_server::SentryPullResponse {
+            dry_run: true,
+            issues_fetched,
+            signals_ingested: 0,
+            updated_surfaces: 0,
+            unmatched_count: 0,
+            preview_items,
+        });
+    }
+
+    let store = RepoStore::new(root);
+    let snapshot = store.load_snapshot()?;
+    let res = ingest_signals_into_store(
+        &store,
+        &snapshot,
+        &SignalIngestRequest {
+            source: "sentry".to_owned(),
+            items: preview_items.clone(),
+        },
+    )?;
+    Ok(routeloom_server::SentryPullResponse {
+        dry_run: false,
+        issues_fetched,
+        signals_ingested: res.signals_ingested,
+        updated_surfaces: res.updated_surfaces,
+        unmatched_count: res.unmatched_count,
+        preview_items,
+    })
+}
+
+pub fn run_ci_init(
+    root: &Path,
+    owners: &str,
+    force: bool,
+    dry_run: bool,
+) -> Result<
+    (
+        routeloom_server::CiTemplatesPreview,
+        Option<routeloom_server::CiApplyResult>,
+    ),
+    CliError,
+> {
+    let preview = routeloom_server::generate_ci_templates(root, owners);
+    let applied = if dry_run {
+        None
+    } else {
+        Some(routeloom_server::apply_ci_templates(root, owners, force)?)
+    };
+    Ok((preview, applied))
+}
+
 pub fn run_init(
     root: &Path,
     name: Option<String>,

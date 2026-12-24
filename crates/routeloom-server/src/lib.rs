@@ -3,6 +3,7 @@
 pub mod agent_ops;
 pub mod ai_providers;
 pub mod ai_routes;
+pub mod ci_connectors;
 pub mod compliance_signals;
 pub mod daemon_info;
 pub mod design_registries;
@@ -35,6 +36,12 @@ pub use ai_routes::{
     AiArtDirectionRequest, AiArtDirectionResponse, AiConfigResponse, AiGrillRequest,
     AiGrillResponse, AiTestResponse, ArtDirectionMotion, ArtDirectionPalette, ArtDirectionProposal,
     ArtDirectionSliders, ArtDirectionTypography,
+};
+pub use ci_connectors::{
+    apply_ci_templates, detect_repo_stack, generate_ci_templates, parse_ci_test_report,
+    pull_sentry_issues, validate_sentry_base_url, CiAndProdOverview, CiApplyRequest, CiApplyResult,
+    CiTemplatesPreview, DetectedStack, IntegrationsOverviewResponse, McpOverview,
+    PlaywrightImportRequest, PlaywrightImportResponse, SentryPullRequest, SentryPullResponse,
 };
 pub use compliance_signals::{
     ingest_signals_into_store, ApplyLoomPackRequest, SignalIngestItem, SignalIngestRequest,

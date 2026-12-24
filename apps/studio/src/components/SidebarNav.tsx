@@ -10,6 +10,7 @@ import {
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
+  Plug,
   Route,
   Scale,
   ShieldCheck,
@@ -32,6 +33,7 @@ interface NavGroup {
 export const ACTIVE_TAB_LABELS: Record<ActiveTab, string> = {
   cockpit: "Cockpit",
   audit: "Audit & Santé",
+  integrations: "Intégrations",
   canvas: "Canvas",
   wireframe: "Atelier Page",
   decisions: "Décisions",
@@ -112,6 +114,11 @@ export function SidebarNav() {
           icon: Activity,
           badge: auditReport ? auditReport.global_score : undefined,
           warning: auditReport ? auditReport.global_score < 60 : false,
+        },
+        {
+          id: "integrations",
+          label: "Intégrations",
+          icon: Plug,
         },
       ],
     },

@@ -40,6 +40,7 @@ import {
 export type ActiveTab =
   | "cockpit"
   | "audit"
+  | "integrations"
   | "canvas"
   | "decisions"
   | "matrix"

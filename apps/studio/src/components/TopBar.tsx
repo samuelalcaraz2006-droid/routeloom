@@ -156,7 +156,8 @@ export function TopBar() {
           variant="secondary"
           size="xs"
           onClick={() => setCommandPaletteOpen(true)}
-          aria-label="Ouvrir la palette de commandes"
+          aria-label="Ouvrir la palette de commandes ⌘ K"
+          title="Ouvrir la palette de commandes (⌘K)"
           className="gap-1.5"
         >
           <Search className="h-3.5 w-3.5" style={{ color: "var(--text-med)" }} aria-hidden="true" />

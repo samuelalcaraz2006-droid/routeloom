@@ -90,6 +90,12 @@ export function CommandPalette() {
         action: () => setActiveTab("audit"),
       },
       {
+        id: "action:tab-integrations",
+        label: "Aller à Intégrations & Outils",
+        meta: "Vue",
+        action: () => setActiveTab("integrations"),
+      },
+      {
         id: "action:tab-canvas",
         label: "Aller au Canvas",
         meta: "Vue",

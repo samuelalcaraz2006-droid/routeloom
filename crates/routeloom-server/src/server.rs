@@ -165,6 +165,20 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(crate::compliance_signals::post_signals_ingest),
         )
         .route(
+            "/signals/playwright",
+            post(crate::ci_connectors::post_signals_playwright),
+        )
+        .route(
+            "/signals/sentry-pull",
+            post(crate::ci_connectors::post_signals_sentry_pull),
+        )
+        .route("/ci/preview", get(crate::ci_connectors::get_ci_preview))
+        .route("/ci/apply", post(crate::ci_connectors::post_ci_apply))
+        .route(
+            "/integrations/overview",
+            get(crate::ci_connectors::get_integrations_overview),
+        )
+        .route(
             "/loom-packs",
             get(crate::compliance_signals::get_loom_packs),
         )

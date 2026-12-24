@@ -563,10 +563,20 @@ pub fn parse_axe_json(
             .and_then(Value::as_str)
             .unwrap_or(&rule_id);
         let nodes_count = v.get("nodes").and_then(Value::as_array).map_or(0, Vec::len);
-        let message = if nodes_count > 0 {
-            format!("{help} ({impact}, {nodes_count} nœud(s))")
-        } else {
-            format!("{help} ({impact})")
+        let first_target = v
+            .get("nodes")
+            .and_then(Value::as_array)
+            .and_then(|nodes| nodes.first())
+            .and_then(|n| n.get("target"))
+            .and_then(Value::as_array)
+            .and_then(|t| t.first())
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let message = match (nodes_count > 0, first_target) {
+            (true, Some(sel)) => format!("{help} ({impact}, {nodes_count} nœud(s), cible `{sel}`)"),
+            (true, None) => format!("{help} ({impact}, {nodes_count} nœud(s))"),
+            (false, _) => format!("{help} ({impact})"),
         };
         let help_url = v.get("helpUrl").and_then(Value::as_str).map(str::to_owned);
         let id = deterministic_external_finding_id(

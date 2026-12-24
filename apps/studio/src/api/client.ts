@@ -70,6 +70,79 @@ export interface ImportExternalAuditResponse {
   findings: ExternalAuditFinding[];
 }
 
+export interface DetectedStack {
+  has_js_ts: boolean;
+  has_pnpm: boolean;
+  has_rust: boolean;
+  has_supabase_migrations: boolean;
+  has_playwright: boolean;
+}
+
+export interface CiTemplatesPreview {
+  detected_stack: DetectedStack;
+  workflow_path: string;
+  workflow_content: string;
+  workflow_exists: boolean;
+  codeowners_path: string;
+  codeowners_content: string;
+  codeowners_exists: boolean;
+  codeowners_protects_routeloom: boolean;
+}
+
+export interface CiApplyResult {
+  workflow_written: boolean;
+  codeowners_written: boolean;
+  workflow_path: string;
+  codeowners_path: string;
+  skipped: string[];
+}
+
+export interface PlaywrightImportResponse {
+  runner: string;
+  total_tests: number;
+  passed: number;
+  failed: number;
+  flaky: number;
+  skipped: number;
+  signals_ingested: number;
+  updated_surfaces: number;
+  unmatched_count: number;
+  external_findings_added: number;
+  surface_ids: string[];
+}
+
+export interface SentryPullResponse {
+  dry_run: boolean;
+  issues_fetched: number;
+  signals_ingested: number;
+  updated_surfaces: number;
+  unmatched_count: number;
+  preview_items: ProdSignalItem[];
+}
+
+export interface IntegrationsOverviewResponse {
+  audit_tools: ExternalToolsResponse;
+  ai: AiConfigView;
+  trackers: TrackerProviderInfo[];
+  tracker_links_count: number;
+  hub: HubStatusResponse;
+  ci_and_prod: {
+    has_workflow: boolean;
+    has_codeowners: boolean;
+    codeowners_protects_routeloom: boolean;
+    ci_signals_count: number;
+    sentry_signals_count: number;
+    detected_stack: DetectedStack;
+  };
+  mcp: {
+    readonly_tools_count: number;
+    propose_tools_count: number;
+    repo_root: string;
+    claude_code_json: string;
+    antigravity_json: string;
+  };
+}
+
 export interface RunExternalToolsResponse {
   outcomes: ExternalToolRunOutcome[];
   total_findings: number;
@@ -712,6 +785,30 @@ export const api = {
         : "/api/audit/external",
       { method: "DELETE" },
     ),
+  fetchIntegrationsOverview: () =>
+    requestJson<IntegrationsOverviewResponse>("/api/integrations/overview"),
+  importPlaywrightReport: (body: { format: "json" | "junit"; payload: string }) =>
+    requestJson<PlaywrightImportResponse>("/api/signals/playwright", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  pullSentryIssues: (body: {
+    org: string;
+    project: string;
+    base_url?: string;
+    token_env?: string;
+    dry_run?: boolean;
+  }) =>
+    requestJson<SentryPullResponse>("/api/signals/sentry-pull", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  fetchCiPreview: () => requestJson<CiTemplatesPreview>("/api/ci/preview"),
+  applyCiTemplates: (body: { owners?: string; force?: boolean }) =>
+    requestJson<CiApplyResult>("/api/ci/apply", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   fetchCompliance: () => requestJson<ComplianceReport>("/api/compliance"),
   ingestProdSignals: (payload: ProdSignalsIngestPayload) =>
     requestJson<ProdSignalsIngestResponse>("/api/signals/ingest", {

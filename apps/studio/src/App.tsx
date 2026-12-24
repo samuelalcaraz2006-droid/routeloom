@@ -8,6 +8,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { DecisionsView } from "./components/DecisionsView";
 import { DesignSystemView } from "./components/DesignSystemView";
 import { InspectorDrawer } from "./components/InspectorDrawer";
+import { IntegrationsView } from "./components/IntegrationsView";
 import { MatrixView } from "./components/MatrixView";
 import { ProposalsDrawer } from "./components/ProposalsDrawer";
 import { RulesRlsView } from "./components/RulesRlsView";
@@ -130,6 +131,8 @@ export function App() {
             <CockpitView />
           ) : activeTab === "audit" ? (
             <AuditView />
+          ) : activeTab === "integrations" ? (
+            <IntegrationsView />
           ) : activeTab === "canvas" ? (
             <CanvasView />
           ) : activeTab === "matrix" ? (

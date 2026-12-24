@@ -2,6 +2,7 @@
 //! diagnostics, *Blast Radius* simulation, and tiered Context Packs for RouteLoom.
 
 pub mod audit;
+pub mod ci_parsers;
 pub mod compiler;
 pub mod compliance;
 pub mod contrast;
@@ -18,6 +19,10 @@ pub mod parity;
 pub mod ratchet;
 pub mod slice;
 
+pub use ci_parsers::{
+    parse_junit_xml, parse_playwright_json, test_report_to_external_findings, ParsedTestCase,
+    ParsedTestSuiteReport,
+};
 pub use compiler::CompileOptions;
 pub use compliance::{
     classify_pii_field, deterministic_signal_id, ComplianceReport, PiiFieldFinding,

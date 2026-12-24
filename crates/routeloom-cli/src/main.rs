@@ -7,11 +7,12 @@ use clap::{Parser, Subcommand, ValueEnum};
 use routeloom_graph::{DiagnosticScope, DEFAULT_FOCUSED_PACK_BUDGET};
 
 use crate::commands::{
-    format_check_sarif, run_audit_with_options, run_check, run_compile, run_compliance_export,
-    run_dev, run_diff, run_diff_ratchet, run_init, run_loom_pack_apply, run_loom_pack_list,
-    run_mcp, run_pack_entity, run_pack_feature_contract, run_pack_focused, run_pack_ingestion,
-    run_pack_macro, run_pack_page_contract, run_pack_page_ia, run_probe_import, run_probe_run,
-    run_proposal_stage, run_scan, run_scan_multistack, run_signals_import, run_slice, run_tools,
+    format_check_sarif, run_audit_with_options, run_check, run_ci_init, run_compile,
+    run_compliance_export, run_dev, run_diff, run_diff_ratchet, run_init, run_loom_pack_apply,
+    run_loom_pack_list, run_mcp, run_pack_entity, run_pack_feature_contract, run_pack_focused,
+    run_pack_ingestion, run_pack_macro, run_pack_page_contract, run_pack_page_ia, run_probe_import,
+    run_probe_run, run_proposal_stage, run_scan, run_scan_multistack, run_signals_import,
+    run_signals_import_playwright, run_signals_pull_sentry, run_slice, run_tools,
     run_verify_contract, AuditCliOptions, CliError, CompileFormat,
 };
 
@@ -195,6 +196,29 @@ enum Commands {
         #[command(subcommand)]
         command: SignalsCommand,
     },
+    /// Generate CI audit workflows and `CODEOWNERS` protection.
+    Ci {
+        #[command(subcommand)]
+        command: CiCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum CiCommand {
+    /// Generate `.github/workflows/routeloom-audit.yml` and `.github/CODEOWNERS`.
+    Init {
+        /// GitHub owner handle protecting `.routeloom/` (e.g. `@org/product`).
+        #[arg(long, default_value = "@team/product")]
+        owners: String,
+        /// Overwrite existing workflow / `CODEOWNERS`.
+        #[arg(long)]
+        force: bool,
+        /// Preview generated files without writing to disk.
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -222,6 +246,29 @@ enum SignalsCommand {
     Import {
         /// Path to a JSON file shaped as `{ "source": "sentry|lcp|ci|analytics", "items": [...] }`.
         file: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Import a Playwright JSON or `JUnit` XML test report directly into signals & E2E audit.
+    ImportPlaywright {
+        file: PathBuf,
+        #[arg(long, default_value = "json")]
+        format: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Pull unresolved issues from Sentry API (read-only; dry-run unless `--apply`).
+    PullSentry {
+        #[arg(long)]
+        org: String,
+        #[arg(long)]
+        project: String,
+        #[arg(long, default_value = "https://sentry.io")]
+        base_url: String,
+        #[arg(long, default_value = "SENTRY_AUTH_TOKEN")]
+        token_env: String,
+        #[arg(long)]
+        apply: bool,
         #[arg(long)]
         json: bool,
     },
@@ -908,6 +955,90 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
                     println!(
                         "Ingested {} signal(s) across {} surface(s) ({} unmatched).",
                         summary.signals_ingested, summary.updated_surfaces, summary.unmatched_count
+                    );
+                }
+                Ok(ExitCode::SUCCESS)
+            }
+            SignalsCommand::ImportPlaywright { file, format, json } => {
+                let summary = run_signals_import_playwright(&cli.root, &file, &format)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&summary)?);
+                } else {
+                    println!(
+                        "CI {}: {} tests ({} passed, {} failed, {} flaky, {} skipped) -> {} signal(s), {} surface(s), {} constat(s) E2E.",
+                        summary.runner,
+                        summary.total_tests,
+                        summary.passed,
+                        summary.failed,
+                        summary.flaky,
+                        summary.skipped,
+                        summary.signals_ingested,
+                        summary.updated_surfaces,
+                        summary.external_findings_added
+                    );
+                }
+                Ok(ExitCode::SUCCESS)
+            }
+            SignalsCommand::PullSentry {
+                org,
+                project,
+                base_url,
+                token_env,
+                apply,
+                json,
+            } => {
+                let summary = run_signals_pull_sentry(
+                    &cli.root, &base_url, &org, &project, &token_env, !apply,
+                )?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&summary)?);
+                } else {
+                    println!(
+                        "Sentry pull ({}): {} issue(s), {} signal(s) ingéré(s), {} surface(s) ({} non matchées).",
+                        if summary.dry_run { "dry-run" } else { "apply" },
+                        summary.issues_fetched,
+                        summary.signals_ingested,
+                        summary.updated_surfaces,
+                        summary.unmatched_count
+                    );
+                }
+                Ok(ExitCode::SUCCESS)
+            }
+        },
+        Commands::Ci { command } => match command {
+            CiCommand::Init {
+                owners,
+                force,
+                dry_run,
+                json,
+            } => {
+                let (preview, applied) = run_ci_init(&cli.root, &owners, force, dry_run)?;
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "dry_run": dry_run,
+                            "preview": preview,
+                            "applied": applied,
+                        }))?
+                    );
+                } else if let Some(res) = applied {
+                    println!(
+                        "CI init: workflow_written={} ({}) · codeowners_written={} ({}) · skipped={:?}",
+                        res.workflow_written,
+                        res.workflow_path,
+                        res.codeowners_written,
+                        res.codeowners_path,
+                        res.skipped
+                    );
+                } else {
+                    println!(
+                        "CI dry-run: {} (exists={}) · {} (exists={}, protects_routeloom={})",
+                        preview.workflow_path,
+                        preview.workflow_exists,
+                        preview.codeowners_path,
+                        preview.codeowners_exists,
+                        preview.codeowners_protects_routeloom
                     );
                 }
                 Ok(ExitCode::SUCCESS)

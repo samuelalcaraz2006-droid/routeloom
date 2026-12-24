@@ -32,7 +32,7 @@ pub struct SignalIngestRequest {
 }
 
 /// Single production/CI signal entry to match onto one or more surfaces.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct SignalIngestItem {
     #[serde(default)]
     pub route_pattern: Option<String>,
