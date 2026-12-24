@@ -294,7 +294,7 @@ export function SidebarNav() {
           onClick={toggleSidebar}
           aria-label={sidebarCollapsed ? "Déplier le menu" : "Replier le menu"}
           title={sidebarCollapsed ? "Déplier le menu" : "Replier le menu"}
-          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[8px] transition-colors hover:bg-[var(--surface-s2)]"
+          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[8px] transition-colors hover:bg-[var(--surface-s2)] max-sm:h-11 max-sm:w-11"
           style={{ color: "var(--text-med)" }}
         >
           {sidebarCollapsed ? (

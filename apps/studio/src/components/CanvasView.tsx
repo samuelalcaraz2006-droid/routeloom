@@ -1170,7 +1170,7 @@ export function CanvasView() {
             type="button"
             aria-pressed={effectiveZone === "all"}
             onClick={() => setSelectedZone("all")}
-            className="inline-flex shrink-0 items-center gap-1 rounded-[7px] border px-2 py-0.5 text-[11px] font-medium transition-colors"
+            className="inline-flex shrink-0 items-center gap-1 rounded-[7px] border px-2 py-0.5 text-[11px] font-medium transition-colors max-sm:min-h-[44px] max-sm:min-w-[44px] max-sm:justify-center"
             style={{
               backgroundColor:
                 effectiveZone === "all" ? "var(--brand-tint)" : "var(--surface-s1)",
@@ -1180,7 +1180,7 @@ export function CanvasView() {
             }}
           >
             <span>Toutes</span>
-            <span className="tabular-nums font-mono-code text-[10px] opacity-80">
+            <span className="tabular-nums font-mono-code text-[10px]">
               {surfaces.length}
             </span>
           </button>
@@ -1192,7 +1192,7 @@ export function CanvasView() {
                 type="button"
                 aria-pressed={active}
                 onClick={() => setSelectedZone(zone)}
-                className="inline-flex shrink-0 items-center gap-1 rounded-[7px] border px-2 py-0.5 text-[11px] font-medium transition-colors"
+                className="inline-flex shrink-0 items-center gap-1 rounded-[7px] border px-2 py-0.5 text-[11px] font-medium transition-colors max-sm:min-h-[44px] max-sm:min-w-[44px] max-sm:justify-center"
                 style={{
                   backgroundColor: active ? "var(--brand-tint)" : "var(--surface-s1)",
                   borderColor: active ? "var(--brand-border)" : "var(--outline-low)",
@@ -1200,7 +1200,7 @@ export function CanvasView() {
                 }}
               >
                 <span>{zone}</span>
-                <span className="tabular-nums font-mono-code text-[10px] opacity-80">
+                <span className="tabular-nums font-mono-code text-[10px]">
                   {count}
                 </span>
               </button>
@@ -1230,7 +1230,7 @@ export function CanvasView() {
                 type="button"
                 onClick={() => setHubDrawerOpen(true)}
                 title="Ouvrir le radar live routeloom-hub (leases sémantiques, collisions et ordre de merge)."
-                className="inline-flex shrink-0 cursor-pointer items-center rounded-full focus:outline-none focus-visible:ring-2"
+                className="inline-flex shrink-0 cursor-pointer items-center rounded-full focus:outline-none focus-visible:ring-2 max-sm:min-h-[44px] max-sm:min-w-[44px] max-sm:justify-center"
               >
                 <Chip tone={hubTone} dot className="px-2 py-0.5 text-[10px]">
                   {hubLabel}
@@ -1601,7 +1601,7 @@ export function CanvasView() {
 
         {/* Top floating Persona Lens & Walkthrough trigger */}
         <div
-          className="absolute left-4 top-4 z-10 flex items-center gap-2 rounded-[12px] border p-1.5"
+          className="absolute left-4 top-4 z-10 flex max-w-[calc(100%-2rem)] flex-wrap items-center gap-2 rounded-[12px] border p-1.5"
           style={{
             backgroundColor: "var(--surface-s0)",
             borderColor: "var(--outline-med)",

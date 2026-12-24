@@ -557,6 +557,15 @@ fn score_ergonomics(diagnostics: &routeloom_model::DiagnosticReport) -> AuditAxi
     }
 }
 
+fn format_endpoint_label(method: &str, path: &str) -> String {
+    let prefix = format!("{method} ");
+    if path.starts_with(&prefix) {
+        path.to_owned()
+    } else {
+        format!("{method} {path}")
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 fn build_action_items(
     diagnostics: &routeloom_model::DiagnosticReport,
@@ -576,7 +585,10 @@ fn build_action_items(
                     id,
                     severity: DiagnosticSeverity::Error,
                     axis: "security".to_owned(),
-                    title: format!("API privilégiée non gardée : {} {}", ep.method, ep.path),
+                    title: format!(
+                        "API privilégiée non gardée : {}",
+                        format_endpoint_label(&ep.method, &ep.path)
+                    ),
                     detail: format!(
                         "Utilise un client service_role/admin sans garde d'auth détectée ({}).",
                         ep.source_file
@@ -723,10 +735,9 @@ fn render_markdown_brief(
             };
             let _ = writeln!(
                 out,
-                "- **[{}]** `{} {}`{admin} — `{}`",
+                "- **[{}]** `{}`{admin} — `{}`",
                 ep.risk.to_uppercase(),
-                ep.method,
-                ep.path,
+                format_endpoint_label(&ep.method, &ep.path),
                 ep.source_file
             );
         }
@@ -796,4 +807,21 @@ fn render_markdown_brief(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_endpoint_label;
+
+    #[test]
+    fn avoids_duplicate_action_prefix_in_endpoint_label() {
+        assert_eq!(
+            format_endpoint_label("ACTION", "ACTION confirmEmailAction"),
+            "ACTION confirmEmailAction"
+        );
+        assert_eq!(
+            format_endpoint_label("POST", "/api/invoices"),
+            "POST /api/invoices"
+        );
+    }
 }

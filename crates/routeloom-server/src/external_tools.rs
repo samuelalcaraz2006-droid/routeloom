@@ -100,7 +100,7 @@ const TOOL_SPECS: &[ToolSpec] = &[
         category: "sql",
         binary: "squawk",
         license: "GPL-3.0",
-        supports_sarif: true,
+        supports_sarif: false,
         requires_url: false,
         install_hint: "npm i -g squawk-cli (ou cargo install squawk-cli)",
     },
@@ -413,8 +413,7 @@ pub fn run_external_tool(
             };
             (
                 vec![
-                    "--reporter".to_owned(),
-                    "sarif".to_owned(),
+                    "--reporter=json".to_owned(),
                     dir.to_string_lossy().into_owned(),
                 ],
                 None,
@@ -422,7 +421,11 @@ pub fn run_external_tool(
             )
         }
         "knip" => (
-            vec!["--reporter".to_owned(), "json".to_owned()],
+            vec![
+                "--reporter".to_owned(),
+                "json".to_owned(),
+                "--no-progress".to_owned(),
+            ],
             None,
             ExternalAuditFormat::Knip,
         ),
@@ -506,8 +509,19 @@ pub fn run_external_tool(
         ));
     }
 
+    // Normalize tool-specific JSON outputs (Squawk JSON -> SARIF 2.1.0, strip Knip preamble).
+    let normalized_payload = if spec.id == "squawk" {
+        squawk_json_to_sarif(&raw_payload).unwrap_or_else(|| raw_payload.clone())
+    } else if spec.id == "knip" {
+        raw_payload
+            .find('{')
+            .map_or_else(|| raw_payload.clone(), |idx| raw_payload[idx..].to_owned())
+    } else {
+        raw_payload
+    };
+
     // Linters commonly exit non-zero when findings exist, so always parse output before erroring.
-    match parse_external_audit(format, &raw_payload, Some(spec.id), loopback_url) {
+    match parse_external_audit(format, &normalized_payload, Some(spec.id), loopback_url) {
         Ok(parsed) => {
             let correlated = correlate_external_findings(graph, Some(repo_root), parsed);
             Ok((
@@ -532,6 +546,64 @@ pub fn run_external_tool(
             Vec::new(),
         )),
     }
+}
+
+fn squawk_json_to_sarif(raw: &str) -> Option<String> {
+    let start = raw.find('[')?;
+    let items: Vec<serde_json::Value> = serde_json::from_str(&raw[start..]).ok()?;
+    let mut results = Vec::with_capacity(items.len());
+    for item in items {
+        let rule_id = item
+            .get("rule_name")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("squawk-rule");
+        let level_raw = item
+            .get("level")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("Warning");
+        let level = match level_raw.to_ascii_lowercase().as_str() {
+            "error" => "error",
+            "info" | "note" => "note",
+            _ => "warning",
+        };
+        let msg = item
+            .get("message")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(rule_id);
+        let help = item.get("help").and_then(serde_json::Value::as_str);
+        let full_msg = match help {
+            Some(h) if !h.trim().is_empty() => format!("{msg} ({h})"),
+            _ => msg.to_owned(),
+        };
+        let file = item
+            .get("file")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let line = item
+            .get("line")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(1)
+            .max(1);
+        results.push(serde_json::json!({
+            "ruleId": rule_id,
+            "level": level,
+            "message": { "text": full_msg },
+            "locations": [{
+                "physicalLocation": {
+                    "artifactLocation": { "uri": file },
+                    "region": { "startLine": line }
+                }
+            }]
+        }));
+    }
+    let sarif = serde_json::json!({
+        "version": "2.1.0",
+        "runs": [{
+            "tool": { "driver": { "name": "squawk" } },
+            "results": results
+        }]
+    });
+    serde_json::to_string(&sarif).ok()
 }
 
 fn run_command_with_timeout(
@@ -875,5 +947,19 @@ mod tests {
         let err = run_command_with_timeout(&slow, &[], None, Duration::from_millis(200))
             .expect_err("should time out");
         assert!(err.contains("timed out"));
+    }
+
+    #[test]
+    fn converts_squawk_json_array_into_valid_sarif_findings() {
+        let raw = r#"[{"file":"/repo/supabase/migrations/001_init.sql","line":13,"level":"Warning","message":"missing lock_timeout","help":"set lock_timeout","rule_name":"require-lock-timeout"}]"#;
+        let sarif = squawk_json_to_sarif(raw).expect("squawk sarif");
+        let parsed = parse_external_audit(ExternalAuditFormat::Sarif, &sarif, Some("squawk"), None)
+            .expect("parse squawk sarif");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].tool, "squawk");
+        assert_eq!(parsed[0].axis, "security");
+        assert_eq!(parsed[0].rule_id, "require-lock-timeout");
+        assert_eq!(parsed[0].line, Some(13));
+        assert!(parsed[0].message.contains("set lock_timeout"));
     }
 }

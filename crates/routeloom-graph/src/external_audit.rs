@@ -21,12 +21,37 @@ pub const MAX_EXTERNAL_FINDINGS: usize = 300;
 /// Maximum number of findings reserved per tool during priority truncation.
 pub const PER_TOOL_RESERVE_LIMIT: usize = 40;
 
-/// Returns `true` when `file_path` points inside ephemeral `.routeloom/local/` state.
+/// Returns `true` when `file_path` points inside ephemeral or generated directories
+/// (`.routeloom/local/`, `supabase/.temp/`, build caches, `node_modules/`, `target/`).
 #[must_use]
 pub fn is_ephemeral_routeloom_path(file_path: &str) -> bool {
+    const IGNORED_SEGMENTS: &[&str] = &[
+        ".routeloom/local/",
+        "supabase/.temp/",
+        ".next/",
+        ".nuxt/",
+        ".svelte-kit/",
+        ".vercel/",
+        "node_modules/",
+        "dist/",
+        "build/",
+        "target/",
+        "coverage/",
+    ];
     let norm = file_path.replace('\\', "/");
     let trimmed = norm.strip_prefix("./").unwrap_or(&norm);
-    trimmed.starts_with(".routeloom/local/") || trimmed.contains("/.routeloom/local/")
+    IGNORED_SEGMENTS
+        .iter()
+        .any(|seg| trimmed.starts_with(seg) || trimmed.contains(&format!("/{seg}")))
+}
+
+fn is_test_source_path(file_path: &str) -> bool {
+    let low = file_path.replace('\\', "/").to_ascii_lowercase();
+    let file_name = low.rsplit('/').next().unwrap_or(&low);
+    low.contains("/__tests__/")
+        || low.starts_with("__tests__/")
+        || file_name.contains(".test.")
+        || file_name.contains(".spec.")
 }
 
 /// Applies security-first, fair per-tool prioritization and caps findings at `limit`.
@@ -201,7 +226,7 @@ pub fn parse_sarif(
                 .and_then(Value::as_str)
                 .or_else(|| meta.and_then(|m| m.1.as_deref()))
                 .unwrap_or("warning");
-            let severity = map_sarif_level(level_str);
+            let mut severity = map_sarif_level(level_str);
             let message = result
                 .get("message")
                 .and_then(|m| {
@@ -224,6 +249,12 @@ pub fn parse_sarif(
                 .and_then(Value::as_str)
                 .map(normalize_relative_path)
                 .filter(|s| !s.is_empty());
+            if severity == DiagnosticSeverity::Warning
+                && matches!(tool.as_str(), "oxlint" | "eslint" | "biome")
+                && file_path.as_deref().is_some_and(is_test_source_path)
+            {
+                severity = DiagnosticSeverity::Info;
+            }
             let line = location
                 .and_then(|pl| pl.get("region"))
                 .and_then(|r| r.get("startLine"))
@@ -441,7 +472,7 @@ pub fn parse_knip_json(raw_json: &str) -> Result<Vec<ExternalAuditFinding>, Stri
                 tool: "knip".to_owned(),
                 format: ExternalAuditFormat::Knip,
                 rule_id: "unused-file".to_owned(),
-                axis: "truth".to_owned(),
+                axis: "ergonomics".to_owned(),
                 severity: DiagnosticSeverity::Info,
                 message,
                 file_path: Some(norm),
@@ -473,6 +504,7 @@ pub fn parse_knip_json(raw_json: &str) -> Result<Vec<ExternalAuditFinding>, Stri
                 ("unlisted", "unlisted-dependency", "Dépendance non listée"),
                 ("exports", "unused-export", "Export inutilisé"),
                 ("types", "unused-type", "Type inutilisé"),
+                ("files", "unused-file", "Fichier potentiellement inutilisé"),
             ] {
                 let Some(arr) = issue.get(field).and_then(Value::as_array) else {
                     continue;
@@ -506,7 +538,7 @@ pub fn parse_knip_json(raw_json: &str) -> Result<Vec<ExternalAuditFinding>, Stri
                         tool: "knip".to_owned(),
                         format: ExternalAuditFormat::Knip,
                         rule_id: rule_id.to_owned(),
-                        axis: "truth".to_owned(),
+                        axis: "ergonomics".to_owned(),
                         severity,
                         message,
                         file_path: file_path.clone(),
@@ -701,30 +733,48 @@ pub fn correlate_external_findings(
             finding.file_path = Some(norm);
         }
 
-        let mut matched_surfaces: BTreeSet<SurfaceId> =
-            finding.surface_ids.iter().cloned().collect();
-        let mut matched_objects: BTreeSet<ObjectId> = finding.object_ids.iter().cloned().collect();
+        let has_locator = finding.file_path.is_some() || finding.url.is_some();
+        let mut matched_surfaces: BTreeSet<SurfaceId> = if has_locator {
+            BTreeSet::new()
+        } else {
+            finding.surface_ids.iter().cloned().collect()
+        };
+        let mut direct_objects: BTreeSet<ObjectId> = BTreeSet::new();
+        let mut matched_objects: BTreeSet<ObjectId> = if has_locator {
+            BTreeSet::new()
+        } else {
+            finding.object_ids.iter().cloned().collect()
+        };
 
         if let Some(fp) = finding.file_path.as_deref() {
             if let Some(sids) = surfaces_by_file.get(fp) {
                 matched_surfaces.extend(sids.iter().cloned());
             } else {
-                // Match same route folder or nested child folder under a surface directory.
+                // Match only the most specific (longest) route folder prefixing `fp`.
+                let mut best_len = 0_usize;
+                let mut best_sids: Vec<&SurfaceId> = Vec::new();
                 for (dir, sids) in &surfaces_by_dir {
                     if fp.starts_with(&format!("{dir}/")) {
-                        matched_surfaces.extend(sids.iter().cloned());
+                        if dir.len() > best_len {
+                            best_len = dir.len();
+                            best_sids.clear();
+                            best_sids.extend(sids.iter());
+                        } else if dir.len() == best_len {
+                            best_sids.extend(sids.iter());
+                        }
                     }
                 }
+                matched_surfaces.extend(best_sids.into_iter().cloned());
             }
             if let Some(oids) = objects_by_file.get(fp) {
-                matched_objects.extend(oids.iter().cloned());
+                direct_objects.extend(oids.iter().cloned());
             }
             // SQL migration filename heuristic matching known table names.
             if fp.to_ascii_lowercase().ends_with(".sql") {
                 let fp_low = fp.to_ascii_lowercase();
                 for (table, oid) in &objects_by_table {
                     if fp_low.contains(table) {
-                        matched_objects.insert(oid.clone());
+                        direct_objects.insert(oid.clone());
                     }
                 }
             }
@@ -740,9 +790,10 @@ pub fn correlate_external_findings(
             }
         }
 
-        // Pull in surfaces referencing any correlated object, and objects referenced by matched surfaces.
-        let initial_objects: Vec<_> = matched_objects.iter().cloned().collect();
-        for oid in &initial_objects {
+        // Only expand `object -> surfaces` from directly matched objects (API/SQL),
+        // never from objects merely inherited via `surface.object_refs` (guarantees idempotency).
+        matched_objects.extend(direct_objects.iter().cloned());
+        for oid in &direct_objects {
             if let Some(sids) = surfaces_by_object.get(oid) {
                 matched_surfaces.extend(sids.iter().cloned());
             }
@@ -753,7 +804,11 @@ pub fn correlate_external_findings(
             }
         }
 
-        let mut matched_zones: BTreeSet<String> = finding.zones.iter().cloned().collect();
+        let mut matched_zones: BTreeSet<String> = if has_locator {
+            BTreeSet::new()
+        } else {
+            finding.zones.iter().cloned().collect()
+        };
         for sid in &matched_surfaces {
             if let Some(zone) = surface_zones.get(sid) {
                 matched_zones.insert(zone.clone());
@@ -902,6 +957,8 @@ fn classify_axis(tool: &str, rule_id: &str, tags: &[String]) -> &'static str {
         || tags
             .iter()
             .any(|t| t.contains("a11y") || t.contains("accessibility") || t.contains("wcag"))
+        || rule_low.contains("jsx-a11y")
+        || rule_low.contains("a11y")
     {
         "design"
     } else if tool == "lighthouse" {
@@ -910,6 +967,8 @@ fn classify_axis(tool: &str, rule_id: &str, tags: &[String]) -> &'static str {
         } else {
             "ergonomics"
         }
+    } else if matches!(tool, "oxlint" | "eslint" | "biome" | "knip") {
+        "ergonomics"
     } else {
         "truth"
     }
@@ -1147,11 +1206,15 @@ mod tests {
                 "file": "package.json",
                 "unused": [],
                 "dependencies": [{ "name": "left-pad" }],
-                "exports": []
+                "exports": [],
+                "files": [{ "name": "apps/web/src/unused-v6.tsx" }]
             }]
         }"#;
         let knip_findings = parse_knip_json(knip).expect("knip");
-        assert_eq!(knip_findings.len(), 2);
+        assert_eq!(knip_findings.len(), 3);
+        assert!(knip_findings
+            .iter()
+            .any(|f| f.rule_id == "unused-file" && f.message.contains("unused-v6.tsx")));
 
         let axe = r#"{
             "url": "http://127.0.0.1:3000/factures/inv_99",
@@ -1246,17 +1309,26 @@ mod tests {
             }
         };
 
-        let mut all = vec![make(
-            "gitleaks",
-            "security",
-            DiagnosticSeverity::Error,
-            999,
-            ".routeloom/local/daemon.json",
-        )];
+        let mut all = vec![
+            make(
+                "gitleaks",
+                "security",
+                DiagnosticSeverity::Error,
+                999,
+                ".routeloom/local/daemon.json",
+            ),
+            make(
+                "gitleaks",
+                "security",
+                DiagnosticSeverity::Error,
+                998,
+                "supabase/.temp/start-secrets/env/docker.env",
+            ),
+        ];
         for i in 0..350 {
             all.push(make(
                 "oxlint",
-                "truth",
+                "ergonomics",
                 DiagnosticSeverity::Warning,
                 i,
                 "src/noisy.ts",
@@ -1286,8 +1358,140 @@ mod tests {
         assert!(!res
             .iter()
             .any(|f| f.file_path.as_deref() == Some(".routeloom/local/daemon.json")));
+        assert!(
+            !res.iter()
+                .any(|f| f.file_path.as_deref()
+                    == Some("supabase/.temp/start-secrets/env/docker.env"))
+        );
         assert_eq!(res.iter().filter(|f| f.tool == "gitleaks").count(), 5);
         assert_eq!(res.iter().filter(|f| f.tool == "osv-scanner").count(), 26);
         assert_eq!(res.iter().filter(|f| f.tool == "oxlint").count(), 269);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn correlate_external_findings_is_idempotent_and_uses_longest_dir_prefix() {
+        let now = Utc::now();
+        let rev: RevHash = "00000000".parse().expect("rev");
+        let obj_id: ObjectId = "obj_01j00000000000000000000010".parse().expect("obj id");
+        let obj = DomainObject {
+            id: obj_id.clone(),
+            name: "Affaire".to_owned(),
+            description: String::new(),
+            table_name: Some("affaires".to_owned()),
+            rls_enabled: Some(true),
+            created_at: now,
+            updated_at: now,
+            rev_hash: rev.clone(),
+            endpoints: Vec::new(),
+            fields: Vec::new(),
+            raw_policies: Vec::new(),
+            endpoint_audits: Vec::new(),
+            rls_matrix: BTreeMap::new(),
+            validated_refs: BTreeMap::new(),
+            lifecycle: None,
+        };
+        let make_surface = |id_str: &str, route: &str, entry: &str, zone: &str| {
+            let sid: SurfaceId = id_str.parse().expect("surf id");
+            Surface {
+                id: sid,
+                title: route.to_owned(),
+                summary: String::new(),
+                kind: SurfaceKind::Page,
+                channel: None,
+                fidelity: Fidelity::Intention,
+                status: SurfaceStatus::Existing,
+                archetype: None,
+                zone: Some(zone.to_owned()),
+                external_entry: false,
+                object_refs: vec![obj_id.clone()],
+                direct_object_refs: vec![obj_id.clone()],
+                replaces_surface_id: None,
+                code_binding: Some(CodeBinding {
+                    route_pattern: route.to_owned(),
+                    entry_file: entry.parse().expect("rel path"),
+                    fingerprint: "abc12345".to_owned(),
+                    origin: BindingOrigin::ScannerNextjs,
+                    confidence: BindingConfidence::Exact,
+                }),
+                states: SurfaceStates::default(),
+                edges: Vec::new(),
+                signals: Vec::new(),
+                dom_probe_findings: Vec::new(),
+                wireframe: None,
+                validated_refs: BTreeMap::new(),
+                created_at: now,
+                updated_at: now,
+                rev_hash: rev.clone(),
+            }
+        };
+        let s_parent = make_surface(
+            "surf_01j00000000000000000000011",
+            "/espace/affaires",
+            "apps/web/src/app/(espace-v2)/espace/affaires/page.tsx",
+            "espace-v2",
+        );
+        let s_child = make_surface(
+            "surf_01j00000000000000000000012",
+            "/espace/affaires/[id]",
+            "apps/web/src/app/(espace-v2)/espace/affaires/[id]/page.tsx",
+            "espace-v2",
+        );
+        let s_unrelated = make_surface(
+            "surf_01j00000000000000000000013",
+            "/espace/clients",
+            "apps/web/src/app/(espace-v2)/espace/clients/page.tsx",
+            "other-zone",
+        );
+        let child_id = s_child.id.clone();
+
+        let mut objects = BTreeMap::new();
+        objects.insert(obj_id, obj);
+        let mut surfaces = BTreeMap::new();
+        for s in [s_parent, s_child, s_unrelated] {
+            surfaces.insert(s.id.clone(), s);
+        }
+        let graph = ProductGraph::from_snapshot(RepoSnapshot {
+            manifest: Manifest::new("demo", "demo"),
+            decisions: BTreeMap::new(),
+            surfaces,
+            personas: BTreeMap::new(),
+            scenarios: BTreeMap::new(),
+            rules: BTreeMap::new(),
+            objects,
+            design: None,
+            proposals: BTreeMap::new(),
+            layout: routeloom_model::CanvasLayout::default(),
+            tracker_links: routeloom_model::TrackerLinksFile::default(),
+            parse_errors: Vec::new(),
+        });
+
+        let sarif = r#"{
+            "version": "2.1.0",
+            "runs": [{
+                "tool": { "driver": { "name": "oxlint" } },
+                "results": [{
+                    "ruleId": "unicorn(no-thenable)",
+                    "level": "warning",
+                    "message": { "text": "Do not add then" },
+                    "locations": [{
+                        "physicalLocation": {
+                            "artifactLocation": { "uri": "apps/web/src/app/(espace-v2)/espace/affaires/[id]/_lib/loader.test.ts" },
+                            "region": { "startLine": 12 }
+                        }
+                    }]
+                }]
+            }]
+        }"#;
+        let parsed = parse_sarif(sarif, None).expect("parse oxlint sarif");
+        assert_eq!(parsed[0].axis, "ergonomics");
+        assert_eq!(parsed[0].severity, DiagnosticSeverity::Info);
+
+        let pass1 = correlate_external_findings(&graph, None, parsed);
+        assert_eq!(pass1[0].surface_ids, vec![child_id.clone()]);
+        assert_eq!(pass1[0].zones, vec!["espace-v2"]);
+
+        let pass2 = correlate_external_findings(&graph, None, pass1.clone());
+        assert_eq!(pass2, pass1);
     }
 }

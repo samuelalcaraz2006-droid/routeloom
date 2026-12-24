@@ -825,6 +825,12 @@ const AUTH_GUARD_PATTERNS: &[(&str, &str)] = &[
     ("auth()", "auth"),
     ("CRON_SECRET", "CRON_SECRET"),
     ("x-api-key", "x-api-key"),
+    ("timingSafeEqual", "timingSafeEqual"),
+    ("verifyHmac", "verifyHmac"),
+    ("verifySignature", "verifySignature"),
+    ("verifySignedToken", "verifySignedToken"),
+    ("jwtVerify", "jwtVerify"),
+    ("createHmac", "createHmac"),
 ];
 
 const WEBHOOK_PATTERNS: &[&str] = &[
@@ -1044,5 +1050,53 @@ export async function POST(req: Request) {
             wrapper.auth_guard.as_deref(),
             Some("authorizeCustom (401/403)")
         );
+    }
+
+    #[test]
+    fn detects_hmac_signed_token_guard_across_imported_helper() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        fs::create_dir_all(root.join("src/lib/security")).expect("mkdir security");
+        fs::create_dir_all(root.join("src/lib/envoi")).expect("mkdir envoi");
+
+        fs::write(
+            root.join("src/lib/security/hmac-token.ts"),
+            "export function timingSafeEqualHex(a: string, b: string) { return a === b; }",
+        )
+        .expect("write hmac");
+        fs::write(
+            root.join("src/lib/envoi/confirm-token.ts"),
+            r"
+import { timingSafeEqualHex } from '../security/hmac-token';
+export function verifierLienConfirmation(sig: string) {
+  return timingSafeEqualHex(sig, sig);
+}
+",
+        )
+        .expect("write token");
+        fs::write(
+            root.join("src/lib/envoi/confirm-action.ts"),
+            r"
+'use server';
+import { verifierLienConfirmation } from './confirm-token';
+export async function confirmerEmailProAction(sig: string) {
+  const admin = createAdminClient();
+  if (!verifierLienConfirmation(sig)) return { ok: false };
+  return admin.from('entreprise').update({ email_pro_confirme_at: new Date() });
+}
+",
+        )
+        .expect("write action");
+
+        let action_rel: RelativePath = "src/lib/envoi/confirm-action.ts".parse().expect("rel");
+        let audits = audit_source_files_security(
+            root,
+            std::slice::from_ref(&action_rel),
+            &ScanOptions::default(),
+        )
+        .expect("audit action");
+        let confirm = audits.get(&action_rel).expect("confirm audit");
+        assert!(confirm.uses_admin_client);
+        assert_eq!(confirm.auth_guard.as_deref(), Some("timingSafeEqual"));
     }
 }

@@ -93,7 +93,7 @@ export function TopBar() {
                 aria-pressed={active}
                 title={opt.title}
                 onClick={() => void setGuidanceProfile(opt.value)}
-                className="at-switcher-item min-h-[1.5rem] px-2 text-[11px] leading-none"
+                className="at-switcher-item min-h-[1.5rem] px-2 text-[11px] leading-none max-sm:min-h-[44px] max-sm:min-w-[44px]"
               >
                 {opt.label}
               </button>

@@ -77,3 +77,8 @@ tower = { version = "0.5", features = ["util"] }
 ts-rs = { version = "10", features = ["chrono-impl", "serde-json-impl", "no-serde-warnings"] }
 ulid = "1"
 walkdir = "2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
