@@ -8,6 +8,9 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce pr
 
 ### Added
 
+- **Scanners statiques ADR Markdown & Scénarios E2E Playwright (`routeloom-scanner-nextjs`, `routeloom-server`, `routeloom-cli`)** :
+  - `scan_adr_decisions` (`adr.rs`) : découvre et parse les ADR (`docs/adr/`, `adr/`, `docs/decisions/`) en lecture seule (`code`, `title`, `status`, `statement`, `rationale`, `alternatives_rejected`, `depends_on_codes`), avec upsert idempotent anti-cycle et protection des éditions humaines (`origin != "scanner-adr"`).
+  - `scan_e2e_scenarios` (`e2e.rs`) : analyse statiquement via `oxc_parser` les specs Playwright (`*.spec.{ts,tsx,js,mjs}`, `*.e2e.*`) et leurs helpers locaux 1-hop pour reconstruire les parcours ordonnés reliés aux Surfaces connues (`E2E-001`, …) et jouables immédiatement via **Walkthrough (`W`)**.
 - **Canvas spatial 2D & notes adhésives persistantes (`routeloom-model`, `apps/studio`)** :
   - Connexions interactives entre cartes (`ConnectionMode.Loose`, poignées `state:<key>` agrandies, `onConnect` persistant les transitions `navigation`), édition/suppression via `CanvasEdgePopover` et raccourcis `Delete`/`Backspace`/`Escape`.
   - Cadres de zone non interactifs (`CanvasZoneFrame`) en vue `Toutes`, `<MiniMap />` dimensionnée et lisible (81+ nœuds), recherche rapide **« Aller à une page… »**, auto-`fitView` et pile locale Annuler/Rétablir (`⌘Z`/`⌘⇧Z`, `Ctrl+Z`/`Ctrl+Shift+Z`, max 20 entrées).
