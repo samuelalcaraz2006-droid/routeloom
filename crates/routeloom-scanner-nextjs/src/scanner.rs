@@ -72,6 +72,8 @@ struct RawEdge {
     confidence: BindingConfidence,
 }
 
+type Hop1Contrib = (PathBuf, Vec<String>, Vec<String>);
+
 struct PageAnalysisContext<'a> {
     canonical_root: &'a Path,
     options: &'a ScanOptions,
@@ -123,6 +125,9 @@ impl ScannerPort for NextjsScanner {
             api_endpoints: &api_endpoints,
         };
 
+        let mut pending_surfaces: Vec<(DiscoveredSurface, Vec<Hop1Contrib>)> = Vec::new();
+        let mut import_page_freq: BTreeMap<PathBuf, usize> = BTreeMap::new();
+
         for (app_root, page_path, route_pattern) in &tree.pages {
             let resolver = resolvers.entry(app_root.clone()).or_insert_with(|| {
                 ConfinedResolver::for_app_root(canonical_root.clone(), app_root)
@@ -134,7 +139,7 @@ impl ScannerPort for NextjsScanner {
                 })
                 .as_ref();
 
-            if let Some(surface) = analyze_page(
+            if let Some((surface, hop1_contribs)) = analyze_page(
                 &ctx,
                 resolver,
                 middleware,
@@ -145,10 +150,34 @@ impl ScannerPort for NextjsScanner {
                 &mut counters,
                 &mut warnings,
             ) {
-                surfaces_by_route
-                    .entry(route_pattern.clone())
-                    .or_insert(surface);
+                for (path, _, _) in &hop1_contribs {
+                    *import_page_freq.entry(path.clone()).or_insert(0) += 1;
+                }
+                pending_surfaces.push((surface, hop1_contribs));
             }
+        }
+
+        // Remove tables/API calls contributed solely by hop-1 modules shared across >= 4 pages.
+        for (mut surface, hop1_contribs) in pending_surfaces {
+            let mut direct_set: BTreeSet<String> =
+                surface.direct_object_hints.into_iter().collect();
+            for (imp_path, tables, calls) in hop1_contribs {
+                if import_page_freq.get(&imp_path).copied().unwrap_or(0) >= 4 {
+                    continue;
+                }
+                direct_set.extend(tables);
+                for api_call in &calls {
+                    for endpoint in ctx.api_endpoints {
+                        if api_path_matches(api_call, &endpoint.path) {
+                            direct_set.extend(endpoint.tables.iter().cloned());
+                        }
+                    }
+                }
+            }
+            surface.direct_object_hints = direct_set.into_iter().collect();
+            surfaces_by_route
+                .entry(surface.route_pattern.clone())
+                .or_insert(surface);
         }
 
         for email_surface in scan_email_surfaces(&canonical_root, options, &known_routes) {
@@ -414,7 +443,7 @@ fn analyze_page(
     route_pattern: &str,
     counters: &mut ScanCounters,
     warnings: &mut Vec<ScanWarning>,
-) -> Option<DiscoveredSurface> {
+) -> Option<(DiscoveredSurface, Vec<Hop1Contrib>)> {
     let page_rel = page_path
         .strip_prefix(ctx.canonical_root)
         .unwrap_or(page_path);
@@ -468,7 +497,7 @@ fn analyze_page(
     let mut table_refs = signals.table_refs;
     let mut direct_table_refs = table_refs.clone();
     let mut api_calls = signals.api_calls;
-    let mut direct_api_calls = api_calls.clone();
+    let direct_api_calls = api_calls.clone();
 
     let mut raw_edges: Vec<RawEdge> = signals
         .links
@@ -499,6 +528,7 @@ fn analyze_page(
     }
 
     let mut depth2_targets = Vec::new();
+    let mut hop1_contribs: Vec<Hop1Contrib> = Vec::new();
     for imp_path in &depth1_targets {
         let Some(cached) = load_cached_file(
             ctx.canonical_root,
@@ -526,9 +556,14 @@ fn analyze_page(
         error_boundary_hint |= cached.signals.has_error_boundary_hint;
         data_or_form_hint |= cached.signals.has_data_or_form_hint;
         table_refs.extend(cached.signals.table_refs.iter().cloned());
-        direct_table_refs.extend(cached.signals.table_refs.iter().cloned());
         api_calls.extend(cached.signals.api_calls.iter().cloned());
-        direct_api_calls.extend(cached.signals.api_calls.iter().cloned());
+        if !cached.signals.table_refs.is_empty() || !cached.signals.api_calls.is_empty() {
+            hop1_contribs.push((
+                imp_path.clone(),
+                cached.signals.table_refs.iter().cloned().collect(),
+                cached.signals.api_calls.iter().cloned().collect(),
+            ));
+        }
 
         if let Some(source_file) = &cached.rel_path {
             for link in &cached.signals.links {
@@ -563,9 +598,7 @@ fn analyze_page(
             continue;
         };
         table_refs.extend(cached.signals.table_refs.iter().cloned());
-        direct_table_refs.extend(cached.signals.table_refs.iter().cloned());
         api_calls.extend(cached.signals.api_calls.iter().cloned());
-        direct_api_calls.extend(cached.signals.api_calls.iter().cloned());
         if cached.signals.is_use_server {
             auth_hint |= cached.signals.has_auth_guard_hint;
         }
@@ -658,24 +691,27 @@ fn analyze_page(
 
     let edges = build_discovered_edges(raw_edges, ctx.known_routes);
 
-    Some(DiscoveredSurface {
-        title: route_pattern_to_title(route_pattern),
-        kind: SurfaceKind::Page,
-        channel: None,
-        zone,
-        external_entry,
-        object_hints: table_refs.into_iter().collect(),
-        direct_object_hints: direct_table_refs.into_iter().collect(),
-        route_pattern: route_pattern.to_owned(),
-        entry_file,
-        fingerprint,
-        origin: BindingOrigin::ScannerNextjs,
-        confidence: BindingConfidence::Exact,
-        states,
-        has_not_found,
-        overlays: overlays.into_iter().collect(),
-        edges,
-    })
+    Some((
+        DiscoveredSurface {
+            title: route_pattern_to_title(route_pattern),
+            kind: SurfaceKind::Page,
+            channel: None,
+            zone,
+            external_entry,
+            object_hints: table_refs.into_iter().collect(),
+            direct_object_hints: direct_table_refs.into_iter().collect(),
+            route_pattern: route_pattern.to_owned(),
+            entry_file,
+            fingerprint,
+            origin: BindingOrigin::ScannerNextjs,
+            confidence: BindingConfidence::Exact,
+            states,
+            has_not_found,
+            overlays: overlays.into_iter().collect(),
+            edges,
+        },
+        hop1_contribs,
+    ))
 }
 
 fn find_nearest_layout<'a>(
@@ -1020,5 +1056,49 @@ mod subzone_tests {
         assert_eq!(map["/workspace/items"].zone.as_deref(), Some("app"));
         assert_eq!(map["/workspace/items/[id]"].zone.as_deref(), Some("app"));
         assert_eq!(map["/workspace/home"].zone.as_deref(), Some("app"));
+    }
+
+    #[test]
+    fn shared_hop1_module_is_excluded_from_direct_object_hints() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("src/app");
+        let shared_dir = dir.path().join("src/components");
+        fs::create_dir_all(&shared_dir).unwrap();
+        fs::write(
+            shared_dir.join("shared.ts"),
+            "export const q = (db: any) => db.from('audit_events').select('*');",
+        )
+        .unwrap();
+        fs::write(
+            shared_dir.join("dedicated.ts"),
+            "export const q2 = (db: any) => db.from('invoices').select('*');",
+        )
+        .unwrap();
+        for name in ["p1", "p2", "p3", "p4"] {
+            let pdir = app.join(name);
+            fs::create_dir_all(&pdir).unwrap();
+            let extra = if name == "p1" {
+                "import { q2 } from '../../components/dedicated';\n"
+            } else {
+                ""
+            };
+            fs::write(
+                pdir.join("page.tsx"),
+                format!("import {{ q }} from '../../components/shared';\n{extra}export default function P() {{ return <div>{{String(q)}}</div>; }}"),
+            )
+            .unwrap();
+        }
+
+        let res = NextjsScanner
+            .scan(dir.path(), &ScanOptions::default())
+            .unwrap();
+        let p1 = res
+            .surfaces
+            .iter()
+            .find(|s| s.route_pattern == "/p1")
+            .unwrap();
+        assert!(p1.object_hints.contains(&"audit_events".to_owned()));
+        assert!(!p1.direct_object_hints.contains(&"audit_events".to_owned()));
+        assert!(p1.direct_object_hints.contains(&"invoices".to_owned()));
     }
 }

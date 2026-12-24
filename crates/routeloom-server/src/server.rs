@@ -73,6 +73,7 @@ impl RunningServer {
 }
 
 /// Builds the hardened `/api/*` router with security middleware and a `1 MiB` body limit.
+#[allow(clippy::too_many_lines)]
 pub fn build_router(state: Arc<AppState>) -> Router {
     let api = Router::new()
         .route("/health", get(routes::health))
@@ -83,7 +84,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/decisions",
             get(routes::list_decisions).post(routes::create_decision),
         )
-        .route("/decisions/{id}", put(routes::update_decision))
+        .route(
+            "/decisions/{id}",
+            put(routes::update_decision).delete(routes::delete_decision),
+        )
         .route(
             "/decisions/{id}/blast-radius",
             post(routes::post_blast_radius),
@@ -96,7 +100,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/surfaces",
             get(routes::list_surfaces).post(routes::create_surface),
         )
-        .route("/surfaces/{id}", put(routes::update_surface))
+        .route(
+            "/surfaces/{id}",
+            put(routes::update_surface).delete(routes::delete_surface),
+        )
         .route("/surfaces/{id}/page-ia", get(routes::get_surface_page_ia))
         .route(
             "/surfaces/{id}/page-contract",

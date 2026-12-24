@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from "react";
-import { AlertTriangle, CheckCircle2, ClipboardCopy, LayoutGrid, Link2, X } from "lucide-react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { AlertTriangle, CheckCircle2, ClipboardCopy, LayoutGrid, Link2, Plus, Save, Trash2, X } from "lucide-react";
 import { ARCHETYPE_OPTIONS, FIDELITY_OPTIONS } from "../data/wireframeCatalog";
-import type { Fidelity, StateCoverage, SurfaceArchetype, SurfaceStateKey } from "../generated";
+import type { EdgeKind, Fidelity, StateCoverage, SurfaceArchetype, SurfaceStateKey } from "../generated";
 import { useStudioStore } from "../store/useStudioStore";
 import { SURFACE_STATES } from "./SurfaceNode";
 import { Button, Chip, InfoNote } from "./ui";
@@ -59,6 +59,7 @@ export function InspectorDrawer() {
   const statuses = useStudioStore((s) => s.statuses);
   const setInspectorOpen = useStudioStore((s) => s.setInspectorOpen);
   const updateSurface = useStudioStore((s) => s.updateSurface);
+  const deleteSurface = useStudioStore((s) => s.deleteSurface);
   const reconcileSurface = useStudioStore((s) => s.reconcileSurface);
   const openWireframeForSurface = useStudioStore((s) => s.openWireframeForSurface);
   const openRule = useStudioStore((s) => s.openRule);
@@ -68,17 +69,91 @@ export function InspectorDrawer() {
   const [selectedDecisionId, setSelectedDecisionId] = useState("");
   const [showInheritedObjects, setShowInheritedObjects] = useState(false);
 
+  const surface = selectedId ? surfaces.find((s) => s.id === selectedId) : undefined;
+  const decision = selectedId ? decisions.find((d) => d.id === selectedId) : undefined;
+
+  const [draftTitle, setDraftTitle] = useState("");
+  const [draftSummary, setDraftSummary] = useState("");
+  const [draftZone, setDraftZone] = useState("");
+  const [newEdgeTarget, setNewEdgeTarget] = useState("");
+  const [newEdgeTrigger, setNewEdgeTrigger] = useState("");
+  const [newEdgeKind, setNewEdgeKind] = useState<EdgeKind>("navigation");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    setDraftTitle(surface?.title ?? "");
+    setDraftSummary(surface?.summary ?? "");
+    setDraftZone(surface?.zone ?? "");
+    setNewEdgeTarget("");
+    setNewEdgeTrigger("");
+    setConfirmDelete(false);
+  }, [surface?.id, surface?.title, surface?.summary, surface?.zone]);
+
+  const availableZones = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of surfaces) {
+      if (s.zone?.trim()) {
+        set.add(s.zone.trim());
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "fr"));
+  }, [surfaces]);
+
   if (!inspectorOpen || !selectedId) {
     return null;
   }
 
-  const surface = surfaces.find((s) => s.id === selectedId);
-  const decision = decisions.find((d) => d.id === selectedId);
   const stale = statuses[selectedId];
   const isStale = stale?.state === "stale";
 
   if (!surface && !decision) {
     return null;
+  }
+
+  const metaDirty = Boolean(
+    surface &&
+      (draftTitle.trim() !== surface.title ||
+        draftSummary.trim() !== surface.summary.trim() ||
+        draftZone.trim() !== (surface.zone ?? "").trim()),
+  );
+
+  async function handleSaveMeta() {
+    if (!surface || !draftTitle.trim()) {
+      return;
+    }
+    await updateSurface({
+      ...surface,
+      title: draftTitle.trim(),
+      summary: draftSummary.trim(),
+      zone: draftZone.trim() ? draftZone.trim() : undefined,
+    });
+  }
+
+  async function handleAddEdge() {
+    if (!surface || !newEdgeTarget) {
+      return;
+    }
+    const nextEdge = {
+      target_id: newEdgeTarget,
+      kind: newEdgeKind,
+      trigger: newEdgeTrigger.trim() || undefined,
+    };
+    await updateSurface({
+      ...surface,
+      edges: [...surface.edges, nextEdge],
+    });
+    setNewEdgeTarget("");
+    setNewEdgeTrigger("");
+  }
+
+  async function handleRemoveEdge(indexToRemove: number) {
+    if (!surface) {
+      return;
+    }
+    await updateSurface({
+      ...surface,
+      edges: surface.edges.filter((_, idx) => idx !== indexToRemove),
+    });
   }
 
   async function handleStateChange(key: SurfaceStateKey, value: StateCoverage) {
@@ -261,22 +336,102 @@ export function InspectorDrawer() {
               )}
             </div>
 
-            {surface.summary && (
+            <div className="space-y-2.5">
               <div>
-                <p
-                  className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                <label
+                  htmlFor="inspector-title"
+                  className="block text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--text-low)" }}
+                >
+                  Titre
+                </label>
+                <input
+                  id="inspector-title"
+                  type="text"
+                  value={draftTitle}
+                  onChange={(e) => setDraftTitle(e.target.value)}
+                  className="at-input mt-1 w-full px-2.5 py-1.5 text-xs font-medium"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="inspector-zone"
+                  className="block text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--text-low)" }}
+                >
+                  Zone
+                </label>
+                <input
+                  id="inspector-zone"
+                  type="text"
+                  list="inspector-zone-options"
+                  value={draftZone}
+                  onChange={(e) => setDraftZone(e.target.value)}
+                  placeholder="ex. app, app/v2, auth"
+                  className="at-input font-mono-code mt-1 w-full px-2.5 py-1.5 text-xs"
+                />
+                <datalist id="inspector-zone-options">
+                  {availableZones.map((z) => (
+                    <option key={z} value={z} />
+                  ))}
+                </datalist>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="inspector-summary"
+                  className="block text-[11px] font-semibold uppercase tracking-[0.06em]"
                   style={{ color: "var(--text-low)" }}
                 >
                   Intention
-                </p>
-                <p
-                  className="text-pretty mt-1.5 leading-relaxed"
-                  style={{ color: "var(--text-med)" }}
-                >
+                </label>
+                <textarea
+                  id="inspector-summary"
+                  rows={3}
+                  value={draftSummary}
+                  onChange={(e) => setDraftSummary(e.target.value)}
+                  placeholder="À quoi sert cette page pour l'utilisateur humain ?"
+                  className="at-input mt-1 w-full px-2.5 py-1.5 text-xs leading-relaxed"
+                />
+                {surface.summary && surface.summary.startsWith("Discovered route") && (
+                  <p className="mt-1 text-[10px]" style={{ color: "var(--warning-text)" }}>
+                    Résumé auto-généré — remplacez-le par l&apos;intention métier.
+                  </p>
+                )}
+              </div>
+
+              {metaDirty && (
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    disabled={!draftTitle.trim()}
+                    onClick={() => void handleSaveMeta()}
+                    className="flex-1"
+                  >
+                    <Save className="h-3 w-3" aria-hidden="true" />
+                    <span>Enregistrer les modifications</span>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => {
+                      setDraftTitle(surface.title);
+                      setDraftSummary(surface.summary);
+                      setDraftZone(surface.zone ?? "");
+                    }}
+                  >
+                    Annuler
+                  </Button>
+                </div>
+              )}
+              {surface.summary && !metaDirty && surface.summary.includes("`") && (
+                <p className="text-[11px] leading-relaxed" style={{ color: "var(--text-med)" }}>
                   <InlineCodeText text={surface.summary} />
                 </p>
-              </div>
-            )}
+              )}
+            </div>
 
             <div className="grid grid-cols-2 gap-2.5">
               <div>
@@ -703,6 +858,135 @@ export function InspectorDrawer() {
                 </div>
               </div>
             )}
+
+            {/* Outgoing Business Transitions */}
+            <div className="space-y-2 border-t pt-4" style={{ borderColor: "var(--outline-low)" }}>
+              <p
+                className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+                style={{ color: "var(--text-low)" }}
+              >
+                Transitions sortantes ({surface.edges.filter((e) => e.kind !== "navigation_chrome").length})
+              </p>
+
+              <ul className="space-y-1.5">
+                {surface.edges.map((edge, idx) => {
+                  if (edge.kind === "navigation_chrome") {
+                    return null;
+                  }
+                  const target = surfaces.find((s) => s.id === edge.target_id);
+                  return (
+                    <li
+                      key={`${edge.target_id}-${idx}`}
+                      className="flex items-center justify-between gap-2 rounded-[8px] border px-2 py-1.5 text-[11px]"
+                      style={{
+                        backgroundColor: "var(--surface-s1)",
+                        borderColor: "var(--outline-low)",
+                      }}
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-medium" style={{ color: "var(--text-high)" }}>
+                          → {target ? target.title : edge.target_id}
+                        </div>
+                        {edge.trigger && (
+                          <div className="truncate text-[10px]" style={{ color: "var(--text-low)" }}>
+                            {edge.trigger}
+                          </div>
+                        )}
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        aria-label={`Supprimer transition vers ${target?.title ?? edge.target_id}`}
+                        onClick={() => void handleRemoveEdge(idx)}
+                        className="h-6 w-6 shrink-0 p-0"
+                      >
+                        <X className="h-3 w-3" aria-hidden="true" />
+                      </Button>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              <div className="space-y-1.5">
+                <select
+                  aria-label="Cible de la nouvelle transition"
+                  value={newEdgeTarget}
+                  onChange={(e) => setNewEdgeTarget(e.target.value)}
+                  className="at-input w-full px-2 py-1.5 text-xs"
+                >
+                  <option value="">+ Ajouter une transition vers…</option>
+                  {otherSurfaces.map((cand) => (
+                    <option key={cand.id} value={cand.id}>
+                      {cand.title}
+                      {cand.code_binding?.route_pattern ? ` (${cand.code_binding.route_pattern})` : ""}
+                    </option>
+                  ))}
+                </select>
+                {newEdgeTarget && (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={newEdgeTrigger}
+                      onChange={(e) => setNewEdgeTrigger(e.target.value)}
+                      placeholder="Déclencheur (ex. Clic ligne)"
+                      aria-label="Déclencheur de la transition"
+                      className="at-input min-w-0 flex-1 px-2 py-1 text-[11px]"
+                    />
+                    <select
+                      aria-label="Type de transition"
+                      value={newEdgeKind}
+                      onChange={(e) => setNewEdgeKind(e.target.value as EdgeKind)}
+                      className="at-input px-1.5 py-1 text-[11px]"
+                    >
+                      <option value="navigation">Nav</option>
+                      <option value="data_impact">Data</option>
+                    </select>
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => void handleAddEdge()}
+                    >
+                      <Plus className="h-3 w-3" aria-hidden="true" />
+                      <span>Ajouter</span>
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Delete Surface */}
+            <div className="border-t pt-4" style={{ borderColor: "var(--outline-low)" }}>
+              {confirmDelete ? (
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="danger"
+                    size="xs"
+                    className="flex-1"
+                    onClick={() => void deleteSurface(surface.id)}
+                  >
+                    <Trash2 className="h-3 w-3" aria-hidden="true" />
+                    <span>Confirmer la suppression</span>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => setConfirmDelete(false)}
+                  >
+                    Annuler
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="w-full"
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                  <span>Supprimer cette Surface</span>
+                </Button>
+              )}
+            </div>
           </>
         )}
 

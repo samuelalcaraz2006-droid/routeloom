@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { AlertTriangle } from "lucide-react";
 import { api } from "./api/client";
 import { CanvasView } from "./components/CanvasView";
+import { CockpitView } from "./components/CockpitView";
 import { CommandPalette } from "./components/CommandPalette";
 import { DecisionsView } from "./components/DecisionsView";
 import { DesignSystemView } from "./components/DesignSystemView";
@@ -9,7 +10,9 @@ import { InspectorDrawer } from "./components/InspectorDrawer";
 import { MatrixView } from "./components/MatrixView";
 import { ProposalsDrawer } from "./components/ProposalsDrawer";
 import { RulesRlsView } from "./components/RulesRlsView";
+import { ScanDiffModal } from "./components/ScanDiffModal";
 import { ScenariosView } from "./components/ScenariosView";
+import { SidebarNav } from "./components/SidebarNav";
 import { SpecsExportView } from "./components/SpecsExportView";
 import { TopBar } from "./components/TopBar";
 import { InfoNote } from "./components/ui";
@@ -118,9 +121,12 @@ export function App() {
       )}
 
       <div className="flex min-h-0 flex-1">
+        {!isEmpty && <SidebarNav />}
         <main className="min-w-0 flex-1 overflow-auto">
           {isEmpty ? (
             <WelcomeView />
+          ) : activeTab === "cockpit" ? (
+            <CockpitView />
           ) : activeTab === "canvas" ? (
             <CanvasView />
           ) : activeTab === "matrix" ? (
@@ -145,6 +151,7 @@ export function App() {
       </div>
 
       <CommandPalette />
+      <ScanDiffModal />
 
       <div
         aria-live="polite"

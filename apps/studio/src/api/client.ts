@@ -181,6 +181,14 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(surface),
     }),
+  deleteSurface: (surfaceId: string) =>
+    requestJson<{ deleted: string }>(`/api/surfaces/${encodeURIComponent(surfaceId)}`, {
+      method: "DELETE",
+    }),
+  deleteDecision: (decisionId: string) =>
+    requestJson<{ deleted: string }>(`/api/decisions/${encodeURIComponent(decisionId)}`, {
+      method: "DELETE",
+    }),
   reconcileSurface: (surfaceId: string) =>
     requestJson<Surface>(`/api/surfaces/${encodeURIComponent(surfaceId)}/reconcile`, {
       method: "POST",

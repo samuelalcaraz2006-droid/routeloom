@@ -1984,3 +1984,34 @@ async fn assert_wireframe_proposal_accept(
     assert_eq!(block["graph_refs"], json!([obj.id.as_str()]));
     assert_eq!(block["hidden_for_personas"], json!([persona.id.as_str()]));
 }
+
+#[tokio::test]
+async fn delete_surface_and_decision_remove_entities_and_layout() {
+    let (_dir, state, router) = setup_repo();
+    let dec = make_decision("dec_01j9d100000000000000000001", "DEC-900", "Temp");
+    let surf = make_surface("surf_01j9d100000000000000000001", "Temp Page", Some(&dec));
+    let mut d = dec.clone();
+    let mut s = surf.clone();
+    state.store.save_decision(&mut d).expect("save dec");
+    state.store.save_surface(&mut s).expect("save surf");
+    state.reload_graph().expect("reload");
+    let router = &router;
+
+    let (st_surf, _, _) = send(
+        router,
+        authed_req(Method::DELETE, &format!("/api/surfaces/{}", surf.id), None),
+    )
+    .await;
+    assert_eq!(st_surf, StatusCode::OK);
+
+    let (st_dec, _, _) = send(
+        router,
+        authed_req(Method::DELETE, &format!("/api/decisions/{}", dec.id), None),
+    )
+    .await;
+    assert_eq!(st_dec, StatusCode::OK);
+
+    let (_, _, graph) = send(router, authed_req(Method::GET, "/api/graph", None)).await;
+    assert_eq!(graph["surfaces"].as_array().expect("surfaces").len(), 0);
+    assert_eq!(graph["decisions"].as_array().expect("decisions").len(), 0);
+}

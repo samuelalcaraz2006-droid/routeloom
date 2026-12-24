@@ -82,13 +82,14 @@ export function CanvasView() {
   const toggleSurfaceExpanded = useStudioStore((s) => s.toggleSurfaceExpanded);
   const updateNodePosition = useStudioStore((s) => s.updateNodePosition);
   const createSurface = useStudioStore((s) => s.createSurface);
-  const runScan = useStudioStore((s) => s.runScan);
+  const selectedZone = useStudioStore((s) => s.canvasZoneFilter);
+  const setSelectedZone = useStudioStore((s) => s.setCanvasZoneFilter);
+  const setScanModalOpen = useStudioStore((s) => s.setScanModalOpen);
 
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
   const [kind, setKind] = useState<SurfaceKind>("page");
-  const [selectedZone, setSelectedZone] = useState<string>("all");
   const [chromeOverride, setChromeOverride] = useState<boolean | null>(null);
   const [reorganizing, setReorganizing] = useState(false);
 
@@ -828,7 +829,7 @@ export function CanvasView() {
             <span>Surface fantôme</span>
           </Button>
 
-          <Button variant="secondary" size="sm" onClick={() => void runScan()}>
+          <Button variant="secondary" size="sm" onClick={() => setScanModalOpen(true)}>
             <ScanSearch className="h-3.5 w-3.5" style={{ color: "var(--text-med)" }} aria-hidden="true" />
             <span>Scanner</span>
           </Button>

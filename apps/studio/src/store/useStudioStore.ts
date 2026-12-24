@@ -31,6 +31,7 @@ import {
 } from "../api/client";
 
 export type ActiveTab =
+  | "cockpit"
   | "canvas"
   | "decisions"
   | "matrix"
@@ -61,6 +62,9 @@ export interface StudioState {
   proposals: ProposalListItem[];
   diagnostics: DiagnosticReport | null;
   activeTab: ActiveTab;
+  sidebarCollapsed: boolean;
+  canvasZoneFilter: string;
+  scanModalOpen: boolean;
   selectedId: string | null;
   inspectorOpen: boolean;
   proposalsOpen: boolean;
@@ -81,6 +85,10 @@ export interface StudioState {
   refreshPreviewProfiles: () => Promise<void>;
   handleSseEvent: (event: DaemonEvent) => void;
   setActiveTab: (tab: ActiveTab) => void;
+  toggleSidebar: () => void;
+  setCanvasZoneFilter: (zone: string) => void;
+  openCanvasZone: (zone: string) => void;
+  setScanModalOpen: (open: boolean) => void;
   openWireframeForSurface: (surfaceId: string) => void;
   openRule: (ruleId: string) => void;
   openObject: (objectId: string) => void;
@@ -102,6 +110,7 @@ export interface StudioState {
   updateNodePosition: (id: string, x: number, y: number) => Promise<void>;
   createSurface: (surface: Surface) => Promise<Surface>;
   updateSurface: (surface: Surface) => Promise<Surface>;
+  deleteSurface: (id: string) => Promise<void>;
   reconcileSurface: (id: string) => Promise<void>;
   createPersona: (persona: Persona) => Promise<Persona>;
   updatePersona: (persona: Persona) => Promise<Persona>;
@@ -135,6 +144,7 @@ export interface StudioState {
   clearPreviewCookies: (id: string) => Promise<PreviewProfile>;
   createDecision: (decision: Decision) => Promise<Decision>;
   updateDecision: (decision: Decision) => Promise<Decision>;
+  deleteDecision: (id: string) => Promise<void>;
   simulateBlastRadius: (decisionId: string) => Promise<void>;
   clearBlastRadius: () => void;
   supersedeDecision: (decisionId: string, payload: SupersedePayload) => Promise<void>;
@@ -187,6 +197,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   proposals: [],
   diagnostics: null,
   activeTab: "canvas",
+  sidebarCollapsed: false,
+  canvasZoneFilter: "all",
+  scanModalOpen: false,
   selectedId: null,
   inspectorOpen: false,
   proposalsOpen: false,
@@ -309,6 +322,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
 
   setActiveTab: (activeTab) => set({ activeTab }),
+  toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
+  setCanvasZoneFilter: (canvasZoneFilter) => set({ canvasZoneFilter }),
+  openCanvasZone: (canvasZoneFilter) => set({ activeTab: "canvas", canvasZoneFilter }),
+  setScanModalOpen: (scanModalOpen) => set({ scanModalOpen }),
   openWireframeForSurface: (surfaceId) =>
     set({ selectedId: surfaceId, activeTab: "wireframe", inspectorOpen: false }),
   openRule: (ruleId) =>
@@ -432,6 +449,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     await get().refreshGraph();
     set({ toast: `Surface « ${saved.title} » enregistrée.` });
     return saved;
+  },
+
+  deleteSurface: async (id) => {
+    await api.deleteSurface(id);
+    const curSelected = get().selectedId;
+    if (curSelected === id) {
+      set({ selectedId: null, inspectorOpen: false });
+    }
+    await get().refreshGraph();
+    set({ toast: "Surface supprimée." });
   },
 
   reconcileSurface: async (id) => {
@@ -723,6 +750,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     await get().refreshGraph();
     set({ toast: `Décision ${saved.code} mise à jour.` });
     return saved;
+  },
+
+  deleteDecision: async (id) => {
+    await api.deleteDecision(id);
+    if (get().selectedId === id) {
+      set({ selectedId: null, inspectorOpen: false });
+    }
+    await get().refreshGraph();
+    set({ toast: "Décision supprimée." });
   },
 
   simulateBlastRadius: async (decisionId) => {

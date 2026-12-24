@@ -378,6 +378,41 @@ pub async fn update_surface(
     Ok(Json(surface))
 }
 
+pub async fn delete_surface(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+) -> Result<Json<Value>, ServerError> {
+    let id: SurfaceId = id_raw.parse()?;
+    if !state.store.delete_surface(&id)? {
+        return Err(ServerError::NotFound(format!("surface `{id}` not found")));
+    }
+    let mut layout = {
+        let guard = read_graph(&state)?;
+        guard.layout().clone()
+    };
+    let key = EntityId::from(id.clone());
+    if layout.nodes.remove(&key).is_some() {
+        state.store.save_layout(&layout)?;
+        state.emit_event(|seq| DaemonEvent::LayoutUpdated { seq });
+    }
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(json!({ "deleted": id })))
+}
+
+pub async fn delete_decision(
+    State(state): State<Arc<AppState>>,
+    Path(id_raw): Path<String>,
+) -> Result<Json<Value>, ServerError> {
+    let id: DecisionId = id_raw.parse()?;
+    if !state.store.delete_decision(&id)? {
+        return Err(ServerError::NotFound(format!("decision `{id}` not found")));
+    }
+    state.reload_graph()?;
+    state.emit_event(|seq| DaemonEvent::GraphUpdated { seq });
+    Ok(Json(json!({ "deleted": id })))
+}
+
 pub async fn post_reconcile_surface(
     State(state): State<Arc<AppState>>,
     Path(id_raw): Path<String>,

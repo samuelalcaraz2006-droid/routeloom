@@ -15,6 +15,16 @@ const MAX_TOKENS: usize = 250;
 const MAX_COMPONENTS: usize = 100;
 const MAX_THEME_SUMMARY_CHARS: usize = 800;
 
+const fn category_quota(cat: DesignTokenCategory) -> usize {
+    match cat {
+        DesignTokenCategory::Color => 120,
+        DesignTokenCategory::Spacing => 35,
+        DesignTokenCategory::Font => 30,
+        DesignTokenCategory::Radius => 25,
+        DesignTokenCategory::Shadow | DesignTokenCategory::Other => 20,
+    }
+}
+
 const KNOWN_CSS_FILENAMES: &[&str] = &[
     "globals.css",
     "global.css",
@@ -135,13 +145,7 @@ pub fn scan_design_contract(
         return Ok(None);
     }
 
-    let mut tokens: Vec<DesignToken> = tokens_by_name.into_values().collect();
-    tokens.sort_by(|a, b| {
-        token_priority(a.category)
-            .cmp(&token_priority(b.category))
-            .then_with(|| a.name.cmp(&b.name))
-    });
-    tokens.truncate(MAX_TOKENS);
+    let tokens: Vec<DesignToken> = select_balanced_tokens(tokens_by_name.into_values());
 
     let placeholder_hash: RevHash = "00000000"
         .parse()
@@ -161,6 +165,35 @@ pub fn scan_design_contract(
         .map_err(|err| PortError::Scanner(err.to_string()))?;
 
     Ok(Some(contract))
+}
+
+fn select_balanced_tokens(all_tokens: impl Iterator<Item = DesignToken>) -> Vec<DesignToken> {
+    let mut by_cat: BTreeMap<DesignTokenCategory, Vec<DesignToken>> = BTreeMap::new();
+    for token in all_tokens {
+        by_cat.entry(token.category).or_default().push(token);
+    }
+    let mut selected = Vec::with_capacity(MAX_TOKENS);
+    for cat in [
+        DesignTokenCategory::Color,
+        DesignTokenCategory::Font,
+        DesignTokenCategory::Radius,
+        DesignTokenCategory::Spacing,
+        DesignTokenCategory::Shadow,
+        DesignTokenCategory::Other,
+    ] {
+        if let Some(mut list) = by_cat.remove(&cat) {
+            list.sort_by(|a, b| a.name.cmp(&b.name));
+            list.truncate(category_quota(cat));
+            selected.extend(list);
+        }
+    }
+    selected.sort_by(|a, b| {
+        token_priority(a.category)
+            .cmp(&token_priority(b.category))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    selected.truncate(MAX_TOKENS);
+    selected
 }
 
 fn token_priority(cat: DesignTokenCategory) -> u8 {
@@ -246,13 +279,27 @@ fn read_design_md_summary(canonical_root: &Path, max_file_bytes: u64) -> (String
                 .take(12)
                 .collect::<Vec<_>>()
                 .join("\n");
-            let summary: String = trimmed.chars().take(MAX_THEME_SUMMARY_CHARS).collect();
+            let summary = truncate_cleanly(&trimmed, MAX_THEME_SUMMARY_CHARS);
             if !summary.is_empty() {
                 return (summary, Some(rel.to_owned()));
             }
         }
     }
     (String::new(), None)
+}
+
+fn truncate_cleanly(input: &str, max_chars: usize) -> String {
+    if input.chars().count() <= max_chars {
+        return input.to_owned();
+    }
+    let prefix: String = input.chars().take(max_chars).collect();
+    let cut = prefix
+        .rfind('\n')
+        .filter(|&i| i >= prefix.len() / 2)
+        .or_else(|| prefix.rfind(' ').filter(|&i| i >= prefix.len() / 2))
+        .unwrap_or(prefix.len());
+    let trimmed = prefix[..cut].trim_end();
+    format!("{trimmed}…")
 }
 
 fn scan_ui_components(canonical_root: &Path, exclude: &[String]) -> Vec<DesignComponentRef> {
@@ -544,5 +591,42 @@ mod tests {
             .any(|t| t.name == "--radius-card" && t.category == DesignTokenCategory::Radius));
         assert!(!contract.tokens.iter().any(|t| t.name == "--ignored-token"));
         assert!(contract.components.iter().any(|c| c.name == "DataTable"));
+    }
+
+    #[test]
+    fn balanced_quotas_preserve_fonts_and_radii_when_colors_exceed_cap() {
+        use std::fmt::Write as _;
+        let dir = tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("src/app")).unwrap();
+        let mut css = String::from(":root {\n");
+        for i in 0..160 {
+            let _ = writeln!(css, "  --color-swatch-{i:03}: #123456;");
+        }
+        css.push_str("  --font-display: \"Inter\", sans-serif;\n");
+        css.push_str("  --radius-card: 12px;\n");
+        css.push_str("  --spacing-section: 24px;\n");
+        css.push_str("}\n");
+        fs::write(dir.path().join("src/app/globals.css"), css).unwrap();
+        let long_md = format!("# Theme\n{}", "word ".repeat(220));
+        fs::write(dir.path().join("DESIGN.md"), long_md).unwrap();
+
+        let contract = scan_design_contract(dir.path(), &[], &[], 512 * 1024)
+            .unwrap()
+            .expect("expected design contract");
+
+        let colors = contract
+            .tokens
+            .iter()
+            .filter(|t| t.category == DesignTokenCategory::Color)
+            .count();
+        assert_eq!(colors, 120);
+        assert!(contract.tokens.iter().any(|t| t.name == "--font-display"));
+        assert!(contract.tokens.iter().any(|t| t.name == "--radius-card"));
+        assert!(contract
+            .tokens
+            .iter()
+            .any(|t| t.name == "--spacing-section"));
+        assert!(contract.theme_summary.ends_with('…'));
+        assert!(!contract.theme_summary.ends_with("wor…"));
     }
 }
