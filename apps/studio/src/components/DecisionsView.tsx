@@ -1,7 +1,7 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { AlertTriangle, Plus, RefreshCw, X } from "lucide-react";
 import { generateUlidId, useStudioStore } from "../store/useStudioStore";
-import { Button, Chip, InfoNote, type Tone } from "./ui";
+import { Button, Chip, InfoNote, InlineMarkdown, type Tone } from "./ui";
 
 function decisionStatusTone(status: string): Tone {
   switch (status) {
@@ -25,7 +25,15 @@ export function DecisionsView() {
   const supersedeDecision = useStudioStore((s) => s.supersedeDecision);
   const setActiveTab = useStudioStore((s) => s.setActiveTab);
 
-  const [activeId, setActiveId] = useState<string | null>(decisions[0]?.id ?? null);
+  const sortedDecisions = useMemo(
+    () =>
+      [...decisions].sort((a, b) =>
+        a.code.localeCompare(b.code, undefined, { numeric: true, sensitivity: "base" }),
+      ),
+    [decisions],
+  );
+
+  const [activeId, setActiveId] = useState<string | null>(sortedDecisions[0]?.id ?? null);
   const createDialogRef = useRef<HTMLDialogElement>(null);
   const supersedeDialogRef = useRef<HTMLDialogElement>(null);
 
@@ -34,7 +42,8 @@ export function DecisionsView() {
   const [statement, setStatement] = useState("");
   const [rationale, setRationale] = useState("");
 
-  const active = decisions.find((d) => d.id === activeId) ?? decisions[0] ?? null;
+  const active =
+    sortedDecisions.find((d) => d.id === activeId) ?? sortedDecisions[0] ?? null;
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -113,7 +122,7 @@ export function DecisionsView() {
         </div>
 
         <ul className="flex-1 space-y-1 overflow-y-auto p-2.5">
-          {decisions.map((dec) => {
+          {sortedDecisions.map((dec) => {
             const isActive = active?.id === dec.id;
             return (
               <li key={dec.id}>
@@ -207,7 +216,7 @@ export function DecisionsView() {
                 className="text-pretty mt-2 text-sm leading-relaxed"
                 style={{ color: "var(--text-high)" }}
               >
-                {active.statement}
+                <InlineMarkdown text={active.statement} />
               </p>
 
               {active.rationale && (
@@ -227,7 +236,7 @@ export function DecisionsView() {
                     className="text-pretty mt-2 text-sm leading-relaxed"
                     style={{ color: "var(--text-med)" }}
                   >
-                    {active.rationale}
+                    <InlineMarkdown text={active.rationale} />
                   </p>
                 </>
               )}

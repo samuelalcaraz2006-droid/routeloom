@@ -1,0 +1,459 @@
+import { useMemo, useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  Copy,
+  GitCompareArrows,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
+import { api } from "../api/client";
+import type { AuditActionItem, GraphDiffReport } from "../generated";
+import { useStudioStore, type ActiveTab } from "../store/useStudioStore";
+import { Button, Chip, InfoNote, type Tone } from "./ui";
+
+function scoreTone(score: number): Tone {
+  if (score >= 80) return "success";
+  if (score >= 60) return "warning";
+  return "danger";
+}
+
+function severityTone(severity: string): Tone {
+  if (severity === "error") return "danger";
+  if (severity === "warning") return "warning";
+  return "info";
+}
+
+function riskTone(risk: string): Tone {
+  if (risk === "high") return "danger";
+  if (risk === "medium") return "warning";
+  if (risk === "low") return "info";
+  return "success";
+}
+
+export function AuditView() {
+  const auditReport = useStudioStore((s) => s.auditReport);
+  const surfaces = useStudioStore((s) => s.surfaces);
+  const loadAudit = useStudioStore((s) => s.loadAudit);
+  const runScan = useStudioStore((s) => s.runScan);
+  const setActiveTab = useStudioStore((s) => s.setActiveTab);
+  const selectEntity = useStudioStore((s) => s.selectEntity);
+  const openWireframeForSurface = useStudioStore((s) => s.openWireframeForSurface);
+  const setToast = useStudioStore((s) => s.setToast);
+
+  const [axisFilter, setAxisFilter] = useState<string>("all");
+  const [severityFilter, setSeverityFilter] = useState<string>("all");
+  const [apiRiskOnly, setApiRiskOnly] = useState(false);
+  const [copiedBrief, setCopiedBrief] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [diffOpen, setDiffOpen] = useState(false);
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [diffReport, setDiffReport] = useState<GraphDiffReport | null>(null);
+
+  const surfaceById = useMemo(
+    () => new Map(surfaces.map((s) => [s.id, s])),
+    [surfaces],
+  );
+
+  const filteredActions = useMemo(() => {
+    const items = auditReport?.action_items ?? [];
+    return items.filter((item) => {
+      if (axisFilter !== "all" && item.axis !== axisFilter) return false;
+      if (severityFilter !== "all" && item.severity !== severityFilter) return false;
+      return true;
+    });
+  }, [auditReport, axisFilter, severityFilter]);
+
+  const filteredEndpoints = useMemo(() => {
+    const eps = auditReport?.api_endpoints ?? [];
+    return apiRiskOnly ? eps.filter((ep) => ep.risk !== "ok") : eps;
+  }, [auditReport, apiRiskOnly]);
+
+  async function handleCopyBrief() {
+    if (!auditReport) return;
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(auditReport.markdown_brief);
+    }
+    setCopiedBrief(true);
+    setToast("Rapport d'audit Markdown copié.");
+    window.setTimeout(() => setCopiedBrief(false), 1800);
+  }
+
+  async function handleRescan() {
+    setScanning(true);
+    try {
+      await runScan(true);
+      await loadAudit();
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  async function handleToggleDiff() {
+    const next = !diffOpen;
+    setDiffOpen(next);
+    if (next && !diffReport) {
+      setDiffLoading(true);
+      try {
+        setDiffReport(await api.fetchDiff("HEAD"));
+      } catch (err) {
+        setToast(err instanceof Error ? err.message : "Diff Git indisponible");
+      } finally {
+        setDiffLoading(false);
+      }
+    }
+  }
+
+  function handleOpenAction(item: AuditActionItem) {
+    if (item.target_tab === "wireframe" && item.entity_id?.startsWith("surf_")) {
+      openWireframeForSurface(item.entity_id);
+      return;
+    }
+    if (item.entity_id) {
+      selectEntity(item.entity_id, true);
+    }
+    setActiveTab(item.target_tab as ActiveTab);
+  }
+
+  if (!auditReport) {
+    return (
+      <div className="mx-auto max-w-4xl p-6">
+        <InfoNote
+          tone="info"
+          icon={<Activity className="h-4 w-4" />}
+          title="Chargement de l'audit multi-axes"
+          action={
+            <Button variant="secondary" size="xs" onClick={() => void loadAudit()}>
+              Rafraîchir
+            </Button>
+          }
+        >
+          <p className="text-xs" style={{ color: "var(--text-med)" }}>
+            RouteLoom calcule le score de maturité sur 6 axes (sécurité RLS/API, états UI, ergonomie, E2E, WCAG, vérité produit).
+          </p>
+        </InfoNote>
+      </div>
+    );
+  }
+
+  const riskyApiCount = auditReport.api_endpoints.filter((e) => e.risk !== "ok").length;
+  const failingWcagCount = auditReport.contrast_checks.filter((c) => !c.aa_normal).length;
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-5 p-6">
+      <header className="at-card flex flex-wrap items-center justify-between gap-4 rounded-[16px] p-5">
+        <div className="flex items-center gap-4">
+          <div
+            className="flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-[14px] border"
+            style={{
+              backgroundColor: `var(--${scoreTone(auditReport.global_score)}-tint)`,
+              borderColor: `var(--${scoreTone(auditReport.global_score)}-border)`,
+              color: `var(--${scoreTone(auditReport.global_score)}-text)`,
+            }}
+          >
+            <span className="font-display tabular-nums text-2xl font-bold leading-none">
+              {auditReport.global_score}
+            </span>
+            <span className="text-[10px] font-medium opacity-80">/100</span>
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="font-display text-lg font-semibold">Audit &amp; Santé</h1>
+              <Chip tone={scoreTone(auditReport.global_score)} dot className="px-2 py-0 text-[10px]">
+                {auditReport.global_score >= 80
+                  ? "Prêt pour la prod"
+                  : auditReport.global_score >= 60
+                    ? "Points à sécuriser"
+                    : "Chantiers critiques"}
+              </Chip>
+            </div>
+            <p className="mt-1 text-xs" style={{ color: "var(--text-med)" }}>
+              {auditReport.action_items.length} action(s) · {riskyApiCount} API à vérifier ·{" "}
+              {failingWcagCount} contraste(s) WCAG &lt; AA · E2E{" "}
+              {auditReport.e2e_covered_surfaces}/{auditReport.e2e_target_surfaces}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" size="sm" onClick={() => void handleToggleDiff()}>
+            <GitCompareArrows className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Diff Git vs HEAD</span>
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void handleRescan()}
+            disabled={scanning}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} aria-hidden="true" />
+            <span>{scanning ? "Scan..." : "Re-scanner"}</span>
+          </Button>
+          <Button variant="primary" size="sm" onClick={() => void handleCopyBrief()}>
+            {copiedBrief ? (
+              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{copiedBrief ? "Copié !" : "Copier le rapport Agent (MD)"}</span>
+          </Button>
+        </div>
+      </header>
+
+      {diffOpen && (
+        <section className="at-card rounded-[14px] p-4">
+          <h2 className="font-display text-sm font-semibold">
+            Diff sémantique Git (<code className="font-mono-code text-xs">HEAD</code> → working tree)
+          </h2>
+          {diffLoading ? (
+            <p className="mt-2 text-xs" style={{ color: "var(--text-med)" }}>
+              Chargement du snapshot Git...
+            </p>
+          ) : diffReport?.available ? (
+            <pre
+              className="font-mono-code mt-2 overflow-x-auto whitespace-pre-wrap rounded-[10px] border p-3 text-[11px]"
+              style={{
+                backgroundColor: "var(--surface-s1)",
+                borderColor: "var(--outline-low)",
+                color: "var(--text-high)",
+              }}
+            >
+              {diffReport.markdown}
+            </pre>
+          ) : (
+            <p className="mt-2 text-xs" style={{ color: "var(--text-med)" }}>
+              {diffReport?.note ?? "Aucun snapshot `.routeloom/` trouvé sur `HEAD`."}
+            </p>
+          )}
+        </section>
+      )}
+
+      <section aria-label="Scores par axe" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {auditReport.axes.map((axis) => {
+          const isSelected = axisFilter === axis.key;
+          const tone = scoreTone(axis.score);
+          return (
+            <button
+              key={axis.key}
+              type="button"
+              onClick={() => setAxisFilter(isSelected ? "all" : axis.key)}
+              className="at-card flex flex-col gap-2 rounded-[14px] border p-4 text-left transition-colors"
+              style={{
+                borderColor: isSelected ? "var(--brand-border)" : "var(--outline-low)",
+                backgroundColor: isSelected ? "var(--brand-tint)" : "var(--surface-s0)",
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold" style={{ color: "var(--text-high)" }}>
+                  {axis.label}
+                </span>
+                <Chip tone={tone} mono className="tabular-nums px-1.5 py-0 text-[10px]">
+                  {axis.score}/100
+                </Chip>
+              </div>
+              <div
+                className="h-1.5 w-full overflow-hidden rounded-full"
+                style={{ backgroundColor: "var(--surface-s2)" }}
+              >
+                <div
+                  className="h-full rounded-full transition-all"
+                  style={{
+                    width: `${axis.score}%`,
+                    backgroundColor: `var(--p-${tone}-500)`,
+                  }}
+                />
+              </div>
+              <span className="text-[11px]" style={{ color: "var(--text-med)" }}>
+                {axis.summary}
+              </span>
+            </button>
+          );
+        })}
+      </section>
+
+      <section className="at-card rounded-[16px] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+          <div className="flex items-center gap-2">
+            <h2 className="font-display text-sm font-semibold">File d'actions priorisées</h2>
+            <Chip tone="neutral" mono className="tabular-nums px-1.5 py-0 text-[10px]">
+              {filteredActions.length}
+            </Chip>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filtrer par sévérité"
+              value={severityFilter}
+              onChange={(e) => setSeverityFilter(e.target.value)}
+              className="at-input px-2.5 py-1 text-xs"
+            >
+              <option value="all">Toutes sévérités</option>
+              <option value="error">Erreurs</option>
+              <option value="warning">Warnings</option>
+              <option value="info">Infos</option>
+            </select>
+            {axisFilter !== "all" && (
+              <Button variant="ghost" size="xs" onClick={() => setAxisFilter("all")}>
+                Effacer filtre axe
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {filteredActions.length === 0 ? (
+          <InfoNote tone="success" icon={<ShieldCheck className="h-4 w-4" />} title="Aucune action sur ce filtre" />
+        ) : (
+          <ul className="divide-y" style={{ borderColor: "var(--outline-low)" }}>
+            {filteredActions.slice(0, 25).map((item) => (
+              <li
+                key={item.id}
+                className="flex flex-wrap items-center justify-between gap-3 py-2.5"
+                style={{ borderColor: "var(--outline-low)" }}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Chip tone={severityTone(item.severity)} dot className="px-1.5 py-0 text-[10px]">
+                      {item.severity}
+                    </Chip>
+                    <Chip tone="neutral" mono className="px-1.5 py-0 text-[10px]">
+                      {item.axis}
+                    </Chip>
+                    <span className="text-xs font-semibold" style={{ color: "var(--text-high)" }}>
+                      {item.title}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px]" style={{ color: "var(--text-med)" }}>
+                    {item.detail}
+                  </p>
+                </div>
+                <Button variant="secondary" size="xs" onClick={() => handleOpenAction(item)}>
+                  <span>Ouvrir</span>
+                  <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="at-card rounded-[16px] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="h-4 w-4" style={{ color: "var(--text-med)" }} aria-hidden="true" />
+            <h2 className="font-display text-sm font-semibold">
+              Sécurité API (<code className="font-mono-code text-xs">route.ts</code>)
+            </h2>
+            <Chip tone={riskyApiCount > 0 ? "warning" : "success"} mono className="tabular-nums px-1.5 py-0 text-[10px]">
+              {auditReport.api_endpoints.length}
+            </Chip>
+          </div>
+          <Button
+            variant={apiRiskOnly ? "warning" : "secondary"}
+            size="xs"
+            aria-pressed={apiRiskOnly}
+            onClick={() => setApiRiskOnly((v) => !v)}
+          >
+            <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+            <span>À risque uniquement ({riskyApiCount})</span>
+          </Button>
+        </div>
+
+        {filteredEndpoints.length === 0 ? (
+          <p className="text-xs" style={{ color: "var(--text-med)" }}>
+            {auditReport.api_endpoints.length === 0
+              ? "Aucun endpoint API analysé. Lancez un re-scan pour auditer vos route.ts."
+              : "Aucun endpoint à risque détecté."}
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+              <thead>
+                <tr
+                  className="border-b text-[10px] font-semibold uppercase tracking-[0.05em]"
+                  style={{ borderColor: "var(--outline-med)", color: "var(--text-low)" }}
+                >
+                  <th className="px-2 py-2">Risque</th>
+                  <th className="px-2 py-2">Méthode</th>
+                  <th className="px-2 py-2">Route</th>
+                  <th className="px-2 py-2">Garde auth</th>
+                  <th className="px-2 py-2">Source</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y" style={{ borderColor: "var(--outline-low)" }}>
+                {filteredEndpoints.slice(0, 40).map((ep) => (
+                  <tr key={`${ep.method}:${ep.path}`} style={{ borderColor: "var(--outline-low)" }}>
+                    <td className="px-2 py-2">
+                      <Chip tone={riskTone(ep.risk)} mono className="px-1.5 py-0 text-[10px]">
+                        {ep.risk}
+                      </Chip>
+                    </td>
+                    <td className="px-2 py-2 font-mono-code font-semibold">{ep.method}</td>
+                    <td className="px-2 py-2 font-mono-code text-[11px]">{ep.path}</td>
+                    <td className="px-2 py-2">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {ep.auth_guard ? (
+                          <Chip tone="success" mono className="px-1.5 py-0 text-[10px]">
+                            {ep.auth_guard}
+                          </Chip>
+                        ) : ep.is_public_webhook ? (
+                          <Chip tone="info" className="px-1.5 py-0 text-[10px]">
+                            webhook
+                          </Chip>
+                        ) : (
+                          <span className="text-[11px]" style={{ color: "var(--text-low)" }}>
+                            aucune
+                          </span>
+                        )}
+                        {ep.uses_admin_client && (
+                          <Chip tone="warning" mono className="px-1.5 py-0 text-[10px]">
+                            service_role
+                          </Chip>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-2 py-2 font-mono-code text-[10px]" style={{ color: "var(--text-low)" }}>
+                      {ep.source_file}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {auditReport.untested_surface_ids.length > 0 && (
+        <section className="at-card rounded-[16px] p-4">
+          <div className="flex items-center gap-2 pb-2.5">
+            <h2 className="font-display text-sm font-semibold">Routes prod sans test E2E</h2>
+            <Chip tone="warning" mono className="tabular-nums px-1.5 py-0 text-[10px]">
+              {auditReport.untested_surface_ids.length}
+            </Chip>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {auditReport.untested_surface_ids.map((sid) => {
+              const surf = surfaceById.get(sid);
+              return (
+                <button
+                  key={sid}
+                  type="button"
+                  onClick={() => {
+                    selectEntity(sid, true);
+                    setActiveTab("matrix");
+                  }}
+                  className="cursor-pointer rounded-[7px] transition-opacity hover:opacity-80"
+                >
+                  <Chip tone="neutral" mono className="px-2 py-1 text-[11px]">
+                    {surf?.code_binding?.route_pattern ?? surf?.title ?? sid}
+                  </Chip>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

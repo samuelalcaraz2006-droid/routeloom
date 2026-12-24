@@ -1,4 +1,5 @@
 import type {
+  AuditReport,
   BlastRadiusReport,
   BusinessRule,
   CanvasLayout,
@@ -12,6 +13,7 @@ import type {
   FeatureImplementationContract,
   FeatureReadinessSummary,
   FocusedContextPack,
+  GraphDiffReport,
   MacroIndexPack,
   PageIaBlueprint,
   PageImplementationContract,
@@ -298,6 +300,9 @@ export const api = {
       body: JSON.stringify(design),
     }),
   fetchParity: () => requestJson<RedesignParityReport[]>("/api/parity"),
+  fetchAudit: () => requestJson<AuditReport>("/api/audit"),
+  fetchDiff: (base = "HEAD") =>
+    requestJson<GraphDiffReport>(`/api/diff?base=${encodeURIComponent(base)}`),
   fetchReadiness: () => requestJson<FeatureReadinessSummary[]>("/api/readiness"),
   fetchFeatureContract: (zone: string) =>
     requestJson<FeatureImplementationContract>(

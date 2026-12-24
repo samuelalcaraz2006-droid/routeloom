@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use routeloom_model::{
-    CanvasLayout, CanvasNodeLayout, CodeBinding, Decision, DecisionId, DomainObject, EdgeKind,
-    EntityId, Fidelity, ObjectId, Persona, Proposal, ProposalId, ProposalKind, ProposalLens,
-    ProposalPatch, ProposalState, ProposalTargetRef, RevHash, Scenario, ScenarioId, ScenarioStep,
-    SqlPolicySummary, StateCoverage, Surface, SurfaceEdge, SurfaceId, SurfaceStateKey,
-    SurfaceStates, SurfaceStatus,
+    ApiEndpointAudit, CanvasLayout, CanvasNodeLayout, CodeBinding, Decision, DecisionId,
+    DomainObject, EdgeKind, EntityId, Fidelity, ObjectId, Persona, Proposal, ProposalId,
+    ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef, RevHash, Scenario,
+    ScenarioId, ScenarioStep, SqlPolicySummary, StateCoverage, Surface, SurfaceEdge, SurfaceId,
+    SurfaceStateKey, SurfaceStates, SurfaceStatus,
 };
 use routeloom_ports::{
     compute_scan_diff, DiscoveredEdge, DiscoveredRlsPolicy, DomainScannerPort, ScanDiff,
@@ -215,18 +215,34 @@ pub fn hydrate_objects_for_persona(
     Ok(updated_count)
 }
 
+#[derive(Default)]
+struct TableEndpointData {
+    endpoints: BTreeSet<String>,
+    audits: BTreeSet<ApiEndpointAudit>,
+}
+
 fn collect_table_endpoints(
     repo_root: &std::path::Path,
     nextjs_opts: &ScanOptions,
-) -> Result<BTreeMap<String, BTreeSet<String>>, ServerError> {
+) -> Result<BTreeMap<String, TableEndpointData>, ServerError> {
     let discovered = scan_api_endpoints(repo_root, nextjs_opts)?;
-    let mut map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut map: BTreeMap<String, TableEndpointData> = BTreeMap::new();
     for ep in discovered {
         let formatted = format!("{} {}", ep.method, ep.path);
+        let audit = ApiEndpointAudit {
+            method: ep.method,
+            path: ep.path,
+            source_file: ep.source_file.as_str().to_owned(),
+            auth_guard: ep.auth_guard,
+            uses_admin_client: ep.uses_admin_client,
+            is_public_webhook: ep.is_public_webhook,
+        };
         for table in ep.tables {
             let key = normalize_table_key(&table);
             if !key.is_empty() {
-                map.entry(key).or_default().insert(formatted.clone());
+                let entry = map.entry(key).or_default();
+                entry.endpoints.insert(formatted.clone());
+                entry.audits.insert(audit.clone());
             }
         }
     }
@@ -237,7 +253,7 @@ fn upsert_domain_objects(
     store: &RepoStore,
     existing: &RepoSnapshot,
     sql_scan: Option<&SqlScanResult>,
-    table_endpoints: &BTreeMap<String, BTreeSet<String>>,
+    table_endpoints: &BTreeMap<String, TableEndpointData>,
     now: DateTime<Utc>,
     placeholder_hash: &RevHash,
 ) -> Result<(BTreeMap<String, ObjectId>, usize, usize), ServerError> {
@@ -287,8 +303,9 @@ fn upsert_domain_objects(
             obj.rls_enabled = Some(disc.rls_enabled);
             obj.fields.clone_from(&disc.fields);
             obj.raw_policies = raw_policies;
-            if let Some(eps) = discovered_eps {
-                obj.endpoints.extend(eps.iter().cloned());
+            if let Some(ep_data) = discovered_eps {
+                obj.endpoints.extend(ep_data.endpoints.iter().cloned());
+                obj.endpoint_audits = ep_data.audits.iter().cloned().collect();
             }
             hydrate_rls_for_all_personas(&mut obj, &existing.personas);
 
@@ -308,9 +325,12 @@ fn upsert_domain_objects(
                 created_at: now,
                 updated_at: now,
                 rev_hash: placeholder_hash.clone(),
-                endpoints: discovered_eps.map_or_default(|eps| eps.iter().cloned().collect()),
+                endpoints: discovered_eps
+                    .map_or_default(|eps| eps.endpoints.iter().cloned().collect()),
                 fields: disc.fields.clone(),
                 raw_policies,
+                endpoint_audits: discovered_eps
+                    .map_or_default(|eps| eps.audits.iter().cloned().collect()),
                 rls_matrix: BTreeMap::new(),
                 validated_refs: BTreeMap::new(),
             };
@@ -358,6 +378,7 @@ fn object_changed(before: &DomainObject, after: &DomainObject) -> bool {
         || b.fields != a.fields
         || b.raw_policies != a.raw_policies
         || b.endpoints != a.endpoints
+        || b.endpoint_audits != a.endpoint_audits
         || b.rls_matrix != a.rls_matrix
 }
 

@@ -390,7 +390,7 @@ fn v06_proposal_patches_roundtrip_toml_without_value_after_table() {
 #[test]
 fn generates_all_json_schemas() {
     let schemas = all_json_schemas();
-    assert_eq!(schemas.len(), 22);
+    assert_eq!(schemas.len(), 24);
     for (name, schema) in schemas {
         let json = serde_json::to_string(&schema).unwrap();
         assert!(!json.is_empty(), "empty schema for {name}");
@@ -493,6 +493,7 @@ fn persona_and_scenario_ids_validate_hash_and_toml_roundtrip() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn rule_object_tracker_and_bundle_validate_hash_and_roundtrip() {
     let ts = Utc.with_ymd_and_hms(2026, 12, 23, 12, 0, 0).unwrap();
     let rule_id = RuleId::generate();
@@ -576,6 +577,7 @@ fn rule_object_tracker_and_bundle_validate_hash_and_roundtrip() {
                 delete: false,
             },
         }],
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::from([(
             pers_id,
             RlsPermissions {

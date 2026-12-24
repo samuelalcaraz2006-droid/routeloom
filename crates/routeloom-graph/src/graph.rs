@@ -703,6 +703,35 @@ impl ProductGraph {
                     ),
                 });
             }
+
+            for ep in &object.endpoint_audits {
+                if ep.auth_guard.is_some()
+                    || ep.is_public_webhook
+                    || is_public_convention_api_path(&ep.path)
+                {
+                    continue;
+                }
+                let is_mutating = matches!(ep.method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
+                let severity = if ep.uses_admin_client || is_mutating {
+                    DiagnosticSeverity::Warning
+                } else {
+                    DiagnosticSeverity::Info
+                };
+                let admin_note = if ep.uses_admin_client {
+                    " (uses privileged service_role/admin client)"
+                } else {
+                    ""
+                };
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::ApiEndpointUnauthenticated,
+                    severity,
+                    entity_id: Some(EntityId::from(object.id.clone())),
+                    message: format!(
+                        "API endpoint `{} {}` on `{}` has no detected auth guard{admin_note}",
+                        ep.method, ep.path, object.name
+                    ),
+                });
+            }
         }
 
         for rule in self.snapshot.rules.values() {
@@ -918,6 +947,24 @@ impl ProductGraph {
         }
 
         self.collect_scenario_ergonomics_diagnostics(items);
+
+        if !self.snapshot.scenarios.is_empty() {
+            let covered_surfaces = self.e2e_covered_surface_ids();
+            for surface in self.snapshot.surfaces.values() {
+                if !is_e2e_target_surface(surface) || covered_surfaces.contains(&surface.id) {
+                    continue;
+                }
+                items.push(DiagnosticItem {
+                    code: DiagnosticCode::SurfaceWithoutE2e,
+                    severity: DiagnosticSeverity::Info,
+                    entity_id: Some(EntityId::from(surface.id.clone())),
+                    message: format!(
+                        "Interactive surface `{}` is not covered by any E2E scenario",
+                        surface.title
+                    ),
+                });
+            }
+        }
     }
 
     fn collect_surface_wireframe_diagnostics(
@@ -1084,12 +1131,23 @@ impl ProductGraph {
                         (self.surface(&prev.surface_id), surface)
                     {
                         if !self.has_surface_link(&prev.surface_id, &step.surface_id) {
+                            let is_auth_redirect = is_auth_surface(prev_surf);
+                            let severity = if is_auth_redirect {
+                                DiagnosticSeverity::Info
+                            } else {
+                                DiagnosticSeverity::Warning
+                            };
+                            let suffix = if is_auth_redirect {
+                                " (probable redirection serveur post-auth)"
+                            } else {
+                                ""
+                            };
                             items.push(DiagnosticItem {
                                 code: DiagnosticCode::ScenarioBrokenTransition,
-                                severity: DiagnosticSeverity::Warning,
+                                severity,
                                 entity_id: Some(scen_entity.clone()),
                                 message: format!(
-                                    "{} étapes {idx}→{step_num}: aucun lien déclaré de `{}` vers `{}`",
+                                    "{} étapes {idx}→{step_num}: aucun lien déclaré de `{}` vers `{}`{suffix}",
                                     scenario.code, prev_surf.title, next_surf.title
                                 ),
                             });
@@ -1427,4 +1485,79 @@ pub fn missing_states_for(surface: &Surface) -> Vec<SurfaceStateKey> {
         }
     }
     missing
+}
+
+const PUBLIC_API_PREFIXES: &[&str] = &[
+    "/api/health",
+    "/api/status",
+    "/api/auth",
+    "/api/login",
+    "/api/logout",
+    "/api/public",
+    "/api/webhook",
+    "/api/og",
+];
+
+/// Returns `true` when an API route path is intentionally public by convention.
+#[must_use]
+pub fn is_public_convention_api_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    PUBLIC_API_PREFIXES
+        .iter()
+        .any(|prefix| lower == *prefix || lower.starts_with(&format!("{prefix}/")))
+}
+
+/// Returns `true` when a surface represents an authentication entry/callback screen.
+#[must_use]
+pub fn is_auth_surface(surface: &Surface) -> bool {
+    if surface
+        .zone
+        .as_deref()
+        .is_some_and(|z| z.eq_ignore_ascii_case("auth"))
+    {
+        return true;
+    }
+    let Some(route) = surface
+        .code_binding
+        .as_ref()
+        .map(|b| b.route_pattern.to_ascii_lowercase())
+    else {
+        return false;
+    };
+    ["/login", "/signin", "/signup", "/register", "/callback"]
+        .iter()
+        .any(|suffix| route.ends_with(suffix))
+}
+
+/// Returns `true` when a surface is an interactive app page that should be covered by E2E tests.
+#[must_use]
+pub fn is_e2e_target_surface(surface: &Surface) -> bool {
+    if matches!(
+        surface.status,
+        SurfaceStatus::Deprecated | SurfaceStatus::Ghost
+    ) || surface.kind != SurfaceKind::Page
+    {
+        return false;
+    }
+    let zone = surface.zone.as_deref().unwrap_or("").to_ascii_lowercase();
+    !(zone == "site"
+        || zone == "public"
+        || zone.starts_with("public/")
+        || zone == "auth"
+        || zone == "accueil"
+        || zone.starts_with("off-app/"))
+}
+
+impl ProductGraph {
+    /// Returns the set of [`SurfaceId`]s visited by at least one scenario step.
+    #[must_use]
+    pub fn e2e_covered_surface_ids(&self) -> BTreeSet<SurfaceId> {
+        let mut covered = BTreeSet::new();
+        for scenario in self.snapshot.scenarios.values() {
+            for step in &scenario.steps {
+                covered.insert(step.surface_id.clone());
+            }
+        }
+        covered
+    }
 }

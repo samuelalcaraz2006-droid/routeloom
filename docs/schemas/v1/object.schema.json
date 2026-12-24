@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "DomainObject",
-  "description": "Canonical data entity owned by the product along with its RLS matrix and endpoints.\n\nScalar fields and primitive arrays (`endpoints`) precede array-of-tables (`fields`, `raw_policies`) and map tables (`rls_matrix`, `validated_refs`) so TOML serialization never triggers `ValueAfterTable`.",
+  "description": "Canonical data entity owned by the product along with its RLS matrix and endpoints.\n\nScalar fields and primitive arrays (`endpoints`) precede array-of-tables (`fields`, `raw_policies`, `endpoint_audits`) and map tables (`rls_matrix`, `validated_refs`) so TOML serialization never triggers `ValueAfterTable`.",
   "type": "object",
   "required": [
     "created_at",
@@ -18,6 +18,12 @@
     "description": {
       "default": "",
       "type": "string"
+    },
+    "endpoint_audits": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ApiEndpointAudit"
+      }
     },
     "endpoints": {
       "default": [],
@@ -80,6 +86,40 @@
     }
   },
   "definitions": {
+    "ApiEndpointAudit": {
+      "description": "Static security metadata discovered on a Next.js API route handler (`route.{ts,js}`).\n\nScalar fields only for TOML safety.",
+      "type": "object",
+      "required": [
+        "method",
+        "path",
+        "source_file"
+      ],
+      "properties": {
+        "auth_guard": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_public_webhook": {
+          "default": false,
+          "type": "boolean"
+        },
+        "method": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "source_file": {
+          "type": "string"
+        },
+        "uses_admin_client": {
+          "default": false,
+          "type": "boolean"
+        }
+      }
+    },
     "ObjectField": {
       "description": "Attribute declared on a [`DomainObject`].",
       "type": "object",

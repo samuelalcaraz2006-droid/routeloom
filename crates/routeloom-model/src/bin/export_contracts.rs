@@ -3,11 +3,11 @@ use std::fs;
 use std::path::PathBuf;
 
 use routeloom_model::{
-    all_json_schemas, BlastRadiusReport, BusinessRule, CanvasLayout, CompiledBundle, DaemonEvent,
-    Decision, DesignContract, DiagnosticReport, DomainObject, EntityStatusSummary,
-    FeatureImplementationContract, FeatureReadinessSummary, FocusedContextPack, MacroIndexPack,
-    Manifest, PageIaBlueprint, PageImplementationContract, Persona, Proposal, RedesignParityReport,
-    Scenario, Surface, TrackerLinksFile,
+    all_json_schemas, AuditReport, BlastRadiusReport, BusinessRule, CanvasLayout, CompiledBundle,
+    DaemonEvent, Decision, DesignContract, DiagnosticReport, DomainObject, EntityStatusSummary,
+    FeatureImplementationContract, FeatureReadinessSummary, FocusedContextPack, GraphDiffReport,
+    MacroIndexPack, Manifest, PageIaBlueprint, PageImplementationContract, Persona, Proposal,
+    RedesignParityReport, Scenario, Surface, TrackerLinksFile,
 };
 use ts_rs::TS;
 
@@ -72,6 +72,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     PageImplementationContract::export_all_to(&ts_dir)?;
     FeatureReadinessSummary::export_all_to(&ts_dir)?;
     FeatureImplementationContract::export_all_to(&ts_dir)?;
+    AuditReport::export_all_to(&ts_dir)?;
+    GraphDiffReport::export_all_to(&ts_dir)?;
 
     // Emit a deterministic barrel file re-exporting all generated types.
     let mut stems = Vec::new();

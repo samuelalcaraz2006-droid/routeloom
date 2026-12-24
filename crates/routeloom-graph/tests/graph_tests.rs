@@ -722,6 +722,7 @@ fn build_security_fixture(store: &RepoStore) -> (Decision, Surface, DomainObject
             notes: "Positif".to_owned(),
         }],
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::from([
             (
                 guest.id.clone(),
@@ -769,6 +770,7 @@ fn build_security_fixture(store: &RepoStore) -> (Decision, Surface, DomainObject
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
     };
@@ -1091,6 +1093,7 @@ fn direct_object_refs_trigger_rls_ui_asymmetry_and_disabled_rls_warns_without_pe
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
     };
@@ -1142,6 +1145,7 @@ fn direct_object_refs_trigger_rls_ui_asymmetry_and_disabled_rls_warns_without_pe
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::from([
             (guest.id.clone(), RlsPermissions::default()),
             (
@@ -1260,6 +1264,7 @@ fn ingestion_pack_shape_and_token_budget_hold_for_large_graphs() {
             endpoints: Vec::new(),
             fields: Vec::new(),
             raw_policies: Vec::new(),
+            endpoint_audits: Vec::new(),
             rls_matrix: BTreeMap::new(),
             validated_refs: BTreeMap::new(),
         };
@@ -1353,6 +1358,7 @@ fn compile_only_gaps_filters_completed_entities_and_groups_milestone_2_by_zone()
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::from([(
             admin.id.clone(),
             RlsPermissions {
@@ -1378,6 +1384,7 @@ fn compile_only_gaps_filters_completed_entities_and_groups_milestone_2_by_zone()
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
     };
@@ -1513,6 +1520,7 @@ fn rls_ui_asymmetry_silences_unconfigured_direct_refs_and_groups_tickets_by_surf
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         // `unconfigured` is deliberately absent from rls_matrix and surface_access.
         rls_matrix: BTreeMap::from([
             (admin.id.clone(), RlsPermissions::default()),
@@ -1542,6 +1550,7 @@ fn rls_ui_asymmetry_silences_unconfigured_direct_refs_and_groups_tickets_by_surf
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::from([(admin.id.clone(), RlsPermissions::default())]),
         validated_refs: BTreeMap::new(),
     };
@@ -1670,6 +1679,7 @@ fn analyze_page_ia_ranks_objects_budgets_p1_simulates_personas_and_fits_pack_bud
             })
             .collect(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::from([
             (admin.id.clone(), full_crud),
             (viewer.id.clone(), read_only),
@@ -1690,6 +1700,7 @@ fn analyze_page_ia_ranks_objects_budgets_p1_simulates_personas_and_fits_pack_bud
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::from([
             (admin.id.clone(), full_crud),
             (viewer.id.clone(), RlsPermissions::default()),
@@ -1710,6 +1721,7 @@ fn analyze_page_ia_ranks_objects_budgets_p1_simulates_personas_and_fits_pack_bud
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::from([
             (admin.id.clone(), read_only),
             (viewer.id.clone(), RlsPermissions::default()),
@@ -1848,6 +1860,7 @@ fn intra_page_wireframe_diagnostics_flag_overload_unrepresented_rule_and_orphan_
         endpoints: Vec::new(),
         fields: Vec::new(),
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::new(),
         validated_refs: BTreeMap::new(),
     };

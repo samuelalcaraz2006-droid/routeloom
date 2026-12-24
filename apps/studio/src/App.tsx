@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { AlertTriangle } from "lucide-react";
 import { api } from "./api/client";
+import { AuditView } from "./components/AuditView";
 import { CanvasView } from "./components/CanvasView";
 import { CockpitView } from "./components/CockpitView";
 import { CommandPalette } from "./components/CommandPalette";
@@ -127,6 +128,8 @@ export function App() {
             <WelcomeView />
           ) : activeTab === "cockpit" ? (
             <CockpitView />
+          ) : activeTab === "audit" ? (
+            <AuditView />
           ) : activeTab === "canvas" ? (
             <CanvasView />
           ) : activeTab === "matrix" ? (

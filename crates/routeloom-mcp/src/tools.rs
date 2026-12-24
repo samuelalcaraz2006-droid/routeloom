@@ -39,6 +39,13 @@ pub struct ReadFeatureContractParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ReadAuditReportParams {
+    #[serde(default)]
+    pub format: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ReadContextPackParams {
     pub target_id: String,
     #[serde(default)]
@@ -158,6 +165,11 @@ pub fn tool_definitions(mode: McpMode) -> Value {
             "name": "read_feature_contract",
             "description": "Returns a self-contained multi-surface Markdown implementation brief for an entire product zone (readiness metrics, surfaces, outgoing business edges, wireframe blocks, direct domain objects, RLS matrix, business rules, missing states, parity gaps, and Design System tokens).",
             "inputSchema": schema_for!(ReadFeatureContractParams),
+        }),
+        json!({
+            "name": "read_audit_report",
+            "description": "Returns the 6-axis SaaS readiness and audit report (security/RLS/API auth, UI states, ergonomics, E2E coverage, WCAG contrast, product truth) as Markdown brief or structured JSON.",
+            "inputSchema": schema_for!(ReadAuditReportParams),
         }),
         json!({
             "name": "read_context_pack",

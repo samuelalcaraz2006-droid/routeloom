@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import {
+  Activity,
   BookOpen,
   Compass,
   GitBranch,
@@ -30,6 +31,7 @@ interface NavGroup {
 
 export const ACTIVE_TAB_LABELS: Record<ActiveTab, string> = {
   cockpit: "Cockpit",
+  audit: "Audit & Santé",
   canvas: "Canvas",
   wireframe: "Atelier Page",
   decisions: "Décisions",
@@ -64,6 +66,7 @@ export function SidebarNav() {
   const rules = useStudioStore((s) => s.rules);
   const objects = useStudioStore((s) => s.objects);
   const design = useStudioStore((s) => s.design);
+  const auditReport = useStudioStore((s) => s.auditReport);
   const diagnostics = useStudioStore((s) => s.diagnostics);
   const proposals = useStudioStore((s) => s.proposals);
 
@@ -102,6 +105,13 @@ export function SidebarNav() {
           icon: Compass,
           badge: pendingProposals > 0 ? pendingProposals : undefined,
           warning: pendingProposals > 0,
+        },
+        {
+          id: "audit",
+          label: "Audit & Santé",
+          icon: Activity,
+          badge: auditReport ? auditReport.global_score : undefined,
+          warning: auditReport ? auditReport.global_score < 60 : false,
         },
       ],
     },

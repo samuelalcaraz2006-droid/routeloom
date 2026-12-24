@@ -18,6 +18,9 @@ pub enum StoreError {
     #[error("invalid or escaping path `{path}`: {reason}")]
     InvalidPath { path: String, reason: &'static str },
 
+    #[error("{0}")]
+    InvalidRef(String),
+
     #[error("proposal `{0}` not found in `.routeloom/local/proposals/`")]
     ProposalNotFound(String),
 

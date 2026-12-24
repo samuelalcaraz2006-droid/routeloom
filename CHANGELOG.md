@@ -8,6 +8,13 @@ Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce pr
 
 ### Added
 
+- **Audit multi-axes « Passe au crible », sécurité API `route.ts`, contraste WCAG 2.1 & Diff sémantique Git (`routeloom-model`, `routeloom-scanner-nextjs`, `routeloom-graph`, `routeloom-store`, `routeloom-server`, `routeloom-mcp`, `routeloom-cli`, `apps/studio`)** :
+  - Détection statique des gardes d'authentification (`getUser`, `requireAuth`, `CRON_SECRET`, …), webhooks signés et clients `service_role`/admin sur les `route.{ts,js}` (et helpers locaux 1-hop) persistée dans `DomainObject.endpoint_audits`.
+  - Nouveaux diagnostics `api_endpoint_unauthenticated` et `surface_without_e2e`, et rétrogradation en `info` des transitions `scenario_broken_transition` issues d'une surface `auth` (redirection serveur post-auth).
+  - Calculateur WCAG 2.1 pur Rust (`contrast.rs` : `#hex`, `rgb`/`rgba`, `hsl`/`hsla`, `oklch`), moteur d'audit 6 axes (`audit.rs` : `security`, `states`, `ergonomics`, `e2e`, `design`, `truth`) avec brief Markdown agent, et diff sémantique Git en lecture seule (`git_ref.rs`, `diff.rs`).
+  - Nouvelles interfaces `GET /api/audit`, `GET /api/diff?base=HEAD`, outil MCP `read_audit_report`, commandes CLI `routeloom audit [--format text|md|json] [--min-score N]` et `routeloom diff [base_ref] [--format text|md|json]`.
+  - Vue Studio **`Audit & Santé`** (`AuditView.tsx`) avec score global, 6 axes filtrables, file d'actions priorisées, tableau API `route.ts`, routes sans E2E et diff Git ; section **Contraste WCAG 2.1** dans `DesignSystemView` ; colonne **E2E** + filtre **`Sans E2E`** dans `MatrixView` ; tri naturel des ADR + rendu `InlineMarkdown` sûr dans `DecisionsView` et le Walkthrough HUD.
+
 - **Scanners statiques ADR Markdown & Scénarios E2E Playwright (`routeloom-scanner-nextjs`, `routeloom-server`, `routeloom-cli`)** :
   - `scan_adr_decisions` (`adr.rs`) : découvre et parse les ADR (`docs/adr/`, `adr/`, `docs/decisions/`) en lecture seule (`code`, `title`, `status`, `statement`, `rationale`, `alternatives_rejected`, `depends_on_codes`), avec upsert idempotent anti-cycle et protection des éditions humaines (`origin != "scanner-adr"`).
   - `scan_e2e_scenarios` (`e2e.rs`) : analyse statiquement via `oxc_parser` les specs Playwright (`*.spec.{ts,tsx,js,mjs}`, `*.e2e.*`) et leurs helpers locaux 1-hop pour reconstruire les parcours ordonnés reliés aux Surfaces connues (`E2E-001`, …) et jouables immédiatement via **Walkthrough (`W`)**.

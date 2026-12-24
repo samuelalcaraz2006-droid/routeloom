@@ -27,8 +27,13 @@ function isSafeColorSwatch(value: string): boolean {
 
 export function DesignSystemView() {
   const design = useStudioStore((s) => s.design);
+  const auditReport = useStudioStore((s) => s.auditReport);
   const runScan = useStudioStore((s) => s.runScan);
   const setToast = useStudioStore((s) => s.setToast);
+  const contrastChecks = useMemo(
+    () => auditReport?.contrast_checks ?? [],
+    [auditReport],
+  );
 
   const [category, setCategory] = useState<"all" | DesignTokenCategory>("all");
   const [query, setQuery] = useState("");
@@ -372,6 +377,75 @@ export function DesignSystemView() {
           </div>
         )}
       </section>
+
+      {contrastChecks.length > 0 && (
+        <section className="at-card rounded-[16px] p-4" data-testid="wcag-section">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+            <h2
+              className="text-[11px] font-semibold uppercase tracking-[0.06em]"
+              style={{ color: "var(--text-low)" }}
+            >
+              Contraste WCAG 2.1 ({contrastChecks.length} paires)
+            </h2>
+            <Chip
+              tone={contrastChecks.some((c) => !c.aa_normal) ? "warning" : "success"}
+              mono
+              className="tabular-nums px-1.5 py-0 text-[10px]"
+            >
+              {contrastChecks.filter((c) => c.aa_normal).length}/{contrastChecks.length} AA normal
+            </Chip>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {contrastChecks.slice(0, 18).map((c) => (
+              <div
+                key={`${c.fg_token}:${c.bg_token}`}
+                className="flex items-center justify-between gap-2 rounded-[10px] border p-2.5"
+                style={{
+                  backgroundColor: "var(--surface-s1)",
+                  borderColor: c.aa_normal ? "var(--outline-low)" : "var(--warning-border)",
+                }}
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <div
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border text-[11px] font-bold"
+                    style={{
+                      backgroundColor: c.bg_value,
+                      color: c.fg_value,
+                      borderColor: "var(--outline-med)",
+                    }}
+                    aria-hidden="true"
+                  >
+                    Aa
+                  </div>
+                  <div className="min-w-0">
+                    <div className="truncate font-mono-code text-[10px] font-semibold">
+                      {c.fg_token}
+                    </div>
+                    <div
+                      className="truncate font-mono-code text-[9px]"
+                      style={{ color: "var(--text-low)" }}
+                    >
+                      sur {c.bg_token}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-0.5">
+                  <span className="font-mono-code tabular-nums text-[11px] font-semibold">
+                    {(c.ratio_x100 / 100).toFixed(2)}:1
+                  </span>
+                  <Chip
+                    tone={c.aaa_normal ? "success" : c.aa_normal ? "info" : "warning"}
+                    mono
+                    className="px-1 py-0 text-[9px]"
+                  >
+                    {c.aaa_normal ? "AAA" : c.aa_normal ? "AA" : c.aa_large ? "AA+" : "Fail"}
+                  </Chip>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {components.length > 0 && (
         <section className="space-y-2.5">

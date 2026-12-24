@@ -283,6 +283,42 @@ pub fn run_pack_feature_contract(
     Ok(graph.compile_feature_contract(zone)?)
 }
 
+pub fn run_audit(root: &Path) -> Result<routeloom_model::AuditReport, CliError> {
+    let store = RepoStore::new(root);
+    let graph = ProductGraph::from_snapshot(store.load_snapshot()?);
+    Ok(graph.build_audit_report())
+}
+
+pub fn run_diff(root: &Path, base_ref: &str) -> Result<routeloom_model::GraphDiffReport, CliError> {
+    let store = RepoStore::new(root);
+    let head = ProductGraph::from_snapshot(store.load_snapshot()?);
+    match routeloom_store::load_snapshot_from_git_ref(root, base_ref)? {
+        Some(base_snap) => {
+            let base = ProductGraph::from_snapshot(base_snap);
+            Ok(routeloom_graph::compute_graph_diff(base_ref, &base, &head))
+        }
+        None => Ok(routeloom_model::GraphDiffReport {
+            base_ref: base_ref.to_owned(),
+            available: false,
+            note: Some(format!(
+                "No `.routeloom/manifest.toml` snapshot found at Git ref `{base_ref}`."
+            )),
+            added_surfaces: Vec::new(),
+            removed_surfaces: Vec::new(),
+            added_objects: Vec::new(),
+            removed_objects: Vec::new(),
+            added_decisions: Vec::new(),
+            added_scenarios: Vec::new(),
+            missing_states_delta: 0,
+            rls_covered_delta: 0,
+            errors_delta: 0,
+            warnings_delta: 0,
+            score_delta: 0,
+            markdown: format!("No `.routeloom/` snapshot found at `{base_ref}`."),
+        }),
+    }
+}
+
 /// Output format selected for `routeloom compile`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompileFormat {
@@ -459,6 +495,8 @@ const fn diagnostic_code_id(code: DiagnosticCode) -> &'static str {
         DiagnosticCode::SurfaceCognitiveOverload => "surface_cognitive_overload",
         DiagnosticCode::WireframeUnrepresentedRule => "wireframe_unrepresented_rule",
         DiagnosticCode::WireframeOrphanBlock => "wireframe_orphan_block",
+        DiagnosticCode::ApiEndpointUnauthenticated => "api_endpoint_unauthenticated",
+        DiagnosticCode::SurfaceWithoutE2e => "surface_without_e2e",
     }
 }
 
@@ -497,6 +535,12 @@ const fn diagnostic_code_summary(code: DiagnosticCode) -> &'static str {
         }
         DiagnosticCode::WireframeOrphanBlock => {
             "Wireframe block references a missing graph entity or persona"
+        }
+        DiagnosticCode::ApiEndpointUnauthenticated => {
+            "API endpoint has no detected authentication guard or webhook verification"
+        }
+        DiagnosticCode::SurfaceWithoutE2e => {
+            "Interactive surface is not covered by any E2E scenario"
         }
     }
 }

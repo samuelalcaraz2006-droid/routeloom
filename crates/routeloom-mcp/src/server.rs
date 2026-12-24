@@ -13,9 +13,10 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::bridge::LoopbackBridge;
 use crate::tools::{
-    tool_definitions, validate_proposal_patch, McpMode, ProposeChangeParams, ReadContextPackParams,
-    ReadDiagnosticsParams, ReadEntityParams, ReadFeatureContractParams, ReadIngestionPackParams,
-    ReadMacroIndexParams, ReadPageContractParams, ReadPageIaPackParams, SimulateBlastRadiusParams,
+    tool_definitions, validate_proposal_patch, McpMode, ProposeChangeParams, ReadAuditReportParams,
+    ReadContextPackParams, ReadDiagnosticsParams, ReadEntityParams, ReadFeatureContractParams,
+    ReadIngestionPackParams, ReadMacroIndexParams, ReadPageContractParams, ReadPageIaPackParams,
+    SimulateBlastRadiusParams,
 };
 
 /// Hard maximum incoming JSON-RPC request size (`64 KiB`).
@@ -170,6 +171,7 @@ impl McpServer {
             "read_page_ia_pack" => self.call_read_page_ia_pack(args).await,
             "read_page_contract" => self.call_read_page_contract(args).await,
             "read_feature_contract" => self.call_read_feature_contract(args).await,
+            "read_audit_report" => self.call_read_audit_report(args).await,
             "read_context_pack" => self.call_read_context_pack(args).await,
             "read_entity" => self.call_read_entity(args).await,
             "read_diagnostics" => self.call_read_diagnostics(args).await,
@@ -289,6 +291,49 @@ impl McpServer {
             .compile_feature_contract(zone)
             .map_err(|err| (-32602, err.to_string()))?;
         serde_json::to_value(contract).map_err(|err| (-32603, err.to_string()))
+    }
+
+    async fn call_read_audit_report(&self, args: Value) -> Result<Value, (i64, String)> {
+        let params: ReadAuditReportParams = parse_args(args)?;
+        let want_json = params
+            .format
+            .as_deref()
+            .is_some_and(|f| f.eq_ignore_ascii_case("json"));
+
+        let report_val = if let Some(bridge) = LoopbackBridge::connect_if_alive(&self.store).await {
+            if let Ok((status, val)) = bridge.request(Method::GET, "/api/audit", None).await {
+                if status.is_success() {
+                    Some(val)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let val = if let Some(v) = report_val {
+            v
+        } else {
+            let graph = self.load_graph()?;
+            serde_json::to_value(graph.build_audit_report())
+                .map_err(|err| (-32603, err.to_string()))?
+        };
+
+        if want_json {
+            Ok(val)
+        } else {
+            let md = val
+                .get("markdown_brief")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            Ok(json!({
+                "global_score": val.get("global_score"),
+                "markdown_brief": md,
+            }))
+        }
     }
 
     async fn call_read_context_pack(&self, args: Value) -> Result<Value, (i64, String)> {

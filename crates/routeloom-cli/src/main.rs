@@ -7,10 +7,10 @@ use clap::{Parser, Subcommand, ValueEnum};
 use routeloom_graph::{DiagnosticScope, DEFAULT_FOCUSED_PACK_BUDGET};
 
 use crate::commands::{
-    format_check_sarif, run_check, run_compile, run_dev, run_init, run_mcp, run_pack_entity,
-    run_pack_feature_contract, run_pack_focused, run_pack_ingestion, run_pack_macro,
-    run_pack_page_contract, run_pack_page_ia, run_proposal_stage, run_scan, CliError,
-    CompileFormat,
+    format_check_sarif, run_audit, run_check, run_compile, run_dev, run_diff, run_init, run_mcp,
+    run_pack_entity, run_pack_feature_contract, run_pack_focused, run_pack_ingestion,
+    run_pack_macro, run_pack_page_contract, run_pack_page_ia, run_proposal_stage, run_scan,
+    CliError, CompileFormat,
 };
 
 #[derive(Debug, Parser)]
@@ -96,6 +96,31 @@ enum Commands {
         #[command(subcommand)]
         command: ProposalCommand,
     },
+    /// Compute the 6-axis `SaaS` readiness and audit report.
+    Audit {
+        /// Output format (`text`, `md`, or `json`).
+        #[arg(long, value_enum, default_value_t = ReportFormatArg::Text)]
+        format: ReportFormatArg,
+        /// Optional minimum global score (exits non-zero when below).
+        #[arg(long)]
+        min_score: Option<u8>,
+    },
+    /// Show the semantic product graph diff against a Git ref (default `HEAD`).
+    Diff {
+        /// Base Git ref to compare against.
+        #[arg(default_value = "HEAD")]
+        base_ref: String,
+        /// Output format (`text`, `md`, or `json`).
+        #[arg(long, value_enum, default_value_t = ReportFormatArg::Text)]
+        format: ReportFormatArg,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum ReportFormatArg {
+    Text,
+    Md,
+    Json,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -345,6 +370,7 @@ fn dispatch_compile(
     Ok(ExitCode::SUCCESS)
 }
 
+#[allow(clippy::too_many_lines)]
 fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
     match cli.command {
         Commands::Init {
@@ -444,5 +470,46 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
                 Ok(ExitCode::SUCCESS)
             }
         },
+        Commands::Audit { format, min_score } => {
+            let report = run_audit(&cli.root)?;
+            match format {
+                ReportFormatArg::Json => println!("{}", serde_json::to_string_pretty(&report)?),
+                ReportFormatArg::Md => print!("{}", report.markdown_brief),
+                ReportFormatArg::Text => {
+                    println!(
+                        "Audit RouteLoom — {} ({}/100)",
+                        report.project_name, report.global_score
+                    );
+                    for axis in &report.axes {
+                        println!(
+                            "  {:20} {:>3}/100  {}",
+                            axis.label, axis.score, axis.summary
+                        );
+                    }
+                    println!(
+                        "  E2E: {}/{} · API: {} · WCAG: {} · Actions: {}",
+                        report.e2e_covered_surfaces,
+                        report.e2e_target_surfaces,
+                        report.api_endpoints.len(),
+                        report.contrast_checks.len(),
+                        report.action_items.len()
+                    );
+                }
+            }
+            if let Some(min) = min_score {
+                if report.global_score < min {
+                    return Ok(ExitCode::FAILURE);
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Commands::Diff { base_ref, format } => {
+            let diff = run_diff(&cli.root, &base_ref)?;
+            match format {
+                ReportFormatArg::Json => println!("{}", serde_json::to_string_pretty(&diff)?),
+                ReportFormatArg::Md | ReportFormatArg::Text => println!("{}", diff.markdown),
+            }
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }

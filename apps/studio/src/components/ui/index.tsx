@@ -208,3 +208,5 @@ export function ThemeToggle() {
     </Button>
   );
 }
+
+export { InlineMarkdown } from "./InlineMarkdown";

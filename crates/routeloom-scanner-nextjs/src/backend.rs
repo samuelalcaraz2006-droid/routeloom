@@ -28,6 +28,9 @@ pub struct DiscoveredApiEndpoint {
     pub path: String,
     pub tables: Vec<String>,
     pub source_file: RelativePath,
+    pub auth_guard: Option<String>,
+    pub uses_admin_client: bool,
+    pub is_public_webhook: bool,
 }
 
 /// Scans Next.js App Router API route handlers (`app/**/api/**/route.{ts,js}`) in read-only mode.
@@ -133,6 +136,9 @@ fn parse_api_route_file(
     }
 
     let mut tables = signals.table_refs;
+    let mut auth_guard = detect_auth_guard(&source);
+    let mut uses_admin_client = detect_admin_client(&source);
+    let mut is_public_webhook = detect_public_webhook(&route_path, &source);
     let mut visited = BTreeSet::new();
     visited.insert(canonical_file.clone());
     for spec in &signals.local_imports {
@@ -154,6 +160,15 @@ fn parse_api_route_file(
             &options.overlay_components,
         );
         tables.extend(imp_signals.table_refs);
+        if auth_guard.is_none() {
+            auth_guard = detect_auth_guard(&imp_src);
+        }
+        if !uses_admin_client {
+            uses_admin_client = detect_admin_client(&imp_src);
+        }
+        if !is_public_webhook {
+            is_public_webhook = detect_public_webhook(&route_path, &imp_src);
+        }
     }
 
     let rel_str = to_posix_string(
@@ -174,6 +189,9 @@ fn parse_api_route_file(
             path: route_path.clone(),
             tables: tables_vec.clone(),
             source_file: source_file.clone(),
+            auth_guard: auth_guard.clone(),
+            uses_admin_client,
+            is_public_webhook,
         })
         .collect()
 }
@@ -423,5 +441,163 @@ fn stem_to_email_title(stem: &str) -> String {
         "Email".to_owned()
     } else {
         format!("Email {}", words.join(" "))
+    }
+}
+
+const AUTH_GUARD_PATTERNS: &[(&str, &str)] = &[
+    ("getUser", "getUser"),
+    ("getSession", "getSession"),
+    ("getServerSession", "getServerSession"),
+    ("currentUser", "currentUser"),
+    ("requireAuth", "requireAuth"),
+    ("requireSession", "requireSession"),
+    ("requireUser", "requireUser"),
+    ("requireAdmin", "requireAdmin"),
+    ("requireRole", "requireRole"),
+    ("verifySession", "verifySession"),
+    ("verifyJwt", "verifyJwt"),
+    ("checkAuth", "checkAuth"),
+    ("withAuth", "withAuth"),
+    ("getAuthContext", "getAuthContext"),
+    ("validateApiKey", "validateApiKey"),
+    ("authorize(", "authorize"),
+    ("auth()", "auth"),
+    ("CRON_SECRET", "CRON_SECRET"),
+    ("x-api-key", "x-api-key"),
+];
+
+const WEBHOOK_PATTERNS: &[&str] = &[
+    "constructEvent",
+    "verifyWebhook",
+    "stripe-signature",
+    "svix-signature",
+    "x-hub-signature",
+    "timingSafeEqual",
+];
+
+const ADMIN_CLIENT_PATTERNS: &[&str] = &[
+    "service_role",
+    "SUPABASE_SERVICE_ROLE",
+    "createAdminClient",
+    "createServiceClient",
+    "createServiceRoleClient",
+    "supabaseAdmin",
+    "adminClient",
+];
+
+fn detect_auth_guard(source: &str) -> Option<String> {
+    for (needle, label) in AUTH_GUARD_PATTERNS {
+        if source.contains(needle) {
+            return Some((*label).to_owned());
+        }
+    }
+    let lower = source.to_ascii_lowercase();
+    if lower.contains("headers.get(\"authorization\")")
+        || lower.contains("headers.get('authorization')")
+        || lower.contains("get(\"x-api-key\")")
+        || lower.contains("get('x-api-key')")
+    {
+        return Some("authorization".to_owned());
+    }
+    None
+}
+
+fn detect_public_webhook(route_path: &str, source: &str) -> bool {
+    if route_path.to_ascii_lowercase().contains("/webhook") {
+        return true;
+    }
+    WEBHOOK_PATTERNS.iter().any(|p| source.contains(p))
+}
+
+fn detect_admin_client(source: &str) -> bool {
+    ADMIN_CLIENT_PATTERNS.iter().any(|p| source.contains(p))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_auth_guards_webhooks_and_admin_clients() {
+        let unprotected = "export async function POST() { return db.from('invoices').insert({}); }";
+        assert_eq!(detect_auth_guard(unprotected), None);
+        assert!(!detect_admin_client(unprotected));
+        assert!(!detect_public_webhook("/api/invoices", unprotected));
+
+        let protected = "const { data: { user } } = await supabase.auth.getUser();";
+        assert_eq!(detect_auth_guard(protected).as_deref(), Some("getUser"));
+
+        let custom_guard = "const ctx = await requireAuth(req);";
+        assert_eq!(
+            detect_auth_guard(custom_guard).as_deref(),
+            Some("requireAuth")
+        );
+
+        let cron_guard = "if (req.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) return new Response('', { status: 401 });";
+        assert_eq!(
+            detect_auth_guard(cron_guard).as_deref(),
+            Some("CRON_SECRET")
+        );
+
+        let webhook = "const event = stripe.webhooks.constructEvent(body, sig, secret);";
+        assert!(detect_public_webhook("/api/stripe/hook", webhook));
+        assert!(detect_public_webhook("/api/webhooks/billing", unprotected));
+
+        let admin = "const admin = createAdminClient(); // uses SUPABASE_SERVICE_ROLE_KEY";
+        assert!(detect_admin_client(admin));
+    }
+
+    #[test]
+    fn scan_api_endpoints_reports_security_metadata_and_1hop_helper() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        fs::create_dir_all(root.join("app/api/orders")).expect("mkdir");
+        fs::create_dir_all(root.join("app/api/public-hook")).expect("mkdir");
+        fs::create_dir_all(root.join("lib")).expect("mkdir");
+
+        fs::write(
+            root.join("lib/auth.ts"),
+            "export async function guard() { return supabase.auth.requireAuth(); }",
+        )
+        .expect("write helper");
+
+        fs::write(
+            root.join("app/api/orders/route.ts"),
+            r"
+import { guard } from '../../../lib/auth';
+export async function POST() {
+  await guard();
+  return supabase.from('orders').insert({});
+}
+",
+        )
+        .expect("write orders route");
+
+        fs::write(
+            root.join("app/api/public-hook/route.ts"),
+            r"
+export async function POST() {
+  const admin = createServiceRoleClient();
+  return admin.from('orders').update({});
+}
+",
+        )
+        .expect("write unprotected admin route");
+
+        let endpoints = scan_api_endpoints(root, &ScanOptions::default()).expect("scan");
+        let orders = endpoints
+            .iter()
+            .find(|e| e.path == "/api/orders" && e.method == "POST")
+            .expect("orders endpoint");
+        assert_eq!(orders.auth_guard.as_deref(), Some("requireAuth"));
+        assert!(!orders.uses_admin_client);
+
+        let hook = endpoints
+            .iter()
+            .find(|e| e.path == "/api/public-hook" && e.method == "POST")
+            .expect("hook endpoint");
+        assert_eq!(hook.auth_guard, None);
+        assert!(hook.uses_admin_client);
+        assert!(!hook.is_public_webhook);
     }
 }

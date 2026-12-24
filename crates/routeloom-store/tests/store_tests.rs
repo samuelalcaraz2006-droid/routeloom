@@ -529,6 +529,7 @@ fn saves_loads_deletes_rules_objects_and_tracker_links_with_v01_backcompat() {
             notes: "Montant TTC".to_owned(),
         }],
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix: BTreeMap::from([(
             pers_id,
             RlsPermissions {

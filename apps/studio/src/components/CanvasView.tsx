@@ -41,7 +41,7 @@ import { CanvasEdgePopover } from "./CanvasEdgePopover";
 import { CanvasNoteNode, type CanvasNoteColor } from "./CanvasNoteNode";
 import { CanvasZoneFrame } from "./CanvasZoneFrame";
 import { SURFACE_STATES, SurfaceNode } from "./SurfaceNode";
-import { Button, Chip, InfoNote } from "./ui";
+import { Button, Chip, InfoNote, InlineMarkdown } from "./ui";
 
 const NODE_TYPES = {
   surface: SurfaceNode,
@@ -1522,7 +1522,7 @@ export function CanvasView() {
                   )}
                 </div>
                 <p className="mt-1 text-xs" style={{ color: "var(--text-med)" }}>
-                  {activeStep.action || "Action humaine non renseignée"}
+                  <InlineMarkdown text={activeStep.action || "Action humaine non renseignée"} />
                 </p>
               </div>
               <div
@@ -1536,7 +1536,7 @@ export function CanvasView() {
                   Résultat attendu
                 </div>
                 <p className="mt-0.5 text-xs" style={{ color: "var(--text-high)" }}>
-                  {activeStep.expected_outcome || "Non renseigné"}
+                  <InlineMarkdown text={activeStep.expected_outcome || "Non renseigné"} />
                 </p>
                 {activeStep.friction_note && (
                   <p className="mt-1 text-[11px]" style={{ color: "var(--warning-text)" }}>

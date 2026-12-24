@@ -171,6 +171,8 @@ pub enum DiagnosticCode {
     SurfaceCognitiveOverload,
     WireframeUnrepresentedRule,
     WireframeOrphanBlock,
+    ApiEndpointUnauthenticated,
+    SurfaceWithoutE2e,
 }
 
 /// Single diagnostic entry emitted by `routeloom check` or MCP `read_diagnostics`.
@@ -375,4 +377,94 @@ pub struct FeatureImplementationContract {
     pub surface_count: usize,
     pub markdown: String,
     pub estimated_tokens: usize,
+}
+
+/// Static WCAG 2.1 contrast check between two CSS color tokens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct ContrastCheckResult {
+    pub fg_token: String,
+    pub bg_token: String,
+    pub fg_value: String,
+    pub bg_value: String,
+    pub ratio_x100: u32,
+    pub aa_normal: bool,
+    pub aa_large: bool,
+    pub aaa_normal: bool,
+}
+
+/// Single scoring axis in the multi-axis product audit report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct AuditAxisScore {
+    pub key: String,
+    pub label: String,
+    pub score: u8,
+    pub summary: String,
+    pub issues_count: usize,
+}
+
+/// Prioritized, actionable remediation item linking back to the right Studio view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct AuditActionItem {
+    pub id: String,
+    pub severity: DiagnosticSeverity,
+    pub axis: String,
+    pub title: String,
+    pub detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub entity_id: Option<EntityId>,
+    pub target_tab: String,
+}
+
+/// Aggregated API route security summary across linked domain objects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct ApiEndpointSummary {
+    pub method: String,
+    pub path: String,
+    pub source_file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub auth_guard: Option<String>,
+    pub uses_admin_client: bool,
+    pub is_public_webhook: bool,
+    pub object_ids: Vec<ObjectId>,
+    pub risk: String,
+}
+
+/// Comprehensive multi-axis `SaaS` readiness and audit report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct AuditReport {
+    pub project_name: String,
+    pub generated_at: DateTime<Utc>,
+    pub global_score: u8,
+    pub axes: Vec<AuditAxisScore>,
+    pub action_items: Vec<AuditActionItem>,
+    pub contrast_checks: Vec<ContrastCheckResult>,
+    pub api_endpoints: Vec<ApiEndpointSummary>,
+    pub e2e_covered_surfaces: usize,
+    pub e2e_target_surfaces: usize,
+    pub untested_surface_ids: Vec<SurfaceId>,
+    pub markdown_brief: String,
+}
+
+/// Semantic delta between a base Git ref snapshot and the current product graph.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct GraphDiffReport {
+    pub base_ref: String,
+    pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub note: Option<String>,
+    pub added_surfaces: Vec<String>,
+    pub removed_surfaces: Vec<String>,
+    pub added_objects: Vec<String>,
+    pub removed_objects: Vec<String>,
+    pub added_decisions: Vec<String>,
+    pub added_scenarios: Vec<String>,
+    pub missing_states_delta: i32,
+    pub rls_covered_delta: i32,
+    pub errors_delta: i32,
+    pub warnings_delta: i32,
+    pub score_delta: i32,
+    pub markdown: String,
 }

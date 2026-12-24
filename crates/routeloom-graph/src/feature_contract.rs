@@ -685,6 +685,7 @@ mod tests {
             endpoints: vec!["GET /api/invoices".to_owned()],
             fields: Vec::new(),
             raw_policies: Vec::new(),
+            endpoint_audits: Vec::new(),
             rls_matrix: BTreeMap::from([(
                 pers_id.clone(),
                 RlsPermissions {

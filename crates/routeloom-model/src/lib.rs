@@ -36,19 +36,20 @@ pub use manifest::{
     NextjsScannerConfig, ProjectMeta, ScannersConfig, SecurityConfig, SqlScannerConfig,
     TrackersConfig,
 };
-pub use object::{DomainObject, ObjectField, RlsPermissions, SqlPolicySummary};
+pub use object::{ApiEndpointAudit, DomainObject, ObjectField, RlsPermissions, SqlPolicySummary};
 pub use persona::{ErrorCost, Persona, PersonaAccessLevel, TechComfort, UsageFrequency};
 pub use proposal::{
     Proposal, ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
 };
 pub use protocol::{
-    BlastRadiusReport, CompiledBundle, ContextItem, ContextPriority, DaemonEvent, DiagnosticCode,
+    ApiEndpointSummary, AuditActionItem, AuditAxisScore, AuditReport, BlastRadiusReport,
+    CompiledBundle, ContextItem, ContextPriority, ContrastCheckResult, DaemonEvent, DiagnosticCode,
     DiagnosticItem, DiagnosticReport, DiagnosticSeverity, EntityStatusSummary,
     FeatureImplementationContract, FeatureReadinessSummary, FocusedContextPack, GeneratedTicket,
-    ImpactedNode, MacroDecisionEntry, MacroIndexPack, MacroObjectEntry, MacroPersonaEntry,
-    MacroRuleEntry, MacroScenarioEntry, MacroSurfaceEntry, PageCognitiveBudget, PageGrillQuestion,
-    PageIaBlueprint, PageImplementationContract, PageObjectRanking, PageObjectRole,
-    PagePersonaPreview, RedesignParityReport,
+    GraphDiffReport, ImpactedNode, MacroDecisionEntry, MacroIndexPack, MacroObjectEntry,
+    MacroPersonaEntry, MacroRuleEntry, MacroScenarioEntry, MacroSurfaceEntry, PageCognitiveBudget,
+    PageGrillQuestion, PageIaBlueprint, PageImplementationContract, PageObjectRanking,
+    PageObjectRole, PagePersonaPreview, RedesignParityReport,
 };
 pub use rule::{BusinessRule, RuleSeverity};
 pub use scenario::{Scenario, ScenarioStep};
@@ -97,5 +98,7 @@ pub fn all_json_schemas() -> BTreeMap<&'static str, RootSchema> {
             "feature-implementation-contract",
             schema_for!(FeatureImplementationContract),
         ),
+        ("audit-report", schema_for!(AuditReport)),
+        ("graph-diff-report", schema_for!(GraphDiffReport)),
     ])
 }

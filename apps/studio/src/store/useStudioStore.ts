@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type {
+  AuditReport,
   BlastRadiusReport,
   BusinessRule,
   CanvasLayout,
@@ -35,6 +36,7 @@ import {
 
 export type ActiveTab =
   | "cockpit"
+  | "audit"
   | "canvas"
   | "decisions"
   | "matrix"
@@ -54,6 +56,7 @@ export interface StudioState {
   design: DesignContract | null;
   parityReports: RedesignParityReport[];
   featureReadiness: FeatureReadinessSummary[];
+  auditReport: AuditReport | null;
   trackerLinks: TrackerLink[];
   previewProfiles: PreviewProfile[];
   compiledBundle: CompiledBundle | null;
@@ -84,6 +87,7 @@ export interface StudioState {
   error: string | null;
 
   loadAll: () => Promise<void>;
+  loadAudit: () => Promise<void>;
   refreshGraph: () => Promise<void>;
   refreshProposals: () => Promise<void>;
   refreshPreviewProfiles: () => Promise<void>;
@@ -195,6 +199,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   design: null,
   parityReports: [],
   featureReadiness: [],
+  auditReport: null,
   trackerLinks: [],
   previewProfiles: [],
   compiledBundle: null,
@@ -227,7 +232,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   loadAll: async () => {
     set({ loading: true, error: null });
     try {
-      const [graph, proposals, diagnostics, previewProfiles, parityReports, featureReadiness] =
+      const [graph, proposals, diagnostics, previewProfiles, parityReports, featureReadiness, auditReport] =
         await Promise.all([
           api.fetchGraph(),
           api.fetchProposals(),
@@ -241,6 +246,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           Promise.resolve()
             .then(() => api.fetchReadiness())
             .catch(() => [] as FeatureReadinessSummary[]),
+          Promise.resolve()
+            .then(() => api.fetchAudit())
+            .catch(() => null as AuditReport | null),
         ]);
       const statuses: Record<string, StaleStatus> = {};
       for (const s of graph.statuses) {
@@ -256,6 +264,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         design: graph.design ?? null,
         parityReports: Array.isArray(parityReports) ? parityReports : [],
         featureReadiness: Array.isArray(featureReadiness) ? featureReadiness : [],
+        auditReport,
         trackerLinks: graph.tracker_links ?? [],
         previewProfiles: Array.isArray(previewProfiles) ? previewProfiles : [],
         statuses,
@@ -276,9 +285,18 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
   },
 
+  loadAudit: async () => {
+    try {
+      const auditReport = await api.fetchAudit();
+      set({ auditReport });
+    } catch {
+      // Keep previous audit snapshot if transient refresh fails.
+    }
+  },
+
   refreshGraph: async () => {
     try {
-      const [graph, diagnostics, parityReports, featureReadiness] = await Promise.all([
+      const [graph, diagnostics, parityReports, featureReadiness, auditReport] = await Promise.all([
         api.fetchGraph(),
         api.fetchCheck("all"),
         Promise.resolve()
@@ -287,6 +305,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         Promise.resolve()
           .then(() => api.fetchReadiness())
           .catch(() => [] as FeatureReadinessSummary[]),
+        Promise.resolve()
+          .then(() => api.fetchAudit())
+          .catch(() => null as AuditReport | null),
       ]);
       const statuses: Record<string, StaleStatus> = {};
       for (const s of graph.statuses) {
@@ -302,6 +323,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         design: graph.design ?? null,
         parityReports: Array.isArray(parityReports) ? parityReports : [],
         featureReadiness: Array.isArray(featureReadiness) ? featureReadiness : [],
+        auditReport,
         trackerLinks: graph.tracker_links ?? [],
         statuses,
         missingRefs: graph.missing_refs,

@@ -25,7 +25,7 @@ fn parse_resp(raw: Option<String>) -> Value {
 async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     let dir = init_fixture_repo();
 
-    // ReadOnly mode exposes 9 tools and blocks propose_change.
+    // ReadOnly mode exposes 10 tools and blocks propose_change.
     let mut ro = McpServer::new(dir.path(), McpMode::ReadOnly);
     let list_ro = parse_resp(
         ro.handle_line(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string())
@@ -33,7 +33,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     );
     assert_eq!(
         list_ro["result"]["tools"].as_array().expect("tools").len(),
-        9
+        10
     );
 
     let blocked = parse_resp(
@@ -59,7 +59,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
     );
     assert_eq!(blocked["error"]["code"], -32602);
 
-    // Propose mode exposes 10 tools and rejects oversized / unknown fields / invalid off_app patch.
+    // Propose mode exposes 11 tools and rejects oversized / unknown fields / invalid off_app patch.
     let mut rw = McpServer::new(dir.path(), McpMode::Propose).with_rate_limit(3);
     let propose_tools = parse_resp(
         rw.handle_line(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string())
@@ -70,7 +70,7 @@ async fn mcp_lists_tools_per_mode_and_enforces_security_limits() {
             .as_array()
             .expect("tools")
             .len(),
-        10
+        11
     );
 
     let unknown = parse_resp(

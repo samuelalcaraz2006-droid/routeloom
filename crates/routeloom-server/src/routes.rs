@@ -9,18 +9,21 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::Json;
 use chrono::{DateTime, Utc};
 use rand::RngCore;
-use routeloom_graph::{CompileOptions, DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET};
+use routeloom_graph::{
+    compute_graph_diff, CompileOptions, DiagnosticScope, ProductGraph, DEFAULT_FOCUSED_PACK_BUDGET,
+};
 use routeloom_model::{
-    BusinessRule, CanvasLayout, CompiledBundle, DaemonEvent, Decision, DecisionId, DecisionStatus,
-    DesignContract, DomainObject, EntityId, ErrorCost, FeatureImplementationContract,
-    FeatureReadinessSummary, Fidelity, ObjectId, PageIaBlueprint, PageImplementationContract,
-    Persona, PersonaId, Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch,
-    ProposalState, ProposalTargetRef, RedesignParityReport, RevHash, RuleId, Scenario, ScenarioId,
-    Surface, SurfaceId, SurfaceKind, SurfaceStatus, TechComfort, TrackerLink, TrackerProvider,
-    TrackerTicketStatus, UsageFrequency, WireframeSpec, SCHEMA_VERSION,
+    AuditReport, BusinessRule, CanvasLayout, CompiledBundle, DaemonEvent, Decision, DecisionId,
+    DecisionStatus, DesignContract, DomainObject, EntityId, ErrorCost,
+    FeatureImplementationContract, FeatureReadinessSummary, Fidelity, GraphDiffReport, ObjectId,
+    PageIaBlueprint, PageImplementationContract, Persona, PersonaId, Proposal, ProposalId,
+    ProposalKind, ProposalLens, ProposalPatch, ProposalState, ProposalTargetRef,
+    RedesignParityReport, RevHash, RuleId, Scenario, ScenarioId, Surface, SurfaceId, SurfaceKind,
+    SurfaceStatus, TechComfort, TrackerLink, TrackerProvider, TrackerTicketStatus, UsageFrequency,
+    WireframeSpec, SCHEMA_VERSION,
 };
 use routeloom_ports::{DefaultTrackerExporter, TrackerPort};
-use routeloom_store::ProposalOrigin;
+use routeloom_store::{load_snapshot_from_git_ref, ProposalOrigin};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio_stream::wrappers::BroadcastStream;
@@ -978,6 +981,82 @@ pub async fn get_surface_page_contract(
 #[derive(Debug, Deserialize)]
 pub struct FeatureContractQuery {
     pub zone: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct DiffQuery {
+    #[serde(default)]
+    pub base: Option<String>,
+}
+
+pub async fn get_audit(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<AuditReport>, ServerError> {
+    let guard = read_graph(&state)?;
+    Ok(Json(guard.build_audit_report()))
+}
+
+pub async fn get_diff(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<DiffQuery>,
+) -> Result<Json<GraphDiffReport>, ServerError> {
+    let base_ref = query
+        .base
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("HEAD")
+        .to_owned();
+
+    let base_snapshot = match load_snapshot_from_git_ref(state.store.repo_root(), &base_ref) {
+        Ok(Some(snap)) => snap,
+        Ok(None) => {
+            return Ok(Json(GraphDiffReport {
+                base_ref: base_ref.clone(),
+                available: false,
+                note: Some(format!(
+                    "Aucun snapshot `.routeloom/manifest.toml` trouvé sur la référence Git `{base_ref}`."
+                )),
+                added_surfaces: Vec::new(),
+                removed_surfaces: Vec::new(),
+                added_objects: Vec::new(),
+                removed_objects: Vec::new(),
+                added_decisions: Vec::new(),
+                added_scenarios: Vec::new(),
+                missing_states_delta: 0,
+                rls_covered_delta: 0,
+                errors_delta: 0,
+                warnings_delta: 0,
+                score_delta: 0,
+                markdown: format!(
+                    "Aucun snapshot `.routeloom/` trouvé sur `{base_ref}`."
+                ),
+            }));
+        }
+        Err(err) => {
+            return Ok(Json(GraphDiffReport {
+                base_ref: base_ref.clone(),
+                available: false,
+                note: Some(format!("Référence Git invalide ou inaccessible : {err}")),
+                added_surfaces: Vec::new(),
+                removed_surfaces: Vec::new(),
+                added_objects: Vec::new(),
+                removed_objects: Vec::new(),
+                added_decisions: Vec::new(),
+                added_scenarios: Vec::new(),
+                missing_states_delta: 0,
+                rls_covered_delta: 0,
+                errors_delta: 0,
+                warnings_delta: 0,
+                score_delta: 0,
+                markdown: format!("Diff Git indisponible pour `{base_ref}` : {err}"),
+            }));
+        }
+    };
+
+    let base_graph = ProductGraph::from_snapshot(base_snapshot);
+    let guard = read_graph(&state)?;
+    Ok(Json(compute_graph_diff(&base_ref, &base_graph, &guard)))
 }
 
 pub async fn get_readiness(

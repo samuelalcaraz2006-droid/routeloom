@@ -805,6 +805,7 @@ fn make_object(
             notes: "cents".to_owned(),
         }],
         raw_policies: Vec::new(),
+        endpoint_audits: Vec::new(),
         rls_matrix,
         validated_refs: BTreeMap::new(),
     };

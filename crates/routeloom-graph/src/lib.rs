@@ -1,7 +1,10 @@
 //! In-memory semantic product graph, cascade `rev_hash` staleness,
 //! diagnostics, *Blast Radius* simulation, and tiered Context Packs for RouteLoom.
 
+pub mod audit;
 pub mod compiler;
+pub mod contrast;
+pub mod diff;
 pub mod error;
 pub mod feature_contract;
 pub mod flow_layout;
@@ -11,8 +14,13 @@ pub mod page_ia;
 pub mod parity;
 
 pub use compiler::CompileOptions;
+pub use contrast::{compute_design_contrasts, contrast_ratio, parse_css_color, Rgb};
+pub use diff::compute_graph_diff;
 pub use error::GraphError;
-pub use graph::{missing_states_for, DiagnosticScope, GraphEdge, GraphNode, ProductGraph};
+pub use graph::{
+    is_auth_surface, is_e2e_target_surface, is_public_convention_api_path, missing_states_for,
+    DiagnosticScope, GraphEdge, GraphNode, ProductGraph,
+};
 pub use packs::{
     estimate_tokens, EntityPack, DEFAULT_FOCUSED_PACK_BUDGET, DEFAULT_INGESTION_PACK_BUDGET,
     DEFAULT_PAGE_IA_PACK_BUDGET, MAX_FOCUSED_PACK_BUDGET,

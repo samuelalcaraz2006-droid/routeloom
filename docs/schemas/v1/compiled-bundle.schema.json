@@ -57,7 +57,9 @@
         "stale_tracker_ticket",
         "surface_cognitive_overload",
         "wireframe_unrepresented_rule",
-        "wireframe_orphan_block"
+        "wireframe_orphan_block",
+        "api_endpoint_unauthenticated",
+        "surface_without_e2e"
       ]
     },
     "DiagnosticItem": {
