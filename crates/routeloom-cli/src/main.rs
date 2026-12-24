@@ -377,7 +377,7 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
                 );
                 if let Some(summary) = &out.apply_summary {
                     println!(
-                        "Applied: {} surface(s) created, {} updated, {} unchanged, {} edge(s) wired, {} object(s) created, {} object(s) updated, {} role(s) proposed, {} layout node(s) placed, {} design token(s) extracted",
+                        "Applied: {} surface(s) created, {} updated, {} unchanged, {} edge(s) wired, {} object(s) created, {} object(s) updated, {} role(s) proposed, {} layout node(s) placed, {} design token(s) extracted, {} decision(s) created, {} scenario(s) created",
                         summary.surfaces_created,
                         summary.surfaces_updated,
                         summary.surfaces_unchanged,
@@ -386,7 +386,9 @@ fn dispatch(cli: Cli) -> Result<ExitCode, CliError> {
                         summary.objects_updated,
                         summary.roles_proposed,
                         summary.layout_placed,
-                        summary.design_tokens_extracted
+                        summary.design_tokens_extracted,
+                        summary.decisions_created,
+                        summary.scenarios_created
                     );
                 } else if let Some(diff) = &out.diff {
                     println!(

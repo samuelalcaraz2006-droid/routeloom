@@ -2,16 +2,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use routeloom_model::{
-    CanvasLayout, CanvasNodeLayout, CodeBinding, DomainObject, EdgeKind, EntityId, Fidelity,
-    ObjectId, Persona, Proposal, ProposalId, ProposalKind, ProposalLens, ProposalPatch,
-    ProposalState, ProposalTargetRef, RevHash, SqlPolicySummary, StateCoverage, Surface,
-    SurfaceEdge, SurfaceId, SurfaceStates, SurfaceStatus,
+    CanvasLayout, CanvasNodeLayout, CodeBinding, Decision, DecisionId, DomainObject, EdgeKind,
+    EntityId, Fidelity, ObjectId, Persona, Proposal, ProposalId, ProposalKind, ProposalLens,
+    ProposalPatch, ProposalState, ProposalTargetRef, RevHash, Scenario, ScenarioId, ScenarioStep,
+    SqlPolicySummary, StateCoverage, Surface, SurfaceEdge, SurfaceId, SurfaceStateKey,
+    SurfaceStates, SurfaceStatus,
 };
 use routeloom_ports::{
     compute_scan_diff, DiscoveredEdge, DiscoveredRlsPolicy, DomainScannerPort, ScanDiff,
     ScanOptions, ScanResult, ScannerPort, SqlScanOptions, SqlScanResult,
 };
-use routeloom_scanner_nextjs::{scan_api_endpoints, scan_design_contract, NextjsScanner};
+use routeloom_scanner_nextjs::{
+    scan_adr_decisions, scan_api_endpoints, scan_design_contract, scan_e2e_scenarios,
+    DiscoveredDecision, DiscoveredScenario, NextjsScanner,
+};
 use routeloom_scanner_sql::{compute_rls_for_role, SqlDomainScanner};
 use routeloom_store::{RepoSnapshot, RepoStore};
 use serde::{Deserialize, Serialize};
@@ -35,10 +39,15 @@ pub struct IngestionApplySummary {
     pub roles_proposed: usize,
     pub layout_placed: usize,
     pub design_tokens_extracted: usize,
+    pub decisions_created: usize,
+    pub decisions_updated: usize,
+    pub scenarios_created: usize,
+    pub scenarios_updated: usize,
 }
 
 /// Runs Next.js, API route, and SQL domain scanners in read-only mode and optionally applies
 /// discovered objects, surfaces, navigation edges, zone auto-layout, and quarantined persona drafts.
+#[allow(clippy::too_many_lines)]
 pub fn run_full_ingestion(
     store: &RepoStore,
     existing: &RepoSnapshot,
@@ -129,6 +138,49 @@ pub fn run_full_ingestion(
             summary.design_tokens_extracted = design.tokens.len();
             store.save_design(&mut design)?;
         }
+    }
+
+    if let Ok(discovered_adrs) = scan_adr_decisions(
+        repo_root,
+        &existing.manifest.scanners.nextjs.exclude,
+        nextjs_opts.max_file_bytes,
+    ) {
+        let (dc, du) =
+            upsert_adr_decisions(store, existing, &discovered_adrs, now, &placeholder_hash)?;
+        summary.decisions_created = dc;
+        summary.decisions_updated = du;
+    }
+
+    let known_routes: BTreeSet<String> = surface_outcome
+        .saved
+        .values()
+        .filter_map(|s| s.code_binding.as_ref().map(|b| b.route_pattern.clone()))
+        .collect();
+    let route_to_id: BTreeMap<String, SurfaceId> = surface_outcome
+        .saved
+        .values()
+        .filter_map(|s| {
+            s.code_binding
+                .as_ref()
+                .map(|b| (b.route_pattern.clone(), s.id.clone()))
+        })
+        .collect();
+    if let Ok(discovered_scenarios) = scan_e2e_scenarios(
+        repo_root,
+        &known_routes,
+        &existing.manifest.scanners.nextjs.exclude,
+        nextjs_opts.max_file_bytes,
+    ) {
+        let (sc, su) = upsert_e2e_scenarios(
+            store,
+            existing,
+            &discovered_scenarios,
+            &route_to_id,
+            now,
+            &placeholder_hash,
+        )?;
+        summary.scenarios_created = sc;
+        summary.scenarios_updated = su;
     }
 
     Ok((scan, diff, sql_scan, Some(summary)))
@@ -779,9 +831,221 @@ fn usize_to_f64(value: usize) -> f64 {
     f64::from(u32::try_from(value).unwrap_or(u32::MAX))
 }
 
+#[allow(clippy::too_many_lines)]
+fn upsert_adr_decisions(
+    store: &RepoStore,
+    existing: &RepoSnapshot,
+    discovered: &[DiscoveredDecision],
+    now: DateTime<Utc>,
+    placeholder_hash: &RevHash,
+) -> Result<(usize, usize), ServerError> {
+    if discovered.is_empty() {
+        return Ok((0, 0));
+    }
+
+    let mut existing_by_code: BTreeMap<String, Decision> = BTreeMap::new();
+    let mut code_to_id: BTreeMap<String, DecisionId> = BTreeMap::new();
+    for dec in existing.decisions.values() {
+        existing_by_code.insert(dec.code.to_ascii_uppercase(), dec.clone());
+        code_to_id.insert(dec.code.to_ascii_uppercase(), dec.id.clone());
+    }
+
+    let mut working: BTreeMap<String, (Decision, bool)> = BTreeMap::new();
+    for adr in discovered {
+        let key = adr.code.to_ascii_uppercase();
+        if let Some(prev) = existing_by_code.get(&key) {
+            code_to_id.insert(key.clone(), prev.id.clone());
+            // Never overwrite decisions edited/created by a human.
+            if prev.origin != "scanner-adr" {
+                working.insert(key, (prev.clone(), false));
+                continue;
+            }
+            let mut next = prev.clone();
+            next.title.clone_from(&adr.title);
+            next.status = adr.status;
+            next.statement.clone_from(&adr.statement);
+            next.rationale.clone_from(&adr.rationale);
+            next.alternatives_rejected
+                .clone_from(&adr.alternatives_rejected);
+            let changed = next.title != prev.title
+                || next.status != prev.status
+                || next.statement != prev.statement
+                || next.rationale != prev.rationale
+                || next.alternatives_rejected != prev.alternatives_rejected;
+            working.insert(key, (next, changed));
+        } else {
+            let id = DecisionId::generate();
+            code_to_id.insert(key.clone(), id.clone());
+            let dec = Decision {
+                id,
+                code: adr.code.clone(),
+                title: adr.title.clone(),
+                status: adr.status,
+                statement: adr.statement.clone(),
+                rationale: adr.rationale.clone(),
+                alternatives_rejected: adr.alternatives_rejected.clone(),
+                superseded_by: None,
+                depends_on: Vec::new(),
+                origin: "scanner-adr".to_owned(),
+                reviewed_by: None,
+                created_at: now,
+                updated_at: now,
+                rev_hash: placeholder_hash.clone(),
+                validated_refs: BTreeMap::new(),
+            };
+            working.insert(key, (dec, true));
+        }
+    }
+
+    // Build cycle-free `depends_on` edges among scanner-managed ADR decisions.
+    let mut adjacency: BTreeMap<DecisionId, BTreeSet<DecisionId>> = BTreeMap::new();
+    for dec in existing.decisions.values() {
+        adjacency
+            .entry(dec.id.clone())
+            .or_default()
+            .extend(dec.depends_on.iter().cloned());
+    }
+
+    for adr in discovered {
+        let key = adr.code.to_ascii_uppercase();
+        let Some((dec, changed)) = working.get_mut(&key) else {
+            continue;
+        };
+        if dec.origin != "scanner-adr" {
+            continue;
+        }
+        let mut next_deps = Vec::new();
+        for dep_code in &adr.depends_on_codes {
+            let Some(target_id) = code_to_id.get(&dep_code.to_ascii_uppercase()) else {
+                continue;
+            };
+            if *target_id == dec.id || decision_reaches(&adjacency, target_id, &dec.id) {
+                continue;
+            }
+            adjacency
+                .entry(dec.id.clone())
+                .or_default()
+                .insert(target_id.clone());
+            next_deps.push(target_id.clone());
+        }
+        next_deps.sort();
+        next_deps.dedup();
+        if next_deps != dec.depends_on {
+            dec.depends_on = next_deps;
+            *changed = true;
+        }
+    }
+
+    let mut created = 0_usize;
+    let mut updated = 0_usize;
+    for (key, (mut dec, changed)) in working {
+        let is_new = !existing_by_code.contains_key(&key);
+        if is_new {
+            store.save_decision(&mut dec)?;
+            created += 1;
+        } else if changed {
+            dec.updated_at = now;
+            store.save_decision(&mut dec)?;
+            updated += 1;
+        }
+    }
+
+    Ok((created, updated))
+}
+
+fn decision_reaches(
+    adjacency: &BTreeMap<DecisionId, BTreeSet<DecisionId>>,
+    start: &DecisionId,
+    goal: &DecisionId,
+) -> bool {
+    let mut visited = BTreeSet::new();
+    let mut stack = vec![start.clone()];
+    while let Some(cur) = stack.pop() {
+        if cur == *goal {
+            return true;
+        }
+        if !visited.insert(cur.clone()) {
+            continue;
+        }
+        if let Some(neighbors) = adjacency.get(&cur) {
+            for n in neighbors {
+                stack.push(n.clone());
+            }
+        }
+    }
+    false
+}
+
+fn upsert_e2e_scenarios(
+    store: &RepoStore,
+    existing: &RepoSnapshot,
+    discovered: &[DiscoveredScenario],
+    route_to_id: &BTreeMap<String, SurfaceId>,
+    now: DateTime<Utc>,
+    placeholder_hash: &RevHash,
+) -> Result<(usize, usize), ServerError> {
+    let mut existing_by_code: BTreeMap<String, Scenario> = BTreeMap::new();
+    for sc in existing.scenarios.values() {
+        existing_by_code.insert(sc.code.to_ascii_uppercase(), sc.clone());
+    }
+
+    let mut created = 0_usize;
+    let mut updated = 0_usize;
+
+    for disc in discovered {
+        let steps: Vec<ScenarioStep> = disc
+            .steps
+            .iter()
+            .filter_map(|step| {
+                let surface_id = route_to_id.get(&step.target_route)?.clone();
+                Some(ScenarioStep {
+                    surface_id,
+                    state: SurfaceStateKey::Normal,
+                    action: step.action.clone(),
+                    expected_outcome: step.expected_outcome.clone(),
+                    friction_note: None,
+                })
+            })
+            .collect();
+        if steps.is_empty() {
+            continue;
+        }
+
+        let key = disc.code.to_ascii_uppercase();
+        if let Some(prev) = existing_by_code.get(&key) {
+            let mut next = prev.clone();
+            next.title.clone_from(&disc.title);
+            next.goal.clone_from(&disc.goal);
+            next.steps = steps;
+            if next.title != prev.title || next.goal != prev.goal || next.steps != prev.steps {
+                next.updated_at = now;
+                store.save_scenario(&mut next)?;
+                updated += 1;
+            }
+        } else {
+            let mut sc = Scenario {
+                id: ScenarioId::generate(),
+                code: disc.code.clone(),
+                title: disc.title.clone(),
+                goal: disc.goal.clone(),
+                persona_id: None,
+                created_at: now,
+                updated_at: now,
+                rev_hash: placeholder_hash.clone(),
+                steps,
+                validated_refs: BTreeMap::new(),
+            };
+            store.save_scenario(&mut sc)?;
+            created += 1;
+        }
+    }
+
+    Ok((created, updated))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::merge_state_coverage;
+    use super::{merge_state_coverage, run_full_ingestion, RepoStore};
     use routeloom_model::StateCoverage;
 
     #[test]
@@ -827,5 +1091,67 @@ mod tests {
             merge_state_coverage(StateCoverage::Draft, StateCoverage::Covered),
             StateCoverage::Covered
         );
+    }
+
+    #[test]
+    fn ingests_adr_decisions_and_e2e_scenarios_idempotently() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("src/app");
+        let adr = dir.path().join("docs/adr");
+        let e2e = dir.path().join("tests/e2e");
+        std::fs::create_dir_all(app.join("items")).unwrap();
+        std::fs::create_dir_all(&adr).unwrap();
+        std::fs::create_dir_all(&e2e).unwrap();
+        std::fs::write(
+            app.join("page.tsx"),
+            "export default function Home() { return <main>Home</main>; }",
+        )
+        .unwrap();
+        std::fs::write(
+            app.join("items/page.tsx"),
+            "export default function Items() { return <main>Items</main>; }",
+        )
+        .unwrap();
+        std::fs::write(
+            adr.join("0001-local-first.md"),
+            "# ADR 0001 — Local-first\n\n## Statut\nAccepté\n\n## Décision\nStore data in Git. See ADR 0002.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            adr.join("0002-toml-format.md"),
+            "# ADR 0002 — TOML format\n\n## Statut\nAccepté\n\n## Décision\nUse TOML. Compatible with ADR 0001.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            e2e.join("items.spec.ts"),
+            "test.describe('Items flow', () => { test('visits items', async ({ page }) => { await page.goto('/'); await page.goto('/items'); }); });",
+        )
+        .unwrap();
+
+        let store = RepoStore::new(dir.path());
+        store.init("Test", "").unwrap();
+        let snap1 = store.load_snapshot().unwrap();
+        let (_, _, _, sum1) = run_full_ingestion(&store, &snap1, true).unwrap();
+        let s1 = sum1.unwrap();
+        assert_eq!(s1.decisions_created, 2);
+        assert_eq!(s1.scenarios_created, 1);
+
+        let snap2 = store.load_snapshot().unwrap();
+        assert_eq!(snap2.decisions.len(), 2);
+        assert_eq!(snap2.scenarios.len(), 1);
+        let graph = routeloom_graph::ProductGraph::from_snapshot(snap2.clone());
+        assert_eq!(
+            graph
+                .run_diagnostics(routeloom_graph::DiagnosticScope::All)
+                .error_count,
+            0
+        );
+
+        let (_, _, _, sum2) = run_full_ingestion(&store, &snap2, true).unwrap();
+        let s2 = sum2.unwrap();
+        assert_eq!(s2.decisions_created, 0);
+        assert_eq!(s2.decisions_updated, 0);
+        assert_eq!(s2.scenarios_created, 0);
+        assert_eq!(s2.scenarios_updated, 0);
     }
 }
