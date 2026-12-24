@@ -315,9 +315,7 @@ pub fn run_dom_probe_with_root(
     if let Some(axe_path) = find_axe_core_script(repo_root) {
         if let Ok(axe_source) = std::fs::read_to_string(&axe_path) {
             if cdp.evaluate_json(&axe_source).is_ok() {
-                if let Ok(axe_res) = cdp.evaluate_json(
-                    "window.axe ? window.axe.run(document, { resultTypes: ['violations'] }) : null",
-                ) {
+                if let Ok(axe_res) = cdp.evaluate_json(AXE_RUN_FILTERED_JS) {
                     if !axe_res.is_null() {
                         if let Ok(raw_axe) = serde_json::to_string(&axe_res) {
                             if let Ok(parsed) =
@@ -1150,7 +1148,7 @@ fn sha1(data: &[u8]) -> [u8; 20] {
 // In-page DOM inspection scripts (Mobile 375x812 & Desktop 1280x800)
 // ---------------------------------------------------------------------------
 
-const MOBILE_PROBE_JS: &str = r"(() => {
+const MOBILE_PROBE_JS: &str = r#"(() => {
   function cssSelector(el) {
     if (!el || el.nodeType !== 1) return 'document';
     if (el.id) return el.tagName.toLowerCase() + '#' + el.id;
@@ -1208,13 +1206,24 @@ const MOBILE_PROBE_JS: &str = r"(() => {
   for (const el of interactive) {
     if (el.tagName === 'INPUT' && (el.type || '').toLowerCase() === 'hidden') continue;
     if (el.disabled || !isVisible(el)) continue;
-    const r = el.getBoundingClientRect();
-    if (r.width < 44 || r.height < 44) {
+    if (el.closest('[aria-hidden="true"]') && el.getAttribute('tabindex') === '-1') continue;
+    let r = el.getBoundingClientRect();
+    let width = r.width;
+    let height = r.height;
+    if (el.tagName === 'INPUT' && ['checkbox', 'radio'].includes((el.type || '').toLowerCase())) {
+      const label = el.closest('label') || (el.id ? document.querySelector('label[for="' + CSS.escape(el.id) + '"]') : null);
+      if (label && isVisible(label)) {
+        const lr = label.getBoundingClientRect();
+        width = Math.max(width, lr.width);
+        height = Math.max(height, lr.height);
+      }
+    }
+    if (width < 44 || height < 44) {
       touchTargets.push({
         selector: cssSelector(el),
-        width: Math.round(r.width),
-        height: Math.round(r.height),
-        minDim: Math.min(r.width, r.height),
+        width: Math.round(width),
+        height: Math.round(height),
+        minDim: Math.min(width, height),
       });
     }
   }
@@ -1229,7 +1238,7 @@ const MOBILE_PROBE_JS: &str = r"(() => {
       height,
     })),
   };
-})()";
+})()"#;
 
 const DESKTOP_PROBE_JS: &str = r#"(() => {
   function cssSelector(el) {
@@ -1427,7 +1436,7 @@ const DESKTOP_PROBE_JS: &str = r#"(() => {
   for (const el of Array.from(document.querySelectorAll('body *'))) {
     const tag = el.tagName;
     if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'SVG' || tag === 'PATH' || tag === 'OPTION') continue;
-    if (el.getAttribute('aria-hidden') === 'true') continue;
+    if (el.closest('[aria-hidden="true"], [role="presentation"], [role="none"]')) continue;
     const hasDirectText = Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent && n.textContent.trim().length > 0);
     if (!hasDirectText || !isVisible(el)) continue;
     const style = window.getComputedStyle(el);
@@ -1463,6 +1472,29 @@ const DESKTOP_PROBE_JS: &str = r#"(() => {
     a11y: a11y.slice(0, 15),
     contrast: contrast.slice(0, 10),
   };
+})()"#;
+
+const AXE_RUN_FILTERED_JS: &str = r#"(async () => {
+  if (!window.axe) return null;
+  const res = await window.axe.run(document, { resultTypes: ['violations'] });
+  const violations = (res.violations || [])
+    .map((v) => {
+      if (v.id !== 'color-contrast') return v;
+      const filteredNodes = (v.nodes || []).filter((n) => {
+        const sel = Array.isArray(n.target) ? n.target[0] : null;
+        if (!sel || typeof sel !== 'string') return true;
+        try {
+          const el = document.querySelector(sel);
+          if (!el) return true;
+          return !el.closest('[aria-hidden="true"], [role="presentation"], [role="none"]');
+        } catch {
+          return true;
+        }
+      });
+      return { ...v, nodes: filteredNodes };
+    })
+    .filter((v) => v.id !== 'color-contrast' || (v.nodes && v.nodes.length > 0));
+  return { ...res, violations };
 })()"#;
 
 #[cfg(test)]
@@ -1568,5 +1600,15 @@ mod tests {
             extract_loopback_ws_path("ws://evil.test:41234/devtools/page/123", 41234),
             None
         );
+    }
+
+    #[test]
+    fn probe_scripts_skip_decorative_aria_hidden_and_honor_label_hit_area() {
+        assert!(DESKTOP_PROBE_JS
+            .contains("[aria-hidden=\"true\"], [role=\"presentation\"], [role=\"none\"]"));
+        assert!(AXE_RUN_FILTERED_JS
+            .contains("[aria-hidden=\"true\"], [role=\"presentation\"], [role=\"none\"]"));
+        assert!(MOBILE_PROBE_JS.contains("['checkbox', 'radio']"));
+        assert!(MOBILE_PROBE_JS.contains("el.closest('label')"));
     }
 }

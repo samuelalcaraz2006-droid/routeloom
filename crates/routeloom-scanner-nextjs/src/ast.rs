@@ -1,11 +1,12 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     Argument, ArrowFunctionExpression, BinaryExpression, BinaryOperator, CallExpression,
-    Declaration, ExportDeclaration, ExportDefaultDeclaration, ExportDefaultDeclarationKind,
-    ExportNamedDeclaration, Expression, IdentifierReference, ImportDeclaration, JSXAttributeItem,
+    Declaration, ExportAllDeclaration, ExportDeclaration, ExportDefaultDeclaration,
+    ExportDefaultDeclarationKind, ExportFromDeclaration, ExportNamedDeclaration, Expression,
+    IdentifierReference, ImportDeclaration, ImportDeclarationSpecifier, JSXAttributeItem,
     JSXAttributeValue, JSXChild, JSXElement, JSXElementName, Program, StaticMemberExpression,
     StringLiteral, TemplateLiteral, UnaryExpression, UnaryOperator,
 };
@@ -29,6 +30,9 @@ pub struct FileAstSignals {
     pub links: Vec<RawLink>,
     pub overlays: BTreeSet<String>,
     pub local_imports: Vec<String>,
+    pub named_imports: Vec<(String, String)>,
+    pub reexports: BTreeMap<String, String>,
+    pub export_all_sources: Vec<String>,
     pub has_auth_guard_hint: bool,
     pub has_loading_hint: bool,
     pub has_empty_hint: bool,
@@ -243,6 +247,29 @@ impl<'a> Visit<'a> for SignalCollector<'a> {
         walk::walk_export_named_declaration(self, decl);
     }
 
+    fn visit_export_from_declaration(&mut self, decl: &ExportFromDeclaration<'a>) {
+        if let Some(src) = decl.source.value.as_str() {
+            if is_local_import_specifier(src) {
+                for spec in &decl.specifiers {
+                    let exported = spec.exported.name().as_str();
+                    self.signals
+                        .reexports
+                        .insert(exported.to_owned(), src.to_owned());
+                }
+            }
+        }
+        walk::walk_export_from_declaration(self, decl);
+    }
+
+    fn visit_export_all_declaration(&mut self, decl: &ExportAllDeclaration<'a>) {
+        if let Some(src) = decl.source.value.as_str() {
+            if is_local_import_specifier(src) {
+                self.signals.export_all_sources.push(src.to_owned());
+            }
+        }
+        walk::walk_export_all_declaration(self, decl);
+    }
+
     fn visit_jsx_element(&mut self, elem: &JSXElement<'a>) {
         self.signals.has_jsx = true;
         let name = jsx_element_name(&elem.opening_element.name);
@@ -439,6 +466,16 @@ impl<'a> Visit<'a> for SignalCollector<'a> {
         if let Some(spec) = decl.source.value.as_str() {
             if is_local_import_specifier(spec) {
                 self.signals.local_imports.push(spec.to_owned());
+                if let Some(specifiers) = &decl.specifiers {
+                    for s in specifiers {
+                        if let ImportDeclarationSpecifier::ImportSpecifier(named) = s {
+                            let name = named.imported.name().as_str();
+                            self.signals
+                                .named_imports
+                                .push((name.to_owned(), spec.to_owned()));
+                        }
+                    }
+                }
             }
         }
         walk::walk_import_declaration(self, decl);

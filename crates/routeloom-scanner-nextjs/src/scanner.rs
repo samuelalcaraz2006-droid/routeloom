@@ -516,29 +516,42 @@ fn analyze_page(
         })
         .collect();
 
-    // Resolve depth-1 and depth-2 local imports (depth-2 gathers table_refs/api_calls/auth_hint
-    // including `'use server'` action modules).
+    // Resolve depth-1 and depth-2 local imports (including barrel re-exports for imported
+    // symbols so delegated view components preserve their `<Link>` edges and state hints).
     let mut visited_imports = BTreeSet::new();
     visited_imports.insert(canonical_page.clone());
+    let mut imported_names_by_file: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
     let mut depth1_targets = Vec::new();
 
     for specifier in &signals.local_imports {
         let Some(target_file) = resolver.resolve_local(&canonical_page, specifier) else {
             continue;
         };
+        for (name, src_spec) in &signals.named_imports {
+            if src_spec == specifier {
+                imported_names_by_file
+                    .entry(target_file.clone())
+                    .or_default()
+                    .push(name.clone());
+            }
+        }
         if !visited_imports.insert(target_file.clone()) {
             continue;
         }
         depth1_targets.push(target_file);
     }
 
-    let mut depth2_targets = Vec::new();
+    let mut depth1_queue: Vec<PathBuf> = depth1_targets;
+    let mut depth1_idx = 0_usize;
+    let mut depth2_targets: Vec<(PathBuf, bool)> = Vec::new();
     let mut hop1_contribs: Vec<Hop1Contrib> = Vec::new();
-    for imp_path in &depth1_targets {
+    while depth1_idx < depth1_queue.len() {
+        let imp_path = depth1_queue[depth1_idx].clone();
+        depth1_idx += 1;
         let Some(cached) = load_cached_file(
             ctx.canonical_root,
             ctx.options,
-            imp_path,
+            &imp_path,
             file_cache,
             counters,
             warnings,
@@ -547,13 +560,37 @@ fn analyze_page(
         };
         let imp_rel = imp_path
             .strip_prefix(ctx.canonical_root)
-            .unwrap_or(imp_path);
-        let edge_kind = if is_chrome_file(imp_rel) {
+            .unwrap_or(&imp_path);
+        let is_imp_chrome = is_chrome_file(imp_rel);
+        let edge_kind = if is_imp_chrome {
             EdgeKind::NavigationChrome
         } else {
             max_component_lines = max_component_lines.max(cached.line_count);
             EdgeKind::Navigation
         };
+
+        // Follow barrel re-exports ONLY for the symbol(s) actually imported by `page.tsx`.
+        let is_barrel =
+            !cached.signals.reexports.is_empty() || !cached.signals.export_all_sources.is_empty();
+        if is_barrel && depth1_queue.len() < 48 {
+            if let Some(names) = imported_names_by_file.get(&imp_path).cloned() {
+                let mut barrel_specs: Vec<String> = Vec::new();
+                for name in names {
+                    if let Some(src) = cached.signals.reexports.get(&name) {
+                        barrel_specs.push(src.clone());
+                    } else {
+                        barrel_specs.extend(cached.signals.export_all_sources.iter().cloned());
+                    }
+                }
+                for bspec in barrel_specs {
+                    if let Some(target) = resolver.resolve_local(&imp_path, &bspec) {
+                        if visited_imports.insert(target.clone()) {
+                            depth1_queue.push(target);
+                        }
+                    }
+                }
+            }
+        }
 
         overlays.extend(cached.signals.overlays.iter().cloned());
         auth_hint |= cached.signals.has_auth_guard_hint;
@@ -584,15 +621,15 @@ fn analyze_page(
         }
 
         for spec in &cached.signals.local_imports {
-            if let Some(d2_file) = resolver.resolve_local(imp_path, spec) {
+            if let Some(d2_file) = resolver.resolve_local(&imp_path, spec) {
                 if visited_imports.insert(d2_file.clone()) {
-                    depth2_targets.push(d2_file);
+                    depth2_targets.push((d2_file, is_imp_chrome));
                 }
             }
         }
     }
 
-    for d2_path in &depth2_targets {
+    for (d2_path, parent_is_chrome) in &depth2_targets {
         let Some(cached) = load_cached_file(
             ctx.canonical_root,
             ctx.options,
@@ -607,6 +644,25 @@ fn analyze_page(
         api_calls.extend(cached.signals.api_calls.iter().cloned());
         if cached.signals.is_use_server {
             auth_hint |= cached.signals.has_auth_guard_hint;
+        }
+        if !parent_is_chrome {
+            let d2_rel = d2_path.strip_prefix(ctx.canonical_root).unwrap_or(d2_path);
+            let d2_edge_kind = if is_chrome_file(d2_rel) {
+                EdgeKind::NavigationChrome
+            } else {
+                EdgeKind::Navigation
+            };
+            if let Some(source_file) = &cached.rel_path {
+                for link in &cached.signals.links {
+                    raw_edges.push(RawEdge {
+                        target_route: link.target_route.clone(),
+                        kind: d2_edge_kind,
+                        trigger: link.trigger.clone(),
+                        source_file: source_file.clone(),
+                        confidence: link.confidence,
+                    });
+                }
+            }
         }
     }
 
@@ -1253,5 +1309,77 @@ mod subzone_tests {
             .complexity_warnings
             .iter()
             .any(|w| w.contains("Écran monolithique")));
+    }
+
+    #[test]
+    fn follows_barrel_reexport_and_delegated_component_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let comp = dir.path().join("components");
+        fs::create_dir_all(app.join("support")).unwrap();
+        fs::create_dir_all(app.join("faq")).unwrap();
+        fs::create_dir_all(app.join("contact")).unwrap();
+        fs::create_dir_all(app.join("other")).unwrap();
+        fs::create_dir_all(&comp).unwrap();
+
+        fs::write(app.join("faq/page.tsx"), "export default () => <p>FAQ</p>;").unwrap();
+        fs::write(
+            app.join("contact/page.tsx"),
+            "export default () => <p>Contact</p>;",
+        )
+        .unwrap();
+        fs::write(
+            app.join("other/page.tsx"),
+            "export default () => <p>Other</p>;",
+        )
+        .unwrap();
+        fs::write(
+            comp.join("SubLinks.tsx"),
+            "import Link from 'next/link'; export function SubLinks() { return <Link href=\"/contact\">Contact</Link>; }",
+        )
+        .unwrap();
+        fs::write(
+            comp.join("PublicView.tsx"),
+            "import Link from 'next/link'; import { SubLinks } from './SubLinks'; export function PublicView() { return <div><Link href=\"/faq\">FAQ</Link><SubLinks /></div>; }",
+        )
+        .unwrap();
+        fs::write(
+            comp.join("OtherView.tsx"),
+            "import Link from 'next/link'; export function OtherView() { return <Link href=\"/other\">Other</Link>; }",
+        )
+        .unwrap();
+        fs::write(
+            comp.join("index.ts"),
+            "export { PublicView } from './PublicView';\nexport { OtherView } from './OtherView';\n",
+        )
+        .unwrap();
+        fs::write(
+            app.join("support/page.tsx"),
+            "import { PublicView } from '../../components'; export default function SupportPage() { return <PublicView />; }",
+        )
+        .unwrap();
+
+        let res = NextjsScanner
+            .scan(dir.path(), &ScanOptions::default())
+            .unwrap();
+        let support = res
+            .surfaces
+            .iter()
+            .find(|s| s.route_pattern == "/support")
+            .unwrap();
+        let targets: BTreeSet<&str> = support
+            .edges
+            .iter()
+            .map(|e| e.target_route.as_str())
+            .collect();
+        assert!(targets.contains("/faq"), "expected /faq in {targets:?}");
+        assert!(
+            targets.contains("/contact"),
+            "expected /contact in {targets:?}"
+        );
+        assert!(
+            !targets.contains("/other"),
+            "did not expect unrelated OtherView link /other in {targets:?}"
+        );
     }
 }
