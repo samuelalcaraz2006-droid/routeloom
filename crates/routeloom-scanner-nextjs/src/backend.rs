@@ -688,6 +688,7 @@ fn analyze_email_file(
         overlays: Vec::new(),
         edges: edges_by_target.into_values().collect(),
         complexity_warnings: Vec::new(),
+        ui_texts: Vec::new(),
     })
 }
 

@@ -18,9 +18,9 @@ use routeloom_scanner_multistack::{
 };
 use routeloom_scanner_nextjs::backend::audit_source_files_security;
 use routeloom_scanner_nextjs::{
-    scan_adr_decisions, scan_api_endpoints, scan_design_contract, scan_e2e_scenarios,
-    scan_nextjs_advanced, DiscoveredDecision, DiscoveredScenario, NextjsAdvancedSummary,
-    NextjsScanner,
+    find_glossary_violations, parse_design_glossary_rules, scan_adr_decisions, scan_api_endpoints,
+    scan_design_contract, scan_e2e_scenarios, scan_nextjs_advanced, DiscoveredDecision,
+    DiscoveredScenario, GlossaryRule, NextjsAdvancedSummary, NextjsScanner,
 };
 use routeloom_scanner_sql::{compute_rls_for_role, SqlDomainScanner};
 use routeloom_store::{RepoSnapshot, RepoStore};
@@ -137,12 +137,60 @@ pub fn run_full_ingestion(
         summary.objects_created += ms_objects_created;
     }
 
+    let active_design = if existing.manifest.scanners.design.enabled {
+        let design_cfg = &existing.manifest.scanners.design;
+        if let Ok(Some(mut design)) = scan_design_contract(
+            repo_root,
+            &design_cfg.extra_css_paths,
+            &existing.manifest.scanners.nextjs.exclude,
+            nextjs_opts.max_file_bytes,
+        ) {
+            if let Some(prev) = &existing.design {
+                design
+                    .canonical_glossary
+                    .clone_from(&prev.canonical_glossary);
+                design.anti_patterns.clone_from(&prev.anti_patterns);
+                design
+                    .approved_registries
+                    .clone_from(&prev.approved_registries);
+                design
+                    .expressiveness_by_zone
+                    .clone_from(&prev.expressiveness_by_zone);
+                design.motion_profile.clone_from(&prev.motion_profile);
+                design.art_direction.clone_from(&prev.art_direction);
+                if design.theme_summary.trim().is_empty() && !prev.theme_summary.trim().is_empty() {
+                    design.theme_summary.clone_from(&prev.theme_summary);
+                }
+            }
+            design.normalize();
+            let _ = design.refresh_rev_hash();
+            summary.design_tokens_extracted = design.tokens.len();
+            let should_save = existing
+                .design
+                .as_ref()
+                .is_none_or(|prev| prev.rev_hash != design.rev_hash);
+            if should_save {
+                store.save_design(&mut design)?;
+            }
+            Some(design)
+        } else {
+            existing.design.clone()
+        }
+    } else {
+        existing.design.clone()
+    };
+
+    let glossary_rules = active_design
+        .as_ref()
+        .map_or_else(Vec::new, parse_design_glossary_rules);
+
     let mut surface_outcome = upsert_surfaces(
         store,
         &existing.surfaces,
         &scan,
         &object_lookup,
         advanced_scan.as_ref(),
+        &glossary_rules,
         now,
         &placeholder_hash,
     )?;
@@ -176,19 +224,6 @@ pub fn run_full_ingestion(
 
     if let Some(sql_res) = sql_scan.as_ref() {
         summary.roles_proposed = quarantine_persona_drafts(store, existing, sql_res, now)?;
-    }
-
-    if existing.manifest.scanners.design.enabled {
-        let design_cfg = &existing.manifest.scanners.design;
-        if let Ok(Some(mut design)) = scan_design_contract(
-            repo_root,
-            &design_cfg.extra_css_paths,
-            &existing.manifest.scanners.nextjs.exclude,
-            nextjs_opts.max_file_bytes,
-        ) {
-            summary.design_tokens_extracted = design.tokens.len();
-            store.save_design(&mut design)?;
-        }
     }
 
     if let Ok(discovered_adrs) = scan_adr_decisions(
@@ -434,6 +469,66 @@ fn apply_complexity_signals(surface: &mut Surface, warnings: &[String]) -> bool 
     true
 }
 
+fn slugify_glossary_term(term: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in term.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_alphanumeric() {
+            slug.push(lower);
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = slug.trim_matches('-');
+    if trimmed.is_empty() {
+        "term".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn apply_glossary_signals(
+    surface: &mut Surface,
+    ui_texts: &[String],
+    rules: &[GlossaryRule],
+) -> bool {
+    let desired: Vec<SurfaceSignal> = find_glossary_violations(ui_texts, rules)
+        .into_iter()
+        .map(|v| {
+            let summary = match v.replacement {
+                Some(rep) => format!(
+                    "Terme banni « {} » → utiliser « {rep} » ({})",
+                    v.banned, v.sample
+                ),
+                None => format!("Terme banni « {} » ({})", v.banned, v.sample),
+            };
+            SurfaceSignal {
+                id: format!("glossary:{}", slugify_glossary_term(&v.banned)),
+                source: "design-glossary".to_owned(),
+                severity: "warning".to_owned(),
+                summary,
+                count: u32::try_from(v.count).unwrap_or(u32::MAX),
+            }
+        })
+        .collect();
+    let prev: Vec<SurfaceSignal> = surface
+        .signals
+        .iter()
+        .filter(|s| s.source == "design-glossary")
+        .cloned()
+        .collect();
+    if prev == desired {
+        return false;
+    }
+    surface.signals.retain(|s| s.source != "design-glossary");
+    surface.signals.extend(desired);
+    surface.signals.sort();
+    true
+}
+
 fn upsert_domain_objects(
     store: &RepoStore,
     existing: &RepoSnapshot,
@@ -626,13 +721,14 @@ fn build_updated_surface(
     (surface, changed)
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 fn upsert_surfaces(
     store: &RepoStore,
     existing: &BTreeMap<SurfaceId, Surface>,
     scan: &ScanResult,
     object_lookup: &BTreeMap<String, ObjectId>,
     advanced_scan: Option<&NextjsAdvancedSummary>,
+    glossary_rules: &[GlossaryRule],
     now: DateTime<Utc>,
     placeholder_hash: &RevHash,
 ) -> Result<UpsertSurfacesOutcome, ServerError> {
@@ -730,9 +826,11 @@ fn upsert_surfaces(
         let (ov_count, ov_changed) =
             apply_overlay_signals(surface, route_overlays.get(&discovered.route_pattern));
         let complexity_changed = apply_complexity_signals(surface, &discovered.complexity_warnings);
+        let glossary_changed =
+            apply_glossary_signals(surface, &discovered.ui_texts, glossary_rules);
         edges_wired += wired;
         overlay_routes_attached += ov_count;
-        *changed |= edge_changed || ov_changed || complexity_changed;
+        *changed |= edge_changed || ov_changed || complexity_changed || glossary_changed;
     }
 
     let mut saved: BTreeMap<SurfaceId, Surface> = BTreeMap::new();
@@ -1657,5 +1755,127 @@ export async function createItemAction() {
         let s2 = sum2.unwrap();
         assert_eq!(s2.surfaces_updated, 0);
         assert_eq!(s2.objects_updated, 0);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn preserves_design_glossary_and_tracks_banned_ui_terms_idempotently() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("src/app");
+        std::fs::create_dir_all(app.join("clients")).unwrap();
+        std::fs::write(
+            app.join("globals.css"),
+            ":root { --background: #ffffff; --foreground: #111827; }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            app.join("clients/page.tsx"),
+            r#"
+// tenant RLS commentaire ignoré
+export default function Clients() {
+  const internalVar = "tenant";
+  return (
+    <main>
+      <h1>Créer un tenant</h1>
+      <p>Disponible maintenant</p>
+      <input placeholder="Filtrer par RLS" />
+      <span>{internalVar}</span>
+    </main>
+  );
+}
+"#,
+        )
+        .unwrap();
+
+        let store = RepoStore::new(dir.path());
+        store.init("Test", "").unwrap();
+        let mut design = routeloom_model::DesignContract {
+            theme_summary: "Theme humain".to_owned(),
+            source_files: Vec::new(),
+            canonical_glossary: vec!["tenant -> entreprise".to_owned()],
+            anti_patterns: vec!["jargon: RLS".to_owned(), "Carrousel auto".to_owned()],
+            updated_at: chrono::Utc::now(),
+            rev_hash: "00000000".parse().unwrap(),
+            tokens: Vec::new(),
+            components: Vec::new(),
+            approved_registries: Vec::new(),
+            expressiveness_by_zone: std::collections::BTreeMap::new(),
+            motion_profile: None,
+            art_direction: None,
+        };
+        store.save_design(&mut design).unwrap();
+
+        let snap1 = store.load_snapshot().unwrap();
+        run_full_ingestion(&store, &snap1, true).unwrap();
+
+        let snap2 = store.load_snapshot().unwrap();
+        let saved_design = snap2.design.as_ref().expect("design preserved");
+        assert_eq!(
+            saved_design.canonical_glossary,
+            vec!["tenant -> entreprise".to_owned()]
+        );
+        assert_eq!(
+            saved_design.anti_patterns,
+            vec!["Carrousel auto".to_owned(), "jargon: RLS".to_owned()]
+        );
+
+        let clients = snap2
+            .surfaces
+            .values()
+            .find(|s| {
+                s.code_binding
+                    .as_ref()
+                    .is_some_and(|b| b.route_pattern == "/clients")
+            })
+            .expect("/clients surface");
+        let glossary_sigs: Vec<&routeloom_model::SurfaceSignal> = clients
+            .signals
+            .iter()
+            .filter(|s| s.source == "design-glossary")
+            .collect();
+        assert_eq!(glossary_sigs.len(), 2, "signals: {glossary_sigs:?}");
+        assert!(glossary_sigs.iter().any(|s| s.id == "glossary:tenant"
+            && s.count == 1
+            && s.summary.contains("entreprise")));
+        assert!(glossary_sigs
+            .iter()
+            .any(|s| s.id == "glossary:rls" && s.count == 1));
+
+        let audit =
+            routeloom_graph::ProductGraph::from_snapshot(snap2.clone()).build_audit_report();
+        let design_axis = audit.axes.iter().find(|a| a.key == "design").unwrap();
+        assert!(design_axis.summary.contains("2 terme(s) banni(s)"));
+        assert!(audit
+            .action_items
+            .iter()
+            .any(|a| a.axis == "design" && a.id.contains("glossary:tenant")));
+
+        // Second run with unchanged files must be strictly idempotent.
+        let (_, _, _, sum2) = run_full_ingestion(&store, &snap2, true).unwrap();
+        assert_eq!(sum2.unwrap().surfaces_updated, 0);
+
+        // Fixing the UI text clears the signals cleanly.
+        std::fs::write(
+            app.join("clients/page.tsx"),
+            "export default function Clients() { return <main><h1>Créer une entreprise</h1><p>Disponible maintenant</p></main>; }",
+        )
+        .unwrap();
+        let (_, _, _, sum3) = run_full_ingestion(&store, &snap2, true).unwrap();
+        assert_eq!(sum3.unwrap().surfaces_updated, 1);
+
+        let snap3 = store.load_snapshot().unwrap();
+        let clients_fixed = snap3
+            .surfaces
+            .values()
+            .find(|s| {
+                s.code_binding
+                    .as_ref()
+                    .is_some_and(|b| b.route_pattern == "/clients")
+            })
+            .unwrap();
+        assert!(!clients_fixed
+            .signals
+            .iter()
+            .any(|s| s.source == "design-glossary"));
     }
 }

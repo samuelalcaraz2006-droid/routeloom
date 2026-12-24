@@ -413,42 +413,64 @@ impl ProductGraph {
     }
 
     fn score_design(&self, contrasts: &[routeloom_model::ContrastCheckResult]) -> AuditAxisScore {
-        let Some(design) = &self.snapshot().design else {
-            return AuditAxisScore {
+        let glossary_hits: usize = self
+            .surfaces()
+            .values()
+            .filter(|s| s.status != SurfaceStatus::Deprecated)
+            .map(|s| {
+                s.signals
+                    .iter()
+                    .filter(|sig| sig.source == "design-glossary")
+                    .count()
+            })
+            .sum();
+
+        let mut axis = if let Some(design) = &self.snapshot().design {
+            if contrasts.is_empty() {
+                AuditAxisScore {
+                    key: "design".to_owned(),
+                    label: "Design & WCAG".to_owned(),
+                    score: 75,
+                    summary: format!(
+                        "{} tokens · aucune paire fg/bg auto-appariée",
+                        design.tokens.len()
+                    ),
+                    issues_count: 0,
+                }
+            } else {
+                let passing = contrasts.iter().filter(|c| c.aa_normal).count();
+                let failing = contrasts.len().saturating_sub(passing);
+                let pct = (passing * 100) / contrasts.len();
+                let score = clamp_u8(20 + (pct * 80) / 100);
+                AuditAxisScore {
+                    key: "design".to_owned(),
+                    label: "Design & WCAG".to_owned(),
+                    score,
+                    summary: format!(
+                        "{passing}/{} paires AA normal · {} tokens",
+                        contrasts.len(),
+                        design.tokens.len()
+                    ),
+                    issues_count: failing,
+                }
+            }
+        } else {
+            AuditAxisScore {
                 key: "design".to_owned(),
                 label: "Design & WCAG".to_owned(),
                 score: 40,
                 summary: "Aucun Contrat Design System détecté".to_owned(),
                 issues_count: 1,
-            };
+            }
         };
-        if contrasts.is_empty() {
-            return AuditAxisScore {
-                key: "design".to_owned(),
-                label: "Design & WCAG".to_owned(),
-                score: 75,
-                summary: format!(
-                    "{} tokens · aucune paire fg/bg auto-appariée",
-                    design.tokens.len()
-                ),
-                issues_count: 0,
-            };
+
+        if glossary_hits > 0 {
+            let penalty = u8::try_from((glossary_hits * 3).min(15)).unwrap_or(15);
+            axis.score = axis.score.saturating_sub(penalty);
+            axis.issues_count += glossary_hits;
+            let _ = write!(axis.summary, " · {glossary_hits} terme(s) banni(s)");
         }
-        let passing = contrasts.iter().filter(|c| c.aa_normal).count();
-        let failing = contrasts.len().saturating_sub(passing);
-        let pct = (passing * 100) / contrasts.len();
-        let score = clamp_u8(20 + (pct * 80) / 100);
-        AuditAxisScore {
-            key: "design".to_owned(),
-            label: "Design & WCAG".to_owned(),
-            score,
-            summary: format!(
-                "{passing}/{} paires AA normal · {} tokens",
-                contrasts.len(),
-                design.tokens.len()
-            ),
-            issues_count: failing,
-        }
+        axis
     }
 
     fn score_truth(&self) -> AuditAxisScore {
@@ -671,6 +693,29 @@ fn build_action_items(
             entity_id: None,
             target_tab: "design".to_owned(),
         });
+    }
+
+    for surface in graph
+        .surfaces()
+        .values()
+        .filter(|s| s.status != SurfaceStatus::Deprecated)
+    {
+        for sig in surface
+            .signals
+            .iter()
+            .filter(|s| s.source == "design-glossary")
+            .take(5)
+        {
+            items.push(AuditActionItem {
+                id: format!("glossary:{}:{}", surface.id, sig.id),
+                severity: DiagnosticSeverity::Warning,
+                axis: "design".to_owned(),
+                title: format!("Glossaire UI non conforme sur {}", surface.title),
+                detail: sig.summary.clone(),
+                entity_id: Some(EntityId::from(surface.id.clone())),
+                target_tab: "canvas".to_owned(),
+            });
+        }
     }
 
     for sid in untested_surfaces.iter().take(10) {

@@ -44,8 +44,13 @@ pub struct FileAstSignals {
     pub table_refs: BTreeSet<String>,
     pub api_calls: BTreeSet<String>,
     pub exported_http_methods: BTreeSet<String>,
+    pub ui_texts: Vec<String>,
     pub parse_error_count: usize,
 }
+
+const MAX_UI_TEXTS_PER_FILE: usize = 400;
+const MAX_UI_TEXT_CHARS: usize = 240;
+const UI_TEXT_ATTRS: &[&str] = &["placeholder", "title", "aria-label", "alt", "label"];
 
 const AUTH_ROUTE_SEGMENTS: &[&str] = &[
     "login",
@@ -171,6 +176,20 @@ struct SignalCollector<'a> {
     link_components: &'a [String],
     overlay_components: &'a [String],
     signals: &'a mut FileAstSignals,
+}
+
+impl SignalCollector<'_> {
+    fn push_ui_text(&mut self, raw: &str) {
+        if self.signals.ui_texts.len() >= MAX_UI_TEXTS_PER_FILE {
+            return;
+        }
+        let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        if normalized.is_empty() || !normalized.chars().any(char::is_alphanumeric) {
+            return;
+        }
+        let truncated: String = normalized.chars().take(MAX_UI_TEXT_CHARS).collect();
+        self.signals.ui_texts.push(truncated);
+    }
 }
 
 impl<'a> Visit<'a> for SignalCollector<'a> {
@@ -309,6 +328,40 @@ impl<'a> Visit<'a> for SignalCollector<'a> {
                         confidence,
                     });
                 }
+            }
+        }
+
+        for item in &elem.opening_element.attributes {
+            let JSXAttributeItem::Attribute(attr) = item else {
+                continue;
+            };
+            let oxc_ast::ast::JSXAttributeName::Identifier(ident) = &attr.name else {
+                continue;
+            };
+            if !UI_TEXT_ATTRS.contains(&ident.name.as_str()) {
+                continue;
+            }
+            match attr.value.as_ref() {
+                Some(JSXAttributeValue::StringLiteral(lit)) => {
+                    if let Some(s) = lit.value.as_str() {
+                        self.push_ui_text(s);
+                    }
+                }
+                Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                    if let Some(Expression::StringLiteral(lit)) =
+                        container.expression.as_expression()
+                    {
+                        if let Some(s) = lit.value.as_str() {
+                            self.push_ui_text(s);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for child in &elem.children {
+            if let JSXChild::Text(text) = child {
+                self.push_ui_text(text.value.as_str());
             }
         }
 
@@ -666,4 +719,47 @@ fn extract_simple_jsx_text(children: &[JSXChild<'_>]) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_visible_jsx_text_and_ui_attrs_without_code_noise() {
+        let source = r#"
+import { tenantHelper } from './tenant';
+// Ne pas capturer ce commentaire: RLS tenant
+export function Demo() {
+  const internalLabel = "tenant_secret";
+  return (
+    <section className="tenant-card" data-testid="tenant-box">
+      <h1>Créer un tenant</h1>
+      <a href="/tenant/settings" aria-label="Gérer le workspace" title="Ouvrir RLS">
+        Voir maintenant
+      </a>
+      <input placeholder={"Nom du tenant"} alt="Logo société" label="Client" />
+      <p>{internalLabel}</p>
+    </section>
+  );
+}
+"#;
+        let signals = analyze_source(Path::new("demo.tsx"), source, &[], &[]);
+        assert!(signals.ui_texts.contains(&"Créer un tenant".to_owned()));
+        assert!(signals.ui_texts.contains(&"Gérer le workspace".to_owned()));
+        assert!(signals.ui_texts.contains(&"Ouvrir RLS".to_owned()));
+        assert!(signals.ui_texts.contains(&"Voir maintenant".to_owned()));
+        assert!(signals.ui_texts.contains(&"Nom du tenant".to_owned()));
+        assert!(signals.ui_texts.contains(&"Logo société".to_owned()));
+        assert!(signals.ui_texts.contains(&"Client".to_owned()));
+
+        for text in &signals.ui_texts {
+            assert!(!text.contains("tenant-card"), "className leaked: {text}");
+            assert!(!text.contains("tenant-box"), "data-testid leaked: {text}");
+            assert!(!text.contains("/tenant/settings"), "href leaked: {text}");
+            assert!(!text.contains("tenantHelper"), "import leaked: {text}");
+            assert!(!text.contains("commentaire"), "comment leaked: {text}");
+            assert!(!text.contains("tenant_secret"), "JS string leaked: {text}");
+        }
+    }
 }

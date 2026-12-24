@@ -503,6 +503,9 @@ fn analyze_page(
     let mut direct_table_refs = table_refs.clone();
     let mut api_calls = signals.api_calls;
     let direct_api_calls = api_calls.clone();
+    let mut ui_texts: Vec<String> = Vec::new();
+    let mut seen_ui_texts: BTreeSet<String> = BTreeSet::new();
+    push_unique_ui_texts(&mut ui_texts, &mut seen_ui_texts, &signals.ui_texts);
 
     let mut raw_edges: Vec<RawEdge> = signals
         .links
@@ -608,6 +611,10 @@ fn analyze_page(
             ));
         }
 
+        if !is_imp_chrome {
+            push_unique_ui_texts(&mut ui_texts, &mut seen_ui_texts, &cached.signals.ui_texts);
+        }
+
         if let Some(source_file) = &cached.rel_path {
             for link in &cached.signals.links {
                 raw_edges.push(RawEdge {
@@ -650,6 +657,7 @@ fn analyze_page(
             let d2_edge_kind = if is_chrome_file(d2_rel) {
                 EdgeKind::NavigationChrome
             } else {
+                push_unique_ui_texts(&mut ui_texts, &mut seen_ui_texts, &cached.signals.ui_texts);
                 EdgeKind::Navigation
             };
             if let Some(source_file) = &cached.rel_path {
@@ -808,9 +816,23 @@ fn analyze_page(
             overlays: overlays.into_iter().collect(),
             edges,
             complexity_warnings,
+            ui_texts,
         },
         hop1_contribs,
     ))
+}
+
+const MAX_SURFACE_UI_TEXTS: usize = 600;
+
+fn push_unique_ui_texts(dest: &mut Vec<String>, seen: &mut BTreeSet<String>, incoming: &[String]) {
+    for text in incoming {
+        if dest.len() >= MAX_SURFACE_UI_TEXTS {
+            break;
+        }
+        if seen.insert(text.clone()) {
+            dest.push(text.clone());
+        }
+    }
 }
 
 fn count_colocated_overlay_files(page_dir: &Path) -> usize {
@@ -1171,6 +1193,7 @@ mod subzone_tests {
             overlays: Vec::new(),
             edges: Vec::new(),
             complexity_warnings: Vec::new(),
+            ui_texts: Vec::new(),
         }
     }
 

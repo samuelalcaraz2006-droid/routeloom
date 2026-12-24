@@ -90,6 +90,8 @@ pub struct DiscoveredSurface {
     pub edges: Vec<DiscoveredEdge>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub complexity_warnings: Vec<String>,
+    #[serde(skip)]
+    pub ui_texts: Vec<String>,
 }
 
 /// Non-fatal warning emitted during scanning (e.g. denied path, oversized file, parse issue).
